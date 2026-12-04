@@ -731,10 +731,13 @@ def _per_host_connection_limits(total_conns: int) -> dict[str, int]:
     pm.max_children routinely exceeds 10, while Node.js TCP drivers use
     '127.0.0.1' (and occasionally '::1'). Weight ~65% to 'localhost', ~25% to
     '127.0.0.1', and ~10% (min 1) to '::1' so the aggregate across all 3 hosts
-    equals total_conns without starving PHP-FPM on 'localhost' (Round 21 R4):
+    equals total_conns for budgets >= 4 without starving PHP-FPM on 'localhost'
+    (Round 21 R4):
       - default 25  -> localhost=17, 127.0.0.1=6, ::1=2 (sum 25)
       - throttled 8 -> localhost=5,  127.0.0.1=2, ::1=1 (sum 8)
       - tight 5     -> localhost=3,  127.0.0.1=1, ::1=1 (sum 5)
+      - <= 3        -> 1 per host (aggregate 3, minimum 1 usable connection per
+                       loopback host; Round 22 T3)
     """
     total = max(1, min(500, int(total_conns or 25)))
     if total <= len(LOCAL_CLIENT_HOSTS):

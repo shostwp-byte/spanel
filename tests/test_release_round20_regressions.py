@@ -285,9 +285,9 @@ def test_n4_owner_change_rollback_does_not_overwrite_db_or_vhost_when_reverse_mo
                 websites_api.update_website(site.id, WebsiteUpdate(owner_id=bob.id), db=db, current_user=admin)
 
         assert "target busy on reverse move" in exc1.value.detail
-        # Only the 1st (failed forward) vhost call happened — NO rollback rewrite to old_root_path!
-        assert len(vhost_calls) == 1
-        assert resync_calls == []
+        # No vhost call or worker resync ever targeted old_root_path (T2 only aligns new_root_path)
+        assert vhost_calls and all("n4bob" in p.replace("\\", "/") for p in vhost_calls), vhost_calls
+        assert all("n4bob" in p.replace("\\", "/") for p in resync_calls), resync_calls
         # Verify from a FRESH DB session that persisted state matches disk & has no tenant mismatch (Round 21 R1)
         with SessionLocal() as verify_db:
             persisted = verify_db.query(Website).filter(Website.id == site.id).first()
@@ -296,7 +296,7 @@ def test_n4_owner_change_rollback_does_not_overwrite_db_or_vhost_when_reverse_mo
             assert persisted.linux_user == "n4bob"
             assert persisted.owner_id == bob.id
 
-        # Case 2: Legacy site with empty old_linux_user -> rollback skips move and does NOT rewrite vhost to old path
+        # Case 2: Legacy site with empty old_linux_user -> rollback skips move and never rewrites vhost to old path
         legacy_site = Website(
             domain="n4-legacy.example.com",
             root_path="/var/www/n4-legacy.example.com",
@@ -314,12 +314,13 @@ def test_n4_owner_change_rollback_does_not_overwrite_db_or_vhost_when_reverse_mo
              patch.object(websites_api.storage_quota, "website_storage_used_bytes", return_value=0), \
              patch.object(websites_api.site_users, "move_site_runtime"), \
              patch.object(websites_api.waf, "sync_website_rules", return_value=SimpleNamespace(returncode=0, stdout="", stderr="")), \
-             patch.object(websites_api, "_rewrite_website_vhost", side_effect=_vhost_fail_forward):
+             patch.object(websites_api, "_rewrite_website_vhost", side_effect=_vhost_fail_forward), \
+             patch.object(websites_api, "_resync_site_workers", return_value=[]):
             with pytest.raises(HTTPException) as exc2:
                 websites_api.update_website(legacy_site.id, WebsiteUpdate(owner_id=bob.id), db=db, current_user=admin)
 
         assert "previous linux_user was empty" in exc2.value.detail
-        assert len(vhost_calls) == 1
+        assert vhost_calls and all("n4bob" in p.replace("\\", "/") for p in vhost_calls), vhost_calls
         with SessionLocal() as verify_db:
             persisted_legacy = verify_db.query(Website).filter(Website.id == legacy_site.id).first()
             assert persisted_legacy is not None
