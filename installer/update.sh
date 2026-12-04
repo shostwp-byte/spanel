@@ -1115,6 +1115,38 @@ PY_REPAIR_NODEJS
   fi
 }
 
+migrate_reconcile_site_owned_records() {
+  # Repair historical ownership drift left behind by legacy PATCH /websites/{id}
+  # owner_id changes (Round 22 T1): realign DatabaseAccount, SftpAccount,
+  # NodejsInstance, SiteApp, DnsZone, MailDomain and MailAccount rows to match
+  # their Website.owner_id before an old owner account can be deleted.
+  local db_path="$APP_DIR/backend/spanel.db"
+  [[ -f "$db_path" ]] || return 0
+  local py_bin="$APP_DIR/backend/.venv/bin/python"
+  [[ -x "$py_bin" ]] || py_bin="/usr/bin/python3"
+
+  (cd "$APP_DIR/backend" && sudo -u spanel env \
+    HOME="$APP_DIR" \
+    PYTHONPATH="$APP_DIR/backend" \
+    SPANEL_USE_HELPER=true \
+    "$py_bin" - <<'PY_RECONCILE_SITE_RECORDS'
+import sys
+
+try:
+    from app.core.database import SessionLocal
+    from app.services.teardown import reconcile_site_owned_records
+
+    with SessionLocal() as db:
+        counts = reconcile_site_owned_records(db, move_maildirs=True, sync_mail=True, commit=True, best_effort=True)
+        changed = {k: v for k, v in counts.items() if v}
+        if changed:
+            print(f"Reconciled drifted site-owned records: {changed}")
+except Exception as exc:
+    print(f"WARNING: Site-owned record reconciliation skipped: {exc}", file=sys.stderr)
+PY_RECONCILE_SITE_RECORDS
+  ) || true
+}
+
 migrate_sync_user_slice_limits_from_db() {
   local db_path="$APP_DIR/backend/spanel.db"
   [[ -f "$db_path" ]] || return 0
@@ -2588,6 +2620,7 @@ migrate_nginx_permissions_policy_headers
 migrate_protect_php_from_autoremove
 migrate_user_backup_dir_owner
 migrate_site_cron_php_binary
+migrate_reconcile_site_owned_records
 warn_legacy_privileged_owned_resources
 migrate_sync_user_slice_limits_from_db
 migrate_repair_nodejs_worker_units

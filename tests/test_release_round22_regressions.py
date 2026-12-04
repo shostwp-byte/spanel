@@ -403,3 +403,108 @@ def test_t2_failed_reverse_move_rewrites_vhost_resyncs_workers_and_transfers_all
         assert verify_db.query(DatabaseAccount).filter(DatabaseAccount.website_id == s2_id).first().owner_id == bob_id
         assert verify_db.query(MailDomain).filter(MailDomain.domain == "t2-tr.example.com").first().owner_id == bob_id
         assert verify_db.query(MailAccount).filter(MailAccount.domain == "t2-tr.example.com").first().owner_id == bob_id
+
+
+def test_t1_reconcile_site_owned_records_repairs_drifted_data_and_is_idempotent():
+    """Round 22 T1 upgrade cleanup:
+    Simulates a live server where a website was previously reassigned via the
+    old PATCH owner_id bug (Website belongs to Bob, while DB, SFTP, NodejsInstance,
+    SiteApp, DnsZone, MailDomain, MailAccount still belong to Alice).
+    Running reconcile_site_owned_records MUST fix every drifted row, move
+    maildirs, sync mail, be idempotent on a 2nd run, and be wired into update.sh.
+    """
+    from app.core.permissions import Role
+    from app.models.entities import (
+        DatabaseAccount,
+        DnsZone,
+        MailAccount,
+        MailDomain,
+        NodejsInstance,
+        SftpAccount,
+        SiteApp,
+        User,
+        Website,
+    )
+    from app.services import mail as mail_service
+    from app.services import sftp_accounts, teardown
+
+    update_src = (REPO_ROOT / "installer" / "update.sh").read_text(encoding="utf-8")
+    assert "migrate_reconcile_site_owned_records()" in update_src
+    assert "\nmigrate_reconcile_site_owned_records\n" in update_src
+
+    SessionLocal = _make_session()
+    with SessionLocal() as db:
+        alice = User(username="dr_alice", email="dra@example.com", hashed_password="x", role=Role.end_user)
+        bob = User(username="dr_bob", email="drb@example.com", hashed_password="x", role=Role.end_user)
+        db.add_all([alice, bob])
+        db.commit()
+        db.refresh(alice)
+        db.refresh(bob)
+
+        app_row = SiteApp(owner_id=alice.id, name="drifted-app", kind="node", port=3210)
+        db.add(app_row)
+        db.commit()
+        db.refresh(app_row)
+
+        # Website already owned by Bob (legacy PATCH bug), related records still owned by Alice
+        site = Website(
+            domain="drifted.example.com",
+            root_path="/home/dr_bob/drifted.example.com",
+            linux_user="dr_bob",
+            owner_id=bob.id,
+            app_type="php",
+            php_version="8.4",
+            app_id=app_row.id,
+        )
+        db.add(site)
+        db.commit()
+        db.refresh(site)
+
+        db_acc = DatabaseAccount(owner_id=alice.id, website_id=site.id, db_name="dr_db", db_user="dr_u", db_password="x")
+        sftp_acc = SftpAccount(
+            owner_id=alice.id,
+            website_id=site.id,
+            label="deploy",
+            linux_user="sftp_dr",
+            chroot_path="/home/dr_alice/drifted.example.com",
+        )
+        node_row = NodejsInstance(website_id=site.id, owner_id=alice.id, port=3211)
+        zone = DnsZone(owner_id=alice.id, name="drifted.example.com")
+        md = MailDomain(owner_id=alice.id, domain="drifted.example.com")
+        ma = MailAccount(owner_id=alice.id, domain="drifted.example.com", local_part="hello", password_hash="h")
+        db.add_all([db_acc, sftp_acc, node_row, zone, md, ma])
+        db.commit()
+        site_id, bob_id = site.id, bob.id
+
+        moved_dirs: list[tuple[str, str, str]] = []
+        synced_mail = {"n": 0}
+        with patch.object(sftp_accounts, "ensure_account", side_effect=lambda pu, su, rp: rp), \
+             patch.object(mail_service, "move_domain_maildirs", side_effect=lambda o, n, d: moved_dirs.append((o, n, d))), \
+             patch.object(mail_service, "sync_quietly", side_effect=lambda sdb: synced_mail.__setitem__("n", synced_mail["n"] + 1)):
+            counts = teardown.reconcile_site_owned_records(db)
+            assert counts == {
+                "nodejs_instances": 1,
+                "databases": 1,
+                "sftp_accounts": 1,
+                "site_apps": 1,
+                "dns_zones": 1,
+                "mail_domains": 1,
+                "mail_accounts": 1,
+            }
+            # 2nd run is a pure no-op (idempotent)
+            counts2 = teardown.reconcile_site_owned_records(db)
+            assert all(v == 0 for v in counts2.values()), counts2
+
+    assert moved_dirs == [("dr_alice", "dr_bob", "drifted.example.com")]
+    assert synced_mail["n"] == 1
+
+    with SessionLocal() as verify_db:
+        assert verify_db.query(DatabaseAccount).filter(DatabaseAccount.website_id == site_id).first().owner_id == bob_id
+        sftp_v = verify_db.query(SftpAccount).filter(SftpAccount.website_id == site_id).first()
+        assert sftp_v.owner_id == bob_id and sftp_v.chroot_path == "/home/dr_bob/drifted.example.com"
+        assert verify_db.query(NodejsInstance).filter(NodejsInstance.website_id == site_id).first().owner_id == bob_id
+        assert verify_db.query(SiteApp).filter(SiteApp.name == "drifted-app").first().owner_id == bob_id
+        assert verify_db.query(DnsZone).filter(DnsZone.name == "drifted.example.com").first().owner_id == bob_id
+        assert verify_db.query(MailDomain).filter(MailDomain.domain == "drifted.example.com").first().owner_id == bob_id
+        assert verify_db.query(MailAccount).filter(MailAccount.domain == "drifted.example.com").first().owner_id == bob_id
+
