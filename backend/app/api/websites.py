@@ -1497,139 +1497,26 @@ def update_website(
         if not is_admin_role(current_user.role) and owner.reseller_id != current_user.id:
             raise HTTPException(status_code=403, detail="Cannot assign domain to a user outside your reseller pool")
         if payload.owner_id != website.owner_id:
-            existing_sites = (
-                db.query(Website)
-                .filter(Website.owner_id == owner.id, Website.id != website.id)
-                .all()
-            )
-            existing_domains = {(s.domain or "").strip().lower() for s in existing_sites if s.domain}
-            target_domain_lower = ((payload.domain or website.domain) or "").strip().lower()
-            is_subdomain_assign = any(
-                target_domain_lower != d and target_domain_lower.endswith("." + d)
-                for d in existing_domains
-            )
-            existing_subdomains_count = sum(
-                1 for d in existing_domains if any(d != parent and d.endswith("." + parent) for parent in existing_domains)
-            )
-            existing_root_domains_count = len(existing_domains) - existing_subdomains_count
-            if is_subdomain_assign:
-                eff_sub_limit = effective_subdomain_limit(owner)
-                if not is_admin_role(owner.role) and quota.is_quota_reached(existing_subdomains_count, eff_sub_limit):
-                    raise HTTPException(status_code=403, detail="Subdomain limit reached")
-            else:
-                eff_site_limit = effective_website_limit(owner)
-                if not is_admin_role(owner.role) and quota.is_quota_reached(existing_root_domains_count, eff_site_limit):
-                    raise HTTPException(status_code=403, detail="Website limit reached")
-            old_owner_id = website.owner_id
-            old_root_path = website.root_path
-            old_linux_user = website.linux_user
-            runtime_php_version = website.php_version if (website.app_type or "wordpress") in {"wordpress", "php"} else None
-            new_linux_user = None
-            new_root_path = None
-            moved_runtime = False
-            from app.api.nodejs_manager import _acquire_deploy_lock, _release_deploy_lock
+            from app.api.nodejs_manager import site_operation_lock
 
-            owner_op_lock = _acquire_deploy_lock(website.id, operation="website:owner-change")
-            try:
-                storage_quota.enforce_user_storage_quota(
-                    db,
-                    owner,
-                    incoming_bytes=storage_quota.website_storage_used_bytes(website),
-                )
-                new_linux_user = site_users.linux_user_for_panel_username(owner.username)
-                new_root_path = site_users.site_root_for_panel_user(owner.username, website.domain)
-                site_users.move_site_runtime(website.root_path, new_root_path, new_linux_user, runtime_php_version)
-                moved_runtime = True
-                result = waf.sync_website_rules(website)
-                if result.returncode != 0:
-                    raise RuntimeError(_command_error(result))
-                if website.http_flood_enabled:
-                    _sync_http_flood_zones(db)
-                _rewrite_website_vhost(
+            # Delegate to the single unified owner-transfer implementation so
+            # PATCH owner_id transfers DB, SFTP (+ chroot), SiteApp, DNS,
+            # MailDomain/MailAccount (+ maildirs), and checks all target quotas
+            # identically to POST /transfer-owner (Round 22 T1/T2).
+            with site_operation_lock(website.id, "website:owner-change"):
+                _transfer_website_owner_locked(
                     website,
-                    root_path=new_root_path,
-                    linux_user=new_linux_user,
-                    app_type=website.app_type or "wordpress",
-                    php_version=website.php_version,
+                    WebsiteTransferOwnerPayload(target_owner_id=payload.owner_id),
+                    None,
+                    db,
+                    current_user,
+                    response=None,
+                    sync_waf_rules=True,
+                    error_status=400,
+                    error_prefix="",
+                    emit_audit=False,
+                    warnings_out=accumulated_warnings,
                 )
-                website.root_path = new_root_path
-                website.linux_user = new_linux_user
-                website.owner_id = payload.owner_id
-                for node_row in db.query(NodejsInstance).filter(NodejsInstance.website_id == website.id).all():
-                    node_row.owner_id = payload.owner_id
-                worker_msg = _format_worker_warning(website.domain, _resync_site_workers(db, website))
-                if worker_msg:
-                    accumulated_warnings.append(worker_msg)
-            except storage_quota.StorageQuotaExceeded as exc:
-                raise HTTPException(status_code=413, detail=str(exc)) from exc
-            except (RuntimeError, ValueError, HTTPException) as exc:
-                rollback_notes: list[str] = []
-                if moved_runtime:
-                    restored_runtime = False
-                    if old_linux_user and new_root_path:
-                        try:
-                            site_users.move_site_runtime(
-                                new_root_path, old_root_path, old_linux_user, runtime_php_version
-                            )
-                            restored_runtime = True
-                        except Exception as rb_exc:
-                            logger.exception("owner-change rollback of %s could not restore runtime", website.domain)
-                            rollback_notes.append(f"rollback could not move runtime back: {rb_exc}")
-                    elif new_root_path and not old_linux_user:
-                        rollback_notes.append(
-                            f"rollback skipped moving runtime from {new_root_path}: previous linux_user was empty"
-                        )
-                    if restored_runtime:
-                        website.owner_id = old_owner_id
-                        website.root_path = old_root_path
-                        website.linux_user = old_linux_user
-                        for node_row in db.query(NodejsInstance).filter(NodejsInstance.website_id == website.id).all():
-                            node_row.owner_id = old_owner_id
-                        try:
-                            _ensure_default_waf_file(website.domain)
-                            waf.sync_website_rules(website)
-                        except Exception:
-                            logger.exception("owner-change rollback of %s could not restore WAF rules", website.domain)
-                        try:
-                            _rewrite_website_vhost(
-                                website,
-                                root_path=old_root_path,
-                                linux_user=old_linux_user,
-                                app_type=website.app_type or "wordpress",
-                                php_version=website.php_version,
-                            )
-                        except Exception:
-                            logger.exception("owner-change rollback of %s could not restore vhost", website.domain)
-                        rb_worker_msg = _format_worker_warning(website.domain, _resync_site_workers(db, website))
-                        if rb_worker_msg:
-                            rollback_notes.append(rb_worker_msg)
-                        db.rollback()
-                    elif new_root_path and new_linux_user:
-                        # Files remain on disk at new_root_path under new_linux_user.
-                        # Persist BOTH ownership (website + NodejsInstance) and
-                        # runtime path to DB so a subsequent session never reads
-                        # stale old_root_path or a cross-tenant owner_id/linux_user
-                        # mismatch (Round 21 R1).
-                        website.owner_id = payload.owner_id
-                        website.root_path = new_root_path
-                        website.linux_user = new_linux_user
-                        for node_row in db.query(NodejsInstance).filter(NodejsInstance.website_id == website.id).all():
-                            node_row.owner_id = payload.owner_id
-                        try:
-                            db.commit()
-                            rollback_notes.append(
-                                f"database updated to keep ownership/path aligned with moved files at {new_root_path}"
-                            )
-                        except Exception as commit_exc:
-                            db.rollback()
-                            logger.exception("owner-change rollback of %s could not persist moved state", website.domain)
-                            rollback_notes.append(f"could not persist moved runtime state: {commit_exc}")
-                suffix = f" ({'; '.join(rollback_notes)})" if rollback_notes else ""
-                if isinstance(exc, HTTPException):
-                    raise HTTPException(status_code=exc.status_code, detail=f"{exc.detail}{suffix}") from exc
-                raise HTTPException(status_code=400, detail=f"{exc}{suffix}") from exc
-            finally:
-                _release_deploy_lock(owner_op_lock)
         website.owner_id = payload.owner_id
     if payload.nginx_custom is not None:
         try:
@@ -2391,10 +2278,16 @@ def transfer_website_owner(
 def _transfer_website_owner_locked(
     website: Website,
     payload: WebsiteTransferOwnerPayload,
-    request: Request,
+    request: Request | None,
     db: Session,
     current_user: User,
     response: Response = None,
+    *,
+    sync_waf_rules: bool = False,
+    error_status: int = 500,
+    error_prefix: str = "Failed to transfer website ownership: ",
+    emit_audit: bool = True,
+    warnings_out: list[str] | None = None,
 ):
     target_owner = db.query(User).filter(User.id == payload.target_owner_id).first()
     if not target_owner:
@@ -2486,6 +2379,7 @@ def _transfer_website_owner_locked(
     new_root_path = site_users.site_root_for_panel_user(target_owner.username, website.domain)
     runtime_php = website.php_version if (website.app_type or "wordpress") in {"wordpress", "php"} else None
     moved_runtime = False
+    new_vhost_written = False
     moved_mail_domains: list[str] = []
     mail_changed = False
 
@@ -2495,8 +2389,22 @@ def _transfer_website_owner_locked(
             moved_runtime = True
             website.root_path = new_root_path
             website.linux_user = new_linux_user
-            _ensure_default_waf_file(website.domain)
-            _rewrite_website_vhost(website, root_path=new_root_path, linux_user=new_linux_user)
+            if sync_waf_rules:
+                waf_res = waf.sync_website_rules(website)
+                if waf_res.returncode != 0:
+                    raise RuntimeError(_command_error(waf_res))
+                if website.http_flood_enabled:
+                    _sync_http_flood_zones(db)
+            else:
+                _ensure_default_waf_file(website.domain)
+            _rewrite_website_vhost(
+                website,
+                root_path=new_root_path,
+                linux_user=new_linux_user,
+                app_type=website.app_type or "wordpress",
+                php_version=website.php_version,
+            )
+            new_vhost_written = True
 
         website.owner_id = target_owner.id
         for node_row in db.query(NodejsInstance).filter(NodejsInstance.website_id == website.id).all():
@@ -2571,7 +2479,19 @@ def _transfer_website_owner_locked(
                     restored_runtime = True
                     website.root_path = old_root_path
                     website.linux_user = old_linux_user
-                    _rewrite_website_vhost(website, root_path=old_root_path, linux_user=old_linux_user)
+                    try:
+                        _ensure_default_waf_file(website.domain)
+                        if sync_waf_rules:
+                            waf.sync_website_rules(website)
+                    except Exception:
+                        logger.exception("transfer rollback of %s could not restore WAF rules", website.domain)
+                    _rewrite_website_vhost(
+                        website,
+                        root_path=old_root_path,
+                        linux_user=old_linux_user,
+                        app_type=website.app_type or "wordpress",
+                        php_version=website.php_version,
+                    )
                 except Exception as rb_exc:
                     logger.exception("transfer rollback of %s could not restore the site runtime", website.domain)
                     rollback_notes.append(f"rollback could not move runtime back: {rb_exc}")
@@ -2583,20 +2503,62 @@ def _transfer_website_owner_locked(
                 rb_worker_msg = _format_worker_warning(website.domain, _resync_site_workers(db, website))
                 if rb_worker_msg:
                     rollback_notes.append(rb_worker_msg)
+                db.rollback()
             else:
-                # Files remain at new_root_path under new_linux_user; persist
-                # consistent owner_id/root_path/linux_user after db.rollback()
-                # so DB and disk never split across tenants (Round 21 R1).
+                # Files remain at new_root_path under new_linux_user; align
+                # Website + ALL related site records (DB, SFTP, SiteApp, DNS,
+                # Mail, NodejsInstance), ensure vhost & workers point at
+                # new_root_path, and commit so disk, Nginx, and DB never split
+                # across tenants (Round 21 R1 / Round 22 T1 & T2).
                 website.owner_id = target_owner.id
                 website.root_path = new_root_path
                 website.linux_user = new_linux_user
-                for node_row in db.query(NodejsInstance).filter(NodejsInstance.website_id == website.id).all():
-                    node_row.owner_id = target_owner.id
+                reconciled = teardown.reconcile_site_owned_records(
+                    db,
+                    website_ids=[website.id],
+                    move_maildirs=True,
+                    sync_mail=False,
+                    commit=False,
+                    best_effort=True,
+                )
+                if not new_vhost_written:
+                    try:
+                        if sync_waf_rules:
+                            waf.sync_website_rules(website)
+                        else:
+                            _ensure_default_waf_file(website.domain)
+                    except Exception as waf_rb_exc:
+                        logger.exception("transfer rollback of %s could not align WAF rules at new path", website.domain)
+                        rollback_notes.append(f"could not align WAF rules at {new_root_path}: {waf_rb_exc}")
+                    try:
+                        _rewrite_website_vhost(
+                            website,
+                            root_path=new_root_path,
+                            linux_user=new_linux_user,
+                            app_type=website.app_type or "wordpress",
+                            php_version=website.php_version,
+                        )
+                    except Exception as vhost_rb_exc:
+                        logger.exception("transfer rollback of %s could not align vhost at new path", website.domain)
+                        rollback_notes.append(f"could not align vhost at {new_root_path}: {vhost_rb_exc}")
+                try:
+                    new_worker_msg = _format_worker_warning(website.domain, _resync_site_workers(db, website))
+                    if new_worker_msg:
+                        rollback_notes.append(new_worker_msg)
+                except Exception as wk_rb_exc:
+                    logger.exception("transfer rollback of %s could not resync workers at new path", website.domain)
+                    rollback_notes.append(f"could not resync workers at {new_root_path}: {wk_rb_exc}")
                 try:
                     db.commit()
                     rollback_notes.append(
                         f"database updated to keep ownership/path aligned with moved files at {new_root_path}"
                     )
+                    storage_quota.forget_user_storage(old_owner_id)
+                    storage_quota.forget_user_storage(target_owner.id)
+                    if reconciled.get("mail_domains") or reconciled.get("mail_accounts"):
+                        from app.services import mail as mail_service
+
+                        mail_service.sync_quietly(db)
                 except Exception as commit_exc:
                     db.rollback()
                     logger.exception("transfer rollback of %s could not persist moved state", website.domain)
@@ -2604,7 +2566,7 @@ def _transfer_website_owner_locked(
         suffix = f" ({'; '.join(rollback_notes)})" if rollback_notes else ""
         if isinstance(exc, HTTPException):
             raise HTTPException(status_code=exc.status_code, detail=f"{exc.detail}{suffix}") from exc
-        raise HTTPException(status_code=500, detail=f"Failed to transfer website ownership: {exc}{suffix}") from exc
+        raise HTTPException(status_code=error_status, detail=f"{error_prefix}{exc}{suffix}") from exc
 
     transfer_warnings: list[str] = []
     if moved_runtime:
@@ -2631,12 +2593,16 @@ def _transfer_website_owner_locked(
 
     db.refresh(website)
     transfer_warning: Optional[str] = " ".join(transfer_warnings) if transfer_warnings else None
-    if transfer_warnings:
+    if warnings_out is not None:
+        warnings_out.extend(transfer_warnings)
+    elif transfer_warnings:
         website.warnings = transfer_warnings
         website.transfer_warning = transfer_warning
         if response is not None and transfer_warning:
             response.headers["X-SPanel-Warning"] = " ".join(transfer_warning.splitlines())
 
+    if not emit_audit:
+        return website
     audit_detail = f"new_owner={target_owner.username}"
     if transfer_warning:
         audit_detail = f"{audit_detail}; warning={transfer_warning}"

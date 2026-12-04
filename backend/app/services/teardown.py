@@ -213,3 +213,176 @@ def purge_owned_resources(db, owner_id: int) -> dict[str, list[str]]:
         "sftp_accounts": purge_owner_sftp_accounts(db, owner_id),
         "passkeys": purge_owner_passkeys(db, owner_id),
     }
+
+
+def reconcile_site_owned_records(
+    db,
+    *,
+    website_ids: list[int] | None = None,
+    move_maildirs: bool = True,
+    sync_mail: bool = True,
+    commit: bool = True,
+    best_effort: bool = True,
+) -> dict[str, int]:
+    """Reconcile website-related records (NodejsInstance, DatabaseAccount,
+    SftpAccount + chroot, SiteApp, DnsZone, MailDomain, MailAccount + maildirs)
+    so every record's ``owner_id`` matches the owning ``Website.owner_id``.
+
+    Used in two places (Round 22 T1 & T2):
+    1) On upgrade (`update.sh`), repairs sites previously reassigned via the
+       legacy `PATCH /websites/{id}` `owner_id` path before anyone deletes the
+       old owner account (which would otherwise DROP the new owner's database).
+    2) During failed reverse-move rollback in website owner transfer, aligns
+       all related records with the moved runtime on disk before `db.commit()`.
+    """
+    from app.models.entities import DnsZone, MailAccount, MailDomain, User, Website
+    from app.services import mail, site_users
+
+    counts: dict[str, int] = {
+        "nodejs_instances": 0,
+        "databases": 0,
+        "sftp_accounts": 0,
+        "site_apps": 0,
+        "dns_zones": 0,
+        "mail_domains": 0,
+        "mail_accounts": 0,
+    }
+
+    all_sites = db.query(Website).filter(Website.owner_id.isnot(None)).all()
+    owners_by_domain: dict[str, set[int]] = {}
+    for s in all_sites:
+        doms = {(s.domain or "").strip().lower()}
+        for alias in getattr(s, "aliases", None) or []:
+            if getattr(alias, "domain", None):
+                doms.add(alias.domain.strip().lower())
+        doms.discard("")
+        for d in doms:
+            owners_by_domain.setdefault(d, set()).add(int(s.owner_id))
+
+    if website_ids is not None:
+        id_set = {int(wid) for wid in website_ids}
+        target_sites = [s for s in all_sites if s.id in id_set]
+    else:
+        target_sites = all_sites
+
+    if not target_sites:
+        return counts
+
+    users_by_id = {u.id: u for u in db.query(User).all()}
+    mail_changed = False
+
+    for site in target_sites:
+        owner = users_by_id.get(site.owner_id)
+        if owner is None:
+            continue
+        new_linux_user = site.linux_user or site_users.linux_user_for_panel_username(owner.username)
+        site_domains = {(site.domain or "").strip().lower()}
+        for alias in getattr(site, "aliases", None) or []:
+            if getattr(alias, "domain", None):
+                site_domains.add(alias.domain.strip().lower())
+        site_domains.discard("")
+
+        for node_row in db.query(NodejsInstance).filter(NodejsInstance.website_id == site.id).all():
+            if node_row.owner_id != owner.id:
+                node_row.owner_id = owner.id
+                counts["nodejs_instances"] += 1
+
+        for db_acc in db.query(DatabaseAccount).filter(DatabaseAccount.website_id == site.id).all():
+            if db_acc.owner_id != owner.id:
+                db_acc.owner_id = owner.id
+                counts["databases"] += 1
+
+        for sftp_acc in db.query(SftpAccount).filter(SftpAccount.website_id == site.id).all():
+            needs_owner = sftp_acc.owner_id != owner.id
+            needs_chroot = bool(site.root_path and sftp_acc.chroot_path != site.root_path)
+            if needs_owner or needs_chroot:
+                sftp_acc.owner_id = owner.id
+                if new_linux_user and site.root_path:
+                    try:
+                        sftp_acc.chroot_path = sftp_accounts.ensure_account(
+                            new_linux_user, sftp_acc.linux_user, site.root_path
+                        )
+                    except Exception as exc:  # noqa: BLE001
+                        if not best_effort:
+                            raise
+                        logger.warning(
+                            "reconcile_site_owned_records: could not update SFTP chroot for %s: %s",
+                            sftp_acc.linux_user,
+                            exc,
+                        )
+                counts["sftp_accounts"] += 1
+
+        if site.app_id:
+            app_row = db.query(SiteApp).filter(SiteApp.id == site.app_id).first()
+            if app_row and app_row.owner_id != owner.id:
+                other_site = (
+                    db.query(Website)
+                    .filter(Website.app_id == app_row.id, Website.id != site.id)
+                    .first()
+                )
+                if not other_site:
+                    conflict = (
+                        db.query(SiteApp)
+                        .filter(
+                            SiteApp.owner_id == owner.id,
+                            SiteApp.name == app_row.name,
+                            SiteApp.id != app_row.id,
+                        )
+                        .first()
+                    )
+                    if conflict:
+                        app_row.name = f"{app_row.name[:50]}-{app_row.id}"
+                    app_row.owner_id = owner.id
+                    counts["site_apps"] += 1
+
+        if site_domains:
+            for z in db.query(DnsZone).filter(DnsZone.name.in_(list(site_domains))).all():
+                z_name = (z.name or "").strip().lower()
+                if z.owner_id != owner.id and int(z.owner_id or 0) not in owners_by_domain.get(z_name, set()):
+                    z.owner_id = owner.id
+                    counts["dns_zones"] += 1
+
+            moved_mail_pairs: set[tuple[int, str]] = set()
+            for md in db.query(MailDomain).filter(MailDomain.domain.in_(list(site_domains))).all():
+                md_dom = (md.domain or "").strip().lower()
+                if md.owner_id != owner.id and int(md.owner_id or 0) not in owners_by_domain.get(md_dom, set()):
+                    if md.owner_id is not None:
+                        moved_mail_pairs.add((int(md.owner_id), md.domain))
+                    md.owner_id = owner.id
+                    counts["mail_domains"] += 1
+                    mail_changed = True
+
+            for ma in db.query(MailAccount).filter(MailAccount.domain.in_(list(site_domains))).all():
+                ma_dom = (ma.domain or "").strip().lower()
+                if ma.owner_id != owner.id and int(ma.owner_id or 0) not in owners_by_domain.get(ma_dom, set()):
+                    if ma.owner_id is not None:
+                        moved_mail_pairs.add((int(ma.owner_id), ma.domain))
+                    ma.owner_id = owner.id
+                    counts["mail_accounts"] += 1
+                    mail_changed = True
+
+            if move_maildirs and moved_mail_pairs and new_linux_user:
+                for old_oid, dom in sorted(moved_mail_pairs, key=lambda p: (p[1], p[0])):
+                    old_owner = users_by_id.get(old_oid)
+                    if not old_owner:
+                        continue
+                    old_lu = site_users.linux_user_for_panel_username(old_owner.username)
+                    if old_lu and old_lu != new_linux_user:
+                        try:
+                            mail.move_domain_maildirs(old_lu, new_linux_user, dom)
+                        except Exception as exc:  # noqa: BLE001
+                            if not best_effort:
+                                raise
+                            logger.warning(
+                                "reconcile_site_owned_records: could not move maildir %s (%s -> %s): %s",
+                                dom,
+                                old_lu,
+                                new_linux_user,
+                                exc,
+                            )
+
+    if commit and any(counts.values()):
+        db.commit()
+    if sync_mail and mail_changed:
+        mail.sync_quietly(db)
+    return counts
