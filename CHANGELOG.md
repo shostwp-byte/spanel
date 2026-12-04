@@ -4,6 +4,20 @@ Mọi thay đổi, bản vá bảo mật, tối ưu hiệu năng và tính năng
 
 ---
 
+## [v1.0.13] — 2026-12-04
+
+Bản vá bảo mật & toàn vẹn dữ liệu `v1.0.13` xử lý triệt để toàn bộ 3 phát hiện (`T1` P1, `T2` P3, `T3`) của Thẩm định Độc lập Lần 22 (`PR #38`):
+
+### 🔒 Bảo mật Toàn vẹn Dữ liệu Đa Người thuê (`T1` — P1)
+- **Hợp nhất hai đường đổi chủ Website (`PATCH /websites/{id}` & `POST /websites/{id}/transfer-owner`):** Đường gán tên miền cho người dùng qua `PATCH` (`owner_id`) giờ ủy quyền trực tiếp cho luồng chuẩn `_transfer_website_owner_locked`, chuyển đồng bộ toàn bộ `DatabaseAccount`, `SftpAccount` (kèm cập nhật `chroot_path`), `NodejsInstance`, `SiteApp`, `DnsZone`, `MailDomain`, `MailAccount` (kèm di chuyển maildir & đồng bộ mail server) và kiểm tra đầy đủ hạn mức database/SFTP/mailbox/storage của chủ mới. Chấm dứt hoàn toàn nguy cơ xóa tài khoản chủ cũ làm `DROP DATABASE` hoặc xóa mail domain của website đã chuyển sang chủ mới.
+- **Tự động sửa dữ liệu bị lệch chủ khi nâng cấp (`migrate_reconcile_site_owned_records`):** Bổ sung `teardown.reconcile_site_owned_records` và bước di trú chạy tự động, idempotent trong `installer/update.sh` để rà soát và gán lại các bản ghi DB/SFTP/NodejsInstance/SiteApp/DNS/Mail từng bị lệch chủ trên các máy đang vận hành trước khi ai đó xóa tài khoản chủ cũ.
+
+### 🛠️ Độ tin cậy Rollback & Tài liệu (`T2`, `T3`)
+- **Đồng bộ vhost, worker và toàn bộ bản ghi liên quan khi rollback di chuyển ngược thất bại (`T2`):** Khi nhánh rollback đổi chủ/chuyển chủ không thể dời ngược runtime về đường dẫn cũ (hoặc `old_linux_user` rỗng), hệ thống gọi `reconcile_site_owned_records` cho website đó, đảm bảo WAF + Nginx vhost trỏ tới `new_root_path` (nếu vhost mới chưa kịp ghi) và resync worker tại `new_root_path` trước khi `db.commit()`.
+- **Làm rõ giới hạn tối thiểu 1 kết nối/host cho MariaDB (`T3`):** Ghi rõ trong docstring `_per_host_connection_limits` hành vi cấp tối thiểu `1` kết nối cho mỗi loopback host khi tổng ngân sách `<= 3`.
+
+---
+
 ## [v1.0.12] — 2026-11-26
 
 Bản vá `v1.0.12` đóng toàn bộ các phát hiện P2/P3 qua hai vòng Thẩm định Độc lập Lần 20 (`PR #35`: `N1`–`N7`) và Lần 21 (`PR #36`: `R1`–`R4`), đồng thời chuẩn hóa tài liệu README (`PR #34`):
