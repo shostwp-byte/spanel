@@ -52,7 +52,8 @@ def test_sidebar_shell_separates_pin_star_and_donate_heart_and_preserves_ticket(
     assert "sp2-drawer-backdrop" in src
     assert "expandedGroups" in src
     assert "hasActiveChild" in src
-    assert "sp2-nav-group-count" in src
+    assert "sp2-nav-group-label" in src
+    assert "sp2-nav-overview" in src
     hook_src = (SRC / "hooks" / "useSidebarState.js").read_text(encoding="utf-8")
     assert "expandedGroups" in hook_src
     assert "expandGroup" in hook_src

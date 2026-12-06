@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useMemo } from 'react';
 import {
   ChevronDown,
   ChevronRight,
@@ -64,6 +64,20 @@ export function SidebarShell({
       return { ...section, items };
     })
     .filter(section => section.items.length > 0);
+
+  const activeSectionKey = useMemo(() => {
+    if (effectivePage === 'dashboard') return null;
+    const found = (navSections || []).find(sec =>
+      (sec.items || []).some(([key]) => key === navPage)
+    );
+    return found ? found.key : null;
+  }, [navSections, navPage, effectivePage]);
+
+  useEffect(() => {
+    if (activeSectionKey && onExpandGroup) {
+      onExpandGroup(activeSectionKey);
+    }
+  }, [activeSectionKey, onExpandGroup]);
 
   return (
     <>
@@ -158,7 +172,7 @@ export function SidebarShell({
         <nav className="sp2-sidebar-nav sp2-thin-scroll">
           <button
             type="button"
-            className={`sp2-nav-item${effectivePage === 'dashboard' ? ' is-active' : ''}`}
+            className={`sp2-nav-item sp2-nav-overview${effectivePage === 'dashboard' ? ' is-active' : ''}`}
             onClick={() => {
               onCloseDrawer();
               onGoDashboard();
@@ -166,7 +180,7 @@ export function SidebarShell({
             aria-current={effectivePage === 'dashboard' ? 'page' : undefined}
             title={t('Overview')}
           >
-            <LayoutDashboard size={16} style={{ flexShrink: 0 }} />
+            <LayoutDashboard size={17} style={{ flexShrink: 0 }} />
             <span className="sp2-nav-item-label sp2-sidebar-label">{t('Overview')}</span>
           </button>
 
@@ -194,7 +208,7 @@ export function SidebarShell({
                 section.items.some(([key]) => navPage === key);
               const isExpanded =
                 !sidebarCollapsed &&
-                (!!filterQuery || showPinnedOnly || !!expandedGroups[section.key] || hasActiveChild);
+                (!!filterQuery || showPinnedOnly || !!expandedGroups[section.key]);
 
               return (
                 <div className="sp2-nav-group" key={section.key}>
@@ -214,13 +228,10 @@ export function SidebarShell({
                       aria-expanded={isExpanded}
                       title={t(section.title)}
                     >
-                      <span className="sp2-nav-group-left">
-                        <GroupIcon size={15} className="sp2-nav-group-icon" />
-                        <span className="sp2-nav-item-label sp2-sidebar-label">{t(section.title)}</span>
-                      </span>
-                      <span className="sp2-nav-group-right sp2-sidebar-label">
-                        <span className="sp2-nav-group-count">{section.items.length}</span>
-                        {isExpanded ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
+                      <GroupIcon size={16} className="sp2-nav-group-icon sp2-collapsed-only" />
+                      <span className="sp2-nav-group-label sp2-sidebar-label">{t(section.title)}</span>
+                      <span className="sp2-nav-group-chevron sp2-sidebar-label" aria-hidden="true">
+                        {isExpanded ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
                       </span>
                     </button>
                   )}
@@ -319,7 +330,7 @@ export function SidebarShell({
               title={t('Donate to SPanel')}
               aria-label={t('Donate to SPanel')}
             >
-              <Heart size={14} fill="currentColor" />
+              <Heart size={15} />
             </button>
           </div>
         </div>
