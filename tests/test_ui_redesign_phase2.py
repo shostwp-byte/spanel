@@ -127,3 +127,34 @@ def test_menu_routing_and_architecture_consolidation():
     pkg_src = (SRC / "pages" / "Packages.jsx").read_text(encoding="utf-8")
     assert "sp2-submode-bar" in pkg_src
     assert "reseller_packages" in pkg_src
+
+
+def test_login_view_concept_redesign_preserves_real_auth_flows():
+    login_path = SRC / "components" / "auth" / "LoginView.jsx"
+    assert login_path.is_file(), "Missing LoginView.jsx component"
+    src = login_path.read_text(encoding="utf-8")
+    app_src = APP_JSX.read_text(encoding="utf-8")
+    css = REDESIGN_CSS.read_text(encoding="utf-8")
+
+    assert "<LoginView" in app_src
+    for token in (
+        "sp2-login-shell",
+        "sp2-login-brand-panel",
+        "sp2-login-compact-bar",
+        "sp2-login-otp-grid",
+        "passkeyPrompt",
+        "needsTwoFactor",
+        "justChangedLoginCreds",
+        "demoAccess",
+        "CapsLock",
+        "Keep me signed in for 30 days",
+    ):
+        assert token in src, f"Missing LoginView contract token: {token}"
+
+    for selector in (
+        ".sp2-login-shell",
+        ".sp2-login-brand-panel",
+        ".sp2-login-compact-bar",
+        ".sp2-login-otp-grid",
+    ):
+        assert selector in css, f"Missing login CSS selector: {selector}"

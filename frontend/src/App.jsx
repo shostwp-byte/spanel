@@ -24,6 +24,7 @@ import { MobileBottomNav } from './components/shell/MobileBottomNav.jsx';
 import { ShellBanners } from './components/shell/ShellBanners.jsx';
 import { CommandPaletteModal } from './components/shell/CommandPaletteModal.jsx';
 import { DashboardView } from './components/dashboard/DashboardView.jsx';
+import { LoginView } from './components/auth/LoginView.jsx';
 
 const CHUNK_RELOAD_KEY = 'spanel_chunk_reload_ts';
 
@@ -4929,72 +4930,54 @@ function AppContent() {
   }
 
   // Login screen
-  if (bootstrapping) {
-    return <main className="login-page" style={panelSettings?.login_background_url ? { backgroundImage: `url(${panelSettings.login_background_url})`, backgroundSize: "cover", backgroundPosition: "center" } : {}}>
-      <section className="login-card">
-        <div className="login-brand">{renderBrandMark('login-brand-mark')}<div><p className="eyebrow">{panelSettings.app_name || 'spanel'}</p><h1>{t('Loading…')}</h1></div></div>
-      </section>
-    </main>;
-  }
-
-  if (!isAuthenticated) {
-    return <main className="login-page" style={panelSettings?.login_background_url ? { backgroundImage: `url(${panelSettings.login_background_url})`, backgroundSize: "cover", backgroundPosition: "center" } : {}}>
-      <section className="login-card">
-        <div className="login-card-head">
-          <div className="login-brand">
-            {renderBrandMark('login-brand-mark')}
-            <div>
-              <p className="eyebrow">{t('Server Management Panel')}</p>
-              <h1>{panelSettings.app_name || 'spanel'}</h1>
-            </div>
-          </div>
-          <LanguageToggle language={language} onChange={changeLanguage} />
-          <ThemeToggle theme={theme} onToggle={toggleTheme} />
-        </div>
-        {justChangedLoginCreds && (
-          <PasswordResultBox
-            title={t('New password ready to sign in')}
-            items={[
-              { label: t('Username'), value: justChangedLoginCreds.username, noticeMessage: t('Copied username.') },
-              { label: t('New password'), value: justChangedLoginCreds.password },
-            ]}
-            onDismiss={() => setJustChangedLoginCreds(null)}
-          />
-        )}
-        <div className="login-form">
-          <input value={username} onChange={e => setUsername(e.target.value)} placeholder={t('Username')} autoComplete="username" />
-          <input value={password} onChange={e => setPassword(e.target.value)} placeholder={t('Password')} type="password" autoComplete="current-password" onKeyDown={e => { if (e.key === 'Enter') login(); }} />
-          {passkeyPrompt && !needsTwoFactor && <div className="info-box">
-            <p className="hint">{t('Touch your passkey to sign in.')}</p>
-            <div className="site-app-form-actions">
-              <button disabled={!!loading} onClick={() => usePasskey(passkeyPrompt.options)}><KeyRound size={14} />{t('Try the passkey again')}</button>
-              {/* A passkey belongs to one hostname. Reaching the panel by
-                  another name offers nothing, so the app has to stay in reach. */}
-              {passkeyPrompt.canUseOtp && <button className="secondary-light" disabled={!!loading} onClick={() => { setNeedsTwoFactor(true); setPasskeyPrompt(null); setNotice(t('Enter the code from your authenticator app.')); }}>{t('Use a code instead')}</button>}
-            </div>
-          </div>}
-          {needsTwoFactor && <input value={otpCode} onChange={e => setOtpCode(e.target.value)} placeholder={t('Authentication code')} inputMode="numeric" autoComplete="one-time-code" onKeyDown={e => { if (e.key === 'Enter') login(); }} />}
-          <label className="login-remember">
-            <input type="checkbox" checked={rememberMe} onChange={e => setRememberMe(e.target.checked)} />{t('Keep me signed in for 30 days')}</label>
-          {/* Not onClick={login}: that hands login() the click event as its
-              passkey argument, so every click sent passkey=[object Object]
-              and an account without two-factor was refused with "no second
-              factor configured". Only Enter in a field ever worked. */}
-          <button disabled={!!loading || !username || !password} onClick={() => login()}>{loading ? t('Logging in...') : t('Login')}</button>
-        </div>
-        {demoAccess.enabled && <div className="demo-login">
-          <p className="demo-login-title"><Eye size={15} /><strong>{t('Demo')}</strong><span>{t('Look around without changing anything.')}</span></p>
-          {demoAccess.accounts.map(account => <div className="demo-login-row" key={account.slot}>
-            <div className="demo-login-account">
-              <strong>{t(account.slot === 'admin' ? 'Admin' : account.slot === 'reseller' ? 'Reseller' : 'End User')}</strong>
-              <code>{account.username} / {account.password}</code>
-            </div>
-            <button className="secondary-light" disabled={!!loading} onClick={() => { setViewLevel(null); login('', { username: account.username, password: account.password }); }}><LogIn size={14}/>{t('Sign in')}</button>
-          </div>)}
-        </div>}
-      </section>
-      {renderNotifications()}
-    </main>;
+  if (bootstrapping || !isAuthenticated) {
+    return (
+      <LoginView
+        bootstrapping={bootstrapping}
+        panelSettings={panelSettings}
+        brandInitials={brandInitials()}
+        appVersion={appVersion}
+        hostname={currentPanelHost()}
+        panelPort={currentPanelPort()}
+        theme={theme}
+        onToggleTheme={toggleTheme}
+        language={language}
+        onChangeLanguage={changeLanguage}
+        username={username}
+        onUsernameChange={setUsername}
+        password={password}
+        onPasswordChange={setPassword}
+        otpCode={otpCode}
+        onOtpCodeChange={setOtpCode}
+        rememberMe={rememberMe}
+        onRememberMeChange={setRememberMe}
+        loading={loading}
+        errorMessage={formatApiError(error, '').trim()}
+        onClearError={() => setError('')}
+        passkeyPrompt={passkeyPrompt}
+        needsTwoFactor={needsTwoFactor}
+        onUsePasskey={usePasskey}
+        onSwitchToOtp={() => {
+          setNeedsTwoFactor(true);
+          setPasskeyPrompt(null);
+          setNotice(t('Enter the code from your authenticator app.'));
+        }}
+        onCancelTwoFactor={() => {
+          setNeedsTwoFactor(false);
+          setOtpCode('');
+          setError('');
+        }}
+        onSubmitLogin={() => login()}
+        justChangedLoginCreds={justChangedLoginCreds}
+        onDismissChangedCreds={() => setJustChangedLoginCreds(null)}
+        demoAccess={demoAccess}
+        onDemoSignIn={account => {
+          setViewLevel(null);
+          login('', { username: account.username, password: account.password });
+        }}
+        notificationsNode={renderNotifications()}
+      />
+    );
   }
 
   if (standaloneEditor && isUser) return <AppContext.Provider value={sharedContextValue}>{renderStandaloneEditor()}</AppContext.Provider>;
