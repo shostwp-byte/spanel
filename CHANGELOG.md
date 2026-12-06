@@ -4,6 +4,21 @@ Mọi thay đổi, bản vá bảo mật, tối ưu hiệu năng và tính năng
 
 ---
 
+## [v1.0.15] — 2026-12-06
+
+Bản cập nhật tinh chỉnh UX & tối ưu kiến trúc điều hướng `v1.0.15` (cắt từ nhánh `release/1.0.14`, [PR #44](https://github.com/shostwp-byte/spanel/pull/44)):
+
+### 📈 Biểu đồ Real-time CPU & RAM Telemetry mượt 60fps
+- Thay `preserveAspectRatio="none"` bằng đo kích thước thực tế qua `ResizeObserver` (`viewBox="0 0 W H"`) giúp chữ trục và nét vẽ sắc nét, không bị kéo giãn.
+- Áp dụng **Monotone Cubic Hermite Spline (Fritsch-Carlson)** kết hợp nội suy **60fps (`requestAnimationFrame`, ease-out 620ms)** cho cả đường dữ liệu lẫn trần trục Y (hysteresis `40/60/80/100%`), nâng lên 20 điểm mẫu với nhịp 3 giây (`silent: true`) và điểm live phát sáng tại `0s`.
+
+### 🧭 Sidebar chuẩn Concept & Tinh gọn Hệ thống Menu (Gói 1 + Gói 2)
+- **Sidebar sát mẫu concept:** Ô lọc bo mềm không viền gắt, nút `Tổng quan` bo pill mềm, 6 tiêu đề nhóm **VIẾT HOA căn sát lề trái** kèm mũi tên chevron (thu gọn mặc định dạng accordion, `line-height: 1.55` tránh cắt dấu tiếng Việt), nút Heart viền mảnh và tự đẩy phiên bản `v1.0.15` sang dòng phụ khi tên thương hiệu dài (`> 9` ký tự).
+- **Khắc phục 7 điểm nghẽn điều phối:** Đồng bộ `mailTab` giữa `App.jsx` và `Mail.jsx` (Admin vào thẳng `Queue`, User `Spam Filters` vào thẳng `Domains`/Spam); cuộn về đầu trang trên `.sp2-content-scroll` khi chuyển trang; bổ sung guard `nodejs_manager` và ẩn mục addon chưa cài ở Admin (`dns`, `mail`, `malware`); nâng cấp `Ctrl+K` tìm kiếm theo cả nhãn gốc tiếng Anh + mô tả + thêm lối tắt 2FA; sửa nút `Đã ghim` trên Mobile Bottom Nav cuộn mượt tới `#pinned-section`; thêm bộ lọc trạng thái `Đang tạm ngưng` trực tiếp trong `Users.jsx`.
+- **Cân bằng 6 nhóm menu Admin & tương thích ngược 100% route cũ:** Gom sub-tab `Tất cả / Của tôi / Reseller / Quản trị viên` vào `Users.jsx` và `Gói Người dùng / Gói Đại lý` vào `Packages.jsx`; sắp xếp lại 2 nhóm `Bảo mật & Tường lửa` và `Giám sát & Nhật ký`; chuẩn hóa tên gọi chính xác (`Tường lửa Hệ thống`, `Quét Mã độc`, `Di chuyển & Nhập dữ liệu`, `Thống kê Tài khoản`) và tự ẩn nhóm `Hỗ trợ` trống ở Reseller/User khi chưa cấu hình `ticket_url`.
+
+---
+
 ## [v1.0.14] — 2026-12-06
 
 Phiên bản `v1.0.14` triển khai trọn bộ **UI/UX Redesign Đa Thiết Bị (Zero-Regression)** qua 5 giai đoạn (`PR #40`, `PR #41`, `PR #42`, `PR #43`), bảo toàn 100% logic của 51 trang chức năng hiện hữu, bổ sung đồng bộ tùy chọn giao diện qua Backend và đạt 10/10 tiêu chí nghiệm thu trên 5 độ phân giải (`360px`–`1440px`):
