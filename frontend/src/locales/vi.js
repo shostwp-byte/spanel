@@ -3136,6 +3136,19 @@ export const vi = {
   "UI Preview Mode: You are currently viewing the panel interface as": "Chế độ Xem trước Giao diện (UI Preview): Bạn đang xem với vai trò",
   "You are currently logged in as": "Bạn đang đăng nhập dưới quyền tài khoản",
   "Return to": "Quay lại",
+  "Accounts & Users": "Tài khoản & Người dùng",
+  "Hosting Packages": "Gói Hosting",
+  "Security & Firewall": "Bảo mật & Tường lửa",
+  "Monitoring & Logs": "Giám sát & Nhật ký",
+  "Firewall Manager": "Tường lửa Hệ thống",
+  "Panel Migration & Import": "Di chuyển & Nhập dữ liệu",
+  "Mail Server & Queue": "Máy chủ Mail & Hàng đợi",
+  "Account Statistics": "Thống kê Tài khoản",
+  "User Packages": "Gói Người dùng",
+  "Reseller Packages": "Gói Đại lý",
+  "Active Only": "Đang hoạt động",
+  "Suspended Only": "Đang tạm ngưng",
+  "All Users": "Tất cả Người dùng",
 };
 
 /* Said in English by the people who run these servers. Translating them

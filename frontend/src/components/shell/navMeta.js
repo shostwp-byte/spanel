@@ -1,4 +1,5 @@
 import {
+  Activity,
   Boxes,
   FolderOpen,
   Globe,
@@ -6,6 +7,7 @@ import {
   MessageSquare,
   Server,
   Settings,
+  Shield,
   Sparkles,
   Users,
   Wrench,
@@ -28,6 +30,8 @@ export const TONE_KEYS = [
 export const NAV_GROUP_ICONS = {
   account_manager: Users,
   server_manager: Server,
+  security_center: Shield,
+  monitoring: Activity,
   admin_tools: Wrench,
   reseller_tools: Wrench,
   email_manager: Mail,

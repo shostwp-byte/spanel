@@ -96,3 +96,34 @@ def test_mobile_bottom_nav_and_command_palette_contracts():
     assert ".sp2-content-scroll > .content-body" in css
     assert "button.sp2-icon-btn:hover:not(:disabled)" in css
     assert "button.sp2-nav-item.is-active" in css
+
+
+def test_menu_routing_and_architecture_consolidation():
+    app_src = APP_JSX.read_text(encoding="utf-8")
+    # Package 1: scroll-to-top on .sp2-content-scroll, mail_spam/suspend routes, nodejs guard, Ctrl+K keywords
+    assert "mainScrollRef.current?.scrollTo({ top: 0, left: 0, behavior: 'instant' })" in app_src
+    assert "mail_spam: '/mail-spam'" in app_src
+    assert "suspend: '/suspend'" in app_src
+    assert "page === 'nodejs_manager' && !nodejsManagerEnabled" in app_src
+    assert "getNavItemMeta(key)" in app_src
+    assert "id: 'nav-security'" in app_src
+    assert "document.getElementById('pinned-section')?.scrollIntoView" in app_src
+
+    # Package 2: streamlined Admin groups, accurate naming, consolidated Users/Packages tabs
+    assert "key: 'security_center'" in app_src
+    assert "key: 'monitoring'" in app_src
+    assert "'Firewall Manager'" in app_src
+    assert "'Malware Scanner'" in app_src
+    assert "'Panel Migration & Import'" in app_src
+    assert "hasTicketUrl" in app_src
+
+    mail_src = (SRC / "pages" / "Mail.jsx").read_text(encoding="utf-8")
+    assert "mailTab: contextMailTab" in mail_src
+
+    users_src = (SRC / "pages" / "Users.jsx").read_text(encoding="utf-8")
+    assert "sp2-submode-bar" in users_src
+    assert "statusFilter" in users_src
+
+    pkg_src = (SRC / "pages" / "Packages.jsx").read_text(encoding="utf-8")
+    assert "sp2-submode-bar" in pkg_src
+    assert "reseller_packages" in pkg_src

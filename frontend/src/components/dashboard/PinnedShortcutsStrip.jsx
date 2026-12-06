@@ -27,7 +27,7 @@ export function PinnedShortcutsStrip({
   }, [navSections, pinnedKeys, ticketUrl]);
 
   return (
-    <section className="sp2-card sp2-pinned-card" aria-label={t('Pinned Shortcuts')}>
+    <section id="pinned-section" className="sp2-card sp2-pinned-card" aria-label={t('Pinned Shortcuts')}>
       <div className="sp2-pinned-head">
         <div className="sp2-pinned-title-row">
           <Star size={15} className="sp2-pinned-star" fill="currentColor" />

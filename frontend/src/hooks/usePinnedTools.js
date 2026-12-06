@@ -7,6 +7,7 @@ export const DEFAULT_PINNED_KEYS = [
   'backups',
   'php',
   'applications',
+  'docker_manager',
   'ssl',
   'files',
   'websites',

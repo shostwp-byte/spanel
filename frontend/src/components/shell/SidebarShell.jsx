@@ -117,9 +117,12 @@ export function SidebarShell({
             <span className="sp2-brand-meta sp2-sidebar-label">
               <span className="sp2-brand-title-row">
                 <span className="sp2-brand-name" title={appName}>{appName}</span>
-                {appVersion && <span className="sp2-version-pill">v{appVersion}</span>}
+                {appVersion && appName.length <= 9 && <span className="sp2-version-pill">v{appVersion}</span>}
               </span>
-              <span className="sp2-brand-sub" style={{ display: 'block' }}>{t('Server Panel')}</span>
+              <span className="sp2-brand-sub-row">
+                <span className="sp2-brand-sub">{t('Server Panel')}</span>
+                {appVersion && appName.length > 9 && <span className="sp2-version-pill">v{appVersion}</span>}
+              </span>
             </span>
           </button>
 

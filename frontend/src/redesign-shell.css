@@ -92,6 +92,56 @@
   overflow-x: auto;
 }
 
+/* Consolidated Sub-mode Tab Bar (Users / Packages) */
+.sp2-submode-bar {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px;
+  margin-bottom: 12px;
+  border-radius: 12px;
+  background: var(--sp2-bg-subtle);
+  border: 1px solid var(--sp2-border-default);
+  max-width: 100%;
+  overflow-x: auto;
+}
+
+.sp2-submode-bar.sp2-submode-inline {
+  margin-bottom: 0;
+}
+
+.sp2-submode-bar button.sp2-submode-btn {
+  height: 30px;
+  min-height: 30px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 8px !important;
+  background: transparent;
+  color: var(--sp2-text-secondary);
+  font-size: 12px;
+  font-weight: 600 !important;
+  white-space: nowrap;
+  box-shadow: none !important;
+  transform: none !important;
+  cursor: pointer;
+  transition: background-color 0.14s ease, color 0.14s ease !important;
+}
+
+.sp2-submode-bar button.sp2-submode-btn:hover:not(:disabled) {
+  color: var(--sp2-text-primary);
+  background: rgba(148, 163, 184, 0.12);
+  transform: none !important;
+  box-shadow: none !important;
+}
+
+.sp2-submode-bar button.sp2-submode-btn.is-active,
+.sp2-submode-bar button.sp2-submode-btn.is-active:hover:not(:disabled) {
+  background: var(--sp2-bg-surface);
+  color: var(--sp2-brand-primary);
+  box-shadow: var(--sp2-shadow-sm) !important;
+  transform: none !important;
+}
+
 /* Stacking safety: legacy overlays & toasts always render above shell drawer/popovers */
 .sp2-shell .chmod-backdrop,
 .sp2-shell .modal-backdrop {
@@ -302,8 +352,16 @@ button.sp2-brand-btn:hover:not(:disabled) {
   flex: 0 0 auto;
 }
 
+.sp2-brand-sub-row {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  margin-top: 1px;
+}
+
 .sp2-brand-sub {
-  margin: 1px 0 0;
+  margin: 0;
   font-size: 10.5px;
   color: var(--sp2-text-secondary);
   overflow: hidden;

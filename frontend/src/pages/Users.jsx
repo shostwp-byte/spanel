@@ -58,6 +58,7 @@ export function UsersPage({
   const isAdminMode = mode === 'administrators' || mode === 'create_admin';
   const isCreateMode = mode.startsWith('create_');
   const [ownerFilter, setOwnerFilter] = useState('all');
+  const [statusFilter, setStatusFilter] = useState(() => (mode === 'suspend' ? 'suspended' : 'all'));
   const [searchQuery, setSearchQuery] = useState('');
   const [emailTouched, setEmailTouched] = useState(false);
 
@@ -132,6 +133,9 @@ export function UsersPage({
       if (ownerFilter.startsWith('mgr:') && Number(creator.id) !== Number(ownerFilter.slice(4))) return false;
     }
 
+    if (statusFilter === 'suspended' && !u.is_suspended && u.status !== 'suspended') return false;
+    if (statusFilter === 'active' && (u.is_suspended || u.status === 'suspended')) return false;
+
     if (searchQuery.trim()) {
       const q = searchQuery.trim().toLowerCase();
       const userDomains = getUserDomains(u);
@@ -181,6 +185,7 @@ export function UsersPage({
       mail_accounts_limit: firstPkg ? (firstPkg.mail_accounts_limit ?? 10) : 10,
     }));
     setOwnerFilter('all');
+    setStatusFilter(mode === 'suspend' ? 'suspended' : 'all');
     setEditingUser(null);
     if (isCreateMode) setUserTab('add');
     else setUserTab('list');
@@ -539,8 +544,32 @@ export function UsersPage({
       (assignedRole !== 'end_user' || !!normalizeDomainFinal(newUser.domain)) &&
       (assignedRole === 'admin' || !!newUser.package_id);
 
+    const adminAccountModes = [
+      ['users', 'All Users'],
+      ['my_users', 'My Users'],
+      ['resellers', 'Resellers'],
+      ['administrators', 'Administrators'],
+    ];
+    const activeAdminMode = mode === 'my_users' ? 'my_users' : isResellerMode ? 'resellers' : isAdminMode ? 'administrators' : 'users';
+
     return (
       <div className="users-page user-clean-shell">
+        {isAdmin && (
+          <div className="sp2-submode-bar" role="tablist" aria-label={t('Accounts & Users')}>
+            {adminAccountModes.map(([targetKey, label]) => (
+              <button
+                key={targetKey}
+                type="button"
+                role="tab"
+                aria-selected={activeAdminMode === targetKey}
+                className={`sp2-submode-btn${activeAdminMode === targetKey ? ' is-active' : ''}`}
+                onClick={() => navigateToPage(targetKey)}
+              >
+                {t(label)}
+              </button>
+            ))}
+          </div>
+        )}
         <div className="pkg-list-card user-mgmt-card">
           <div className="user-mgmt-toolbar">
             <div className="user-mgmt-tabs" role="tablist" aria-label={t('Panel user sections')}>
@@ -584,6 +613,11 @@ export function UsersPage({
                         {mgr.username} ({t(roleLabel(mgr.role))})
                       </option>
                     ))}
+                  </select>
+                )}
+                {!isAdminMode && (
+                  <select value={statusFilter} onChange={e => setStatusFilter(e.target.value)} className="user-owner-select" aria-label={t('Status')}>
+                    <option value="all">{t('All Statuses')}</option><option value="active">{t('Active Only')}</option><option value="suspended">{t('Suspended Only')}</option>
                   </select>
                 )}
                 <button type="button" className="secondary-light user-refresh-btn" disabled={!!loading} onClick={loadUsers}>

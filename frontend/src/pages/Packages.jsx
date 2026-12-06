@@ -106,7 +106,7 @@ function formatCount(val) {
 
 export function PackagesPage({ mode = 'users' }) {
   const {
-    packages, users, request, setNotice, setError, loading, loadPackages, loadUsers,
+    packages, users, request, setNotice, setError, loading, loadPackages, loadUsers, isAdmin, navigateToPage,
   } = useAppContext();
 
   const [packageTab, setPackageTab] = useState('list');
@@ -472,10 +472,32 @@ export function PackagesPage({ mode = 'users' }) {
       }}
     >
       <div className="section-title" style={{ marginBottom: '16px', alignItems: 'center', flexWrap: 'wrap' }}>
-        <div>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '12px', flexWrap: 'wrap' }}>
           <h2 style={{ margin: 0 }}>
             {mode === 'resellers' ? t('Manage Reseller Packages') : t('Manage User Packages')}
           </h2>
+          {isAdmin && (
+            <div className="sp2-submode-bar sp2-submode-inline" role="tablist" aria-label={t('Hosting Packages')}>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={mode !== 'resellers'}
+                className={`sp2-submode-btn${mode !== 'resellers' ? ' is-active' : ''}`}
+                onClick={() => navigateToPage('packages')}
+              >
+                {t('User Packages')}
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={mode === 'resellers'}
+                className={`sp2-submode-btn${mode === 'resellers' ? ' is-active' : ''}`}
+                onClick={() => navigateToPage('reseller_packages')}
+              >
+                {t('Reseller Packages')}
+              </button>
+            </div>
+          )}
         </div>
 
         {packageTab === 'list' ? (

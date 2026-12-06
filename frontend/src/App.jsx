@@ -17,7 +17,7 @@ import { WebsiteSelect } from './components/WebsiteSelect.jsx';
 import { PasswordField, PasswordResultBox, generateStrongPassword } from './components/PasswordField.jsx';
 import { usePinnedTools } from './hooks/usePinnedTools.js';
 import { useSidebarState } from './hooks/useSidebarState.js';
-import { ROLE_HEADER_META } from './components/shell/navMeta.js';
+import { ROLE_HEADER_META, getNavItemMeta } from './components/shell/navMeta.js';
 import { SidebarShell } from './components/shell/SidebarShell.jsx';
 import { TopHeader } from './components/shell/TopHeader.jsx';
 import { MobileBottomNav } from './components/shell/MobileBottomNav.jsx';
@@ -255,10 +255,20 @@ function composeWebPorts(plan, wanted) {
   return service?.container_ports || [];
 }
 
-// Pages opened from inside another page instead of the sidebar. They have no
-// nav entry of their own, so without this the header falls back to the first
-// item and titles the page "Dashboard".
-const NAV_PARENT_PAGE = { 'waf-site': 'waf', 'malware-scan': 'malware', 'panel-settings': 'settings' };
+// Pages opened from inside another page or consolidated sub-tabs. Mapping them
+// to their parent keeps the sidebar highlight and page title accurate while
+// preserving 100% backward compatibility with existing bookmarks and URLs.
+const NAV_PARENT_PAGE = {
+  'waf-site': 'waf',
+  'malware-scan': 'malware',
+  'panel-settings': 'settings',
+  my_users: 'users',
+  resellers: 'users',
+  administrators: 'users',
+  suspend: 'users',
+  reseller_packages: 'packages',
+  mail_spam: 'mail',
+};
 
 // 'waf-site' is reached from the WAF overview rather than the sidebar, but it
 // still belongs to Settings so the menu stays open and WAF stays highlighted.
@@ -280,6 +290,7 @@ const PAGE_ROUTES = {
   backups: '/backups',
   users: '/users',
   my_users: '/my-users',
+  suspend: '/suspend',
   resource_monitor: '/resource-monitor',
   move_users: '/move-users',
   message_templates: '/message-templates',
@@ -314,6 +325,7 @@ const PAGE_ROUTES = {
   mail: '/email',
   mail_forwarders: '/mail-forwarders',
   mail_auto: '/mail-autoresponders',
+  mail_spam: '/mail-spam',
   docker_manager: '/docker-manager',
   nodejs_manager: '/nodejs-manager',
   laravel_manager: '/laravel-manager',
@@ -409,6 +421,7 @@ const USER_ALLOWED_PAGES = new Set([
   'mail',
   'mail_forwarders',
   'mail_auto',
+  'mail_spam',
   'applications',
   'docker_manager',
   'nodejs_manager',
@@ -1777,6 +1790,7 @@ function AppContent() {
   // own restoration ran before the page had content and restored nothing.
   useLayoutEffect(() => {
     window.scrollTo({ top: 0, left: 0, behavior: 'instant' });
+    mainScrollRef.current?.scrollTo({ top: 0, left: 0, behavior: 'instant' });
   }, [page]);
   useEffect(() => {
     if ('scrollRestoration' in window.history) window.history.scrollRestoration = 'manual';
@@ -3492,6 +3506,7 @@ function AppContent() {
       (page === 'dns' && !dnsAddonInstalled) ||
       (isMailPage && !mailAddonInstalled) ||
       (isAppsPage && !appsFeatureEnabled) ||
+      (page === 'nodejs_manager' && !nodejsManagerEnabled) ||
       (page === 'mcp' && !mcpAddonInstalled) ||
       (isMalwarePage && !malwareAddonInstalled) ||
       (page === 'notifications')
@@ -3505,6 +3520,7 @@ function AppContent() {
     dnsAddonInstalled,
     mailAddonInstalled,
     appsFeatureEnabled,
+    nodejsManagerEnabled,
     mcpAddonInstalled,
     malwareAddonInstalled,
     navigateToPage,
@@ -3518,80 +3534,76 @@ function AppContent() {
   // is on - Application, AI assistants, Notifications.
 
 
+  const hasTicketUrl = Boolean((panelSettings?.ticket_url || '').trim());
   let navSections = [];
   if (isAdmin) {
     navSections = [
       { key: 'account_manager', title: 'Account Manager', items: [
-        ['users', 'Show All Users', Users],
-        ['my_users', 'My Users', Users],
-        ['resource_monitor', 'Resource Monitor', Cpu],
-        ['packages', 'Manage User Packages', Boxes],
+        ['users', 'Accounts & Users', Users],
+        ['packages', 'Hosting Packages', Boxes],
         ['move_users', 'Move Users Between Resellers', ArrowRightLeft],
-        ['message_templates', 'Message templates', FileText],
         ['change_passwords', 'Change Passwords', KeyRound],
-        ['resellers', 'Resellers', Users],
-        ['reseller_packages', 'Manage Reseller Packages', Boxes],
-        ['administrators', 'Administrators', Shield],
+        ['message_templates', 'Message templates', FileText],
+        ['message_all', 'Message All Users', Mail],
       ]},
       { key: 'server_manager', title: 'Server Manager', items: [
         ['settings', 'Administrator Settings', SettingsIcon],
+        ['services', 'System Services', Activity],
+        ['php', 'PHP Settings', Code2],
         ['custom_httpd', 'Custom HTTPD Configurations', Server],
-        ['dns', 'DNS Administration', Network],
         ['ipmanager', 'IP Management', Network],
         ['name_servers', 'Name Servers', Globe],
         ['multi_server', 'Multi Server Setup', Server],
-        ['php', 'PHP Settings', Code2],
+        ...(dnsAddonInstalled ? [['dns', 'DNS Administration', Network]] : []),
+        ...(mailAddonInstalled ? [['mail', 'Mail Server & Queue', Mail]] : []),
+      ]},
+      { key: 'security_center', title: 'Security & Firewall', items: [
+        ['firewall', 'Firewall Manager', Shield],
+        ['waf', 'Web Application Firewall', ShieldAlert],
+        ['brute_force', 'Brute Force Monitor', ShieldAlert],
         ['server_tls', 'Server TLS Certificate', Lock],
+        ...(malwareAddonInstalled ? [['malware', 'Malware Scanner', Bug]] : []),
+      ]},
+      { key: 'monitoring', title: 'Monitoring & Logs', items: [
+        ['resource_monitor', 'Resource Monitor', Cpu],
+        ['process_monitor', 'Process Monitor', Activity],
+        ['server_statistics', 'Server Statistics', BarChart],
+        ['access-logs', 'Access & Error Logs', FileText],
+        ['all_crons', 'All User Cron Jobs', Clock],
         ...(notificationsAddonInstalled ? [['notifications', 'System Notifications', Bell]] : []),
-        ['custombuild', 'CustomBuild', Wrench],
       ]},
       { key: 'admin_tools', title: 'Admin Tools', items: [
         ['backups', 'Backup and Restore', Archive],
-        ['brute_force', 'Brute Force Monitor', ShieldAlert],
-        ['process_monitor', 'Process Monitor', Activity],
-        ['mail', 'Mail Queue Administration', Mail],
-        ['services', 'System Services', Activity],
-        ['migration', 'cPanel Import', Copy],
-        ['message_all', 'Message All Users', Mail],
-        ['reseller_settings', 'Customize Skin', SettingsIcon],
+        ['migration', 'Panel Migration & Import', Copy],
+        ['custombuild', 'CustomBuild', Wrench],
+        ['reseller_settings', 'Customize Skin', LayoutTemplate],
         ['maintenance', 'Maintenance', Wrench],
-      ]},
-      { key: 'system_info', title: 'System Info & Files', items: [
-        ['access-logs', 'Access & Error Logs', FileText],
-        ['all_crons', 'All User Cron Jobs', Clock],
-        ['server_statistics', 'Server Statistics', BarChart],
-      ]},
-      { key: 'extra_features', title: 'Extra Features', items: [
         ['addons', 'Addon Manager', Boxes],
-        ['waf', 'Web Application Firewall', ShieldAlert],
-        ['malware', 'Imunify360 Plugin', Bug],
-        ['firewall', 'ConfigServer Security & Firewall', Shield],
         ...(appsFeatureEnabled ? [['applications', 'Applications (Node/Python/Docker)', Cpu]] : []),
         ...(mcpAddonInstalled ? [['mcp', 'AI Assistants (MCP)', Bot]] : []),
       ]},
       { key: 'support', title: 'Support', items: [
-        ['create_ticket', 'Support Ticket', MessageSquare],
         ['updates', 'Updates', RotateCcw],
         ['licensing', 'Licensing', Key],
+        ['create_ticket', 'Support Ticket', MessageSquare],
       ]}
     ];
   } else if (isReseller) {
     navSections = [
       { key: 'account_manager', title: 'Account Manager', items: [
         ['users', 'List Users', Users],
-        ['resource_monitor', 'Resource Monitor', Cpu],
         ['packages', 'Manage User Packages', Boxes],
         ['change_passwords', 'Change Passwords', KeyRound],
-        ['suspend', 'Suspend / Unsuspend', AlertTriangle],
       ]},
       { key: 'reseller_tools', title: 'Reseller Tools', items: [
-        ['reseller_settings', 'Customize Skin', SettingsIcon],
+        ['reseller_settings', 'Customize Skin', LayoutTemplate],
         ['backups', 'Backup and Restore', Archive],
-        ['migration', 'cPanel Import', Copy],
+        ['migration', 'Panel Migration & Import', Copy],
         ['ipmanager', 'IP Management', Network],
-        ['server_statistics', 'System/Service Info', BarChart],
       ]},
-      { key: 'system_info', title: 'System Info & Files', items: [
+      { key: 'monitoring', title: 'Monitoring & Logs', items: [
+        ['resource_monitor', 'Resource Monitor', Cpu],
+        ['server_statistics', 'Account Statistics', BarChart],
         ['access-logs', 'Access & Error Logs', FileText],
       ]},
       { key: 'extra_features', title: 'Extra Features', items: [
@@ -3599,9 +3611,9 @@ function AppContent() {
         ...(appsFeatureEnabled ? [['applications', 'Applications (Node/Python/Docker)', Cpu]] : []),
         ...(mcpAddonInstalled ? [['mcp', 'AI Assistants (MCP)', Bot]] : []),
       ]},
-      { key: 'support', title: 'Support', items: [
+      ...(hasTicketUrl ? [{ key: 'support', title: 'Support', items: [
         ['create_ticket', 'Support Ticket', MessageSquare],
-      ]}
+      ]}] : [])
     ];
   } else {
     navSections = [
@@ -3641,9 +3653,9 @@ function AppContent() {
         ['access-logs', 'Access & Error Logs', FileText],
         ['site_stats', 'Site Summary / Statistics', BarChart],
       ]},
-      { key: 'support', title: 'Support', items: [
+      ...(hasTicketUrl ? [{ key: 'support', title: 'Support', items: [
         ['create_ticket', 'Support Ticket', MessageSquare],
-      ]}
+      ]}] : [])
     ];
   }
   navSections = navSections.filter(section => Array.isArray(section.items) && section.items.length > 0);
@@ -3664,10 +3676,13 @@ function AppContent() {
       navigateToPage('mail');
       return;
     }
+    if (key === 'mail') {
+      setMailTab(isAdmin ? 'queue' : 'mailboxes');
+      navigateToPage('mail');
+      return;
+    }
     if (key === 'suspend') {
-      setUserTab('list');
-      navigateToPage('users');
-      setNotice(t('Use the Suspend / Unsuspend action on any user account below.'));
+      navigateToPage('suspend');
       return;
     }
     if (key === 'log_viewer') {
@@ -3723,8 +3738,9 @@ function AppContent() {
       {
         id: 'nav-dashboard',
         category: t('Navigation'),
-        title: t('Dashboard'),
+        title: t('Overview'),
         subtitle: '/',
+        keywords: 'dashboard overview tong quan home',
         icon: Home,
         run: () => navigateToPage('dashboard'),
       },
@@ -3732,16 +3748,49 @@ function AppContent() {
     navSections.forEach(sec => {
       (sec.items || []).forEach(([key, label, Icon]) => {
         if (key === 'create_ticket') return;
+        const meta = getNavItemMeta(key);
         list.push({
           id: `nav-${key}`,
           category: t(sec.title || 'Menu'),
           title: t(label),
           subtitle: PAGE_ROUTES[key] || `/${key}`,
+          keywords: `${label} ${meta.desc || ''} ${meta.desc ? t(meta.desc) : ''}`,
           icon: Icon || Globe,
           run: () => handleNavSelect(key),
         });
       });
     });
+    if (isAdmin) {
+      [
+        ['my_users', 'My Users', 'Account Manager', Users],
+        ['resellers', 'Resellers', 'Account Manager', Users],
+        ['administrators', 'Administrators', 'Account Manager', Shield],
+        ['reseller_packages', 'Reseller Packages', 'Account Manager', Boxes],
+      ].forEach(([key, label, cat, Icon]) => {
+        const meta = getNavItemMeta(key);
+        list.push({
+          id: `nav-${key}`,
+          category: t(cat),
+          title: t(label),
+          subtitle: PAGE_ROUTES[key] || `/${key}`,
+          keywords: `${label} ${meta.desc || ''} ${meta.desc ? t(meta.desc) : ''}`,
+          icon: Icon,
+          run: () => handleNavSelect(key),
+        });
+      });
+    }
+    if (isAdmin || isReseller) {
+      const secMeta = getNavItemMeta('security');
+      list.push({
+        id: 'nav-security',
+        category: t('Account'),
+        title: t('Account security'),
+        subtitle: '/security',
+        keywords: `2FA Two-Step Authentication security passkey ${secMeta.desc || ''} ${secMeta.desc ? t(secMeta.desc) : ''}`,
+        icon: LockKeyhole,
+        run: () => navigateToPage('security'),
+      });
+    }
     if (isUser) {
       (websites || []).forEach(site => {
         list.push({
@@ -3775,16 +3824,18 @@ function AppContent() {
         });
       });
     }
-    (siteApps?.items || []).forEach(app => {
-      list.push({
-        id: `app-${app.id}`,
-        category: t('Application'),
-        title: app.name,
-        subtitle: `${app.kind} · 127.0.0.1:${app.port}`,
-        icon: Cpu,
-        run: () => navigateToPage('applications'),
+    if (appsFeatureEnabled) {
+      (siteApps?.items || []).forEach(app => {
+        list.push({
+          id: `app-${app.id}`,
+          category: t('Application'),
+          title: app.name,
+          subtitle: `${app.kind} · 127.0.0.1:${app.port}`,
+          icon: Cpu,
+          run: () => navigateToPage(isUser ? 'docker_manager' : 'applications'),
+        });
       });
-    });
+    }
     if (isAdmin || isReseller) {
       (users || []).forEach(u => {
         list.push({
@@ -3798,16 +3849,17 @@ function AppContent() {
       });
     }
     const q = cmdPaletteQuery.trim().toLowerCase();
-    if (!q) return list.slice(0, 25);
+    if (!q) return list.slice(0, 40);
     return list
       .filter(
         item =>
           item.title.toLowerCase().includes(q) ||
           item.category.toLowerCase().includes(q) ||
-          (item.subtitle || '').toLowerCase().includes(q)
+          (item.subtitle || '').toLowerCase().includes(q) ||
+          (item.keywords || '').toLowerCase().includes(q)
       )
-      .slice(0, 25);
-  }, [navSections, websites, databases, siteApps, users, isAdmin, isReseller, cmdPaletteQuery, t]);
+      .slice(0, 30);
+  }, [navSections, websites, databases, siteApps, users, isAdmin, isReseller, isUser, appsFeatureEnabled, cmdPaletteQuery, t]);
 
   function renderNotifications() {
     const errorMessage = formatApiError(error, '').trim();
@@ -4811,7 +4863,7 @@ function AppContent() {
     if (page === 'message_all') return <MessageAllPage request={request} isAdmin={isAdmin} />;
     if (page === 'mail_forwarders') return mailAddonInstalled ? <MailForwardersPage request={request} isAdmin={isAdmin} /> : renderAddonMissing('mail');
     if (page === 'mail_auto') return mailAddonInstalled ? <MailAutorespondersPage request={request} isAdmin={isAdmin} /> : renderAddonMissing('mail');
-    if (page === 'mail') return mailAddonInstalled ? <MailPage request={request} API={API} isAdmin={isAdmin} users={users} isReseller={isReseller} renderCopyBlock={renderCopyBlock} renderDnsRecordEditor={renderDnsRecordEditor} dnsTtlLabel={dnsTtlLabel} setPanelSettingsTab={setPanelSettingsTab} setPage={setPage} /> : renderAddonMissing('mail');
+    if (page === 'mail' || page === 'mail_spam') return mailAddonInstalled ? <MailPage request={request} API={API} isAdmin={isAdmin} users={users} isReseller={isReseller} renderCopyBlock={renderCopyBlock} renderDnsRecordEditor={renderDnsRecordEditor} dnsTtlLabel={dnsTtlLabel} setPanelSettingsTab={setPanelSettingsTab} setPage={setPage} /> : renderAddonMissing('mail');
     // Reachable by URL after the addon is removed, so it answers for itself
     // rather than rendering a page whose every request would be refused.
     if (page === 'wordpress_manager') return <WordPressManagerPage request={request} websites={roleScopedWebsites} openWebsiteFileManager={openWebsiteFileManager} navigateToPage={navigateToPage} />;
@@ -4851,7 +4903,8 @@ function AppContent() {
     if (page === 'settings' || page === 'panel-settings') return isAdmin ? <SettingsPage request={request} isAdmin={isAdmin} users={users} loadPanelSettings={loadPanelSettings} currentPanelHost={currentPanelHost} /> : renderAdminOnly();
     const usersProps = { request, isAdmin, isReseller, mailAddonInstalled, loadUsers, loadPackages, websites, refreshAll, assignWebsiteId, setAssignWebsiteId, assignUserId, setAssignUserId, assignDomainToUser };
     if (page === 'users') return <UsersPage {...usersProps} mode="users" />;
-    if (page === 'my_users' || page === 'suspend') return <UsersPage {...usersProps} mode="my_users" />;
+    if (page === 'my_users') return <UsersPage {...usersProps} mode="my_users" />;
+    if (page === 'suspend') return <UsersPage {...usersProps} mode="suspend" />;
     if (page === 'resource_monitor') return <ResourceMonitorPage request={request} isAdmin={isAdmin} isReseller={isReseller} />;
     if (page === 'resellers') return <UsersPage {...usersProps} mode="resellers" />;
     if (page === 'administrators') return <UsersPage {...usersProps} mode="administrators" />;
@@ -5084,12 +5137,13 @@ function AppContent() {
             openCmdPalette();
           }}
           onTogglePinned={() => {
-            const next = !showPinnedOnly;
-            setShowPinnedOnly(next);
-            if (next) {
-              if (effectivePage !== 'dashboard') navigateToPage('dashboard');
-              openDrawer();
+            closeDrawer();
+            if (effectivePage !== 'dashboard') {
+              navigateToPage('dashboard');
             }
+            window.setTimeout(() => {
+              document.getElementById('pinned-section')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+            }, 60);
           }}
           onOpenMenu={openDrawer}
         />
