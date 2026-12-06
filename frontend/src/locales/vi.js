@@ -3118,6 +3118,7 @@ export const vi = {
   "Pinned": "Đã ghim",
   "Menu": "Danh mục",
   "Real-time CPU & RAM Telemetry": "Biểu đồ tải CPU & RAM theo thời gian thực",
+  "Auto-refreshes every 3 seconds": "Cập nhật tự động mỗi 3 giây",
   "Auto-refreshes every 5 seconds": "Cập nhật tự động mỗi 5 giây",
   "Mark all read": "Đánh dấu đã đọc",
   "Role:": "Vai trò:",

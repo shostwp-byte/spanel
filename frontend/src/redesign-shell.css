@@ -375,7 +375,7 @@ button.sp2-filter-clear-btn:hover:not(:disabled) {
   padding: 8px 10px 12px;
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 4px;
 }
 
 .sp2-nav-group {
@@ -387,26 +387,92 @@ button.sp2-filter-clear-btn:hover:not(:disabled) {
 button.sp2-nav-group-btn {
   width: 100%;
   height: auto;
-  min-height: 24px;
+  min-height: 36px;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 6px;
-  padding: 4px 10px;
+  gap: 8px;
+  padding: 7px 10px;
   border: 0;
+  border-radius: 10px;
   background: transparent;
-  color: var(--sp2-text-muted);
-  font-size: 10px;
-  font-weight: 700;
-  text-transform: uppercase;
-  letter-spacing: 0.06em;
+  color: var(--sp2-text-primary);
+  font-size: 12.5px;
+  font-weight: 600;
+  text-align: left;
   box-shadow: none;
   cursor: pointer;
+  transition: background-color 0.14s ease, color 0.14s ease;
 }
 
 button.sp2-nav-group-btn:hover:not(:disabled) {
-  background: transparent;
+  background: var(--sp2-bg-subtle);
+  color: var(--sp2-text-primary);
+}
+
+button.sp2-nav-group-btn.is-expanded {
+  background: var(--sp2-bg-subtle);
+  color: var(--sp2-text-primary);
+}
+
+button.sp2-nav-group-btn.has-active {
+  color: var(--sp2-brand-primary);
+}
+
+.sp2-nav-group-left {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.sp2-nav-group-icon {
+  flex: 0 0 auto;
   color: var(--sp2-text-secondary);
+}
+
+button.sp2-nav-group-btn.has-active .sp2-nav-group-icon,
+button.sp2-nav-group-btn.is-expanded .sp2-nav-group-icon {
+  color: var(--sp2-brand-primary);
+}
+
+.sp2-nav-group-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex: 0 0 auto;
+  color: var(--sp2-text-muted);
+}
+
+.sp2-nav-group-count {
+  font-size: 10px;
+  font-weight: 600;
+  font-family: var(--font-mono);
+  padding: 1px 6px;
+  border-radius: 9999px;
+  background: var(--sp2-bg-subtle);
+  color: var(--sp2-text-secondary);
+}
+
+button.sp2-nav-group-btn.is-expanded .sp2-nav-group-count {
+  background: var(--sp2-bg-surface);
+}
+
+.sp2-nav-group-items {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 2px 0 4px 16px;
+  padding-left: 8px;
+  border-left: 1px solid var(--sp2-border-default);
+}
+
+button.sp2-nav-subitem,
+a.sp2-nav-subitem {
+  padding: 6px 10px;
+  min-height: 32px;
+  font-size: 12px;
 }
 
 button.sp2-nav-item,
@@ -555,9 +621,15 @@ button.sp2-donate-pill-btn:hover:not(:disabled) {
   display: none;
 }
 
-.sp2-sidebar.is-collapsed .sp2-nav-item {
+.sp2-sidebar.is-collapsed .sp2-nav-item,
+.sp2-sidebar.is-collapsed button.sp2-nav-group-btn {
   justify-content: center;
   padding: 8px;
+}
+
+.sp2-sidebar.is-collapsed .sp2-nav-group-left {
+  justify-content: center;
+  flex: 0 0 auto;
 }
 
 .sp2-sidebar.is-collapsed .sp2-sidebar-footer {

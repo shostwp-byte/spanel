@@ -50,6 +50,12 @@ def test_sidebar_shell_separates_pin_star_and_donate_heart_and_preserves_ticket(
     assert "is-collapsed" in src
     assert "is-drawer-open" in src
     assert "sp2-drawer-backdrop" in src
+    assert "expandedGroups" in src
+    assert "hasActiveChild" in src
+    assert "sp2-nav-group-count" in src
+    hook_src = (SRC / "hooks" / "useSidebarState.js").read_text(encoding="utf-8")
+    assert "expandedGroups" in hook_src
+    assert "expandGroup" in hook_src
 
 
 def test_top_header_enforces_rbac_role_switcher_and_mobile_language_access():

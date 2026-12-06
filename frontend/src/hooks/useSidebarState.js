@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 
 export const SIDEBAR_COLLAPSED_KEY = 'spanel-sidebar-collapsed';
-export const SIDEBAR_GROUPS_KEY = 'spanel-sidebar-groups';
+export const SIDEBAR_GROUPS_KEY = 'spanel-sidebar-expanded-groups';
 
 function readBoolStorage(key, fallback = false) {
   try {
@@ -27,7 +27,8 @@ function readObjectStorage(key) {
 
 export function useSidebarState() {
   const [sidebarCollapsed, setSidebarCollapsed] = useState(() => readBoolStorage(SIDEBAR_COLLAPSED_KEY, false));
-  const [collapsedGroups, setCollapsedGroups] = useState(() => readObjectStorage(SIDEBAR_GROUPS_KEY));
+  // Default {} -> all sidebar groups start cleanly collapsed (accordion mode).
+  const [expandedGroups, setExpandedGroups] = useState(() => readObjectStorage(SIDEBAR_GROUPS_KEY));
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [sidebarFilter, setSidebarFilter] = useState('');
 
@@ -41,11 +42,11 @@ export function useSidebarState() {
 
   useEffect(() => {
     try {
-      localStorage.setItem(SIDEBAR_GROUPS_KEY, JSON.stringify(collapsedGroups));
+      localStorage.setItem(SIDEBAR_GROUPS_KEY, JSON.stringify(expandedGroups));
     } catch {
       // Ignore storage errors.
     }
-  }, [collapsedGroups]);
+  }, [expandedGroups]);
 
   useEffect(() => {
     if (!drawerOpen) return undefined;
@@ -68,12 +69,15 @@ export function useSidebarState() {
     setDrawerOpen(false);
   }, []);
 
+  // Accordion toggle: expanding one group collapses others to keep the sidebar compact.
   const toggleGroupCollapsed = useCallback(groupKey => {
     if (!groupKey) return;
-    setCollapsedGroups(prev => ({
-      ...prev,
-      [groupKey]: !prev[groupKey],
-    }));
+    setExpandedGroups(prev => (prev[groupKey] ? {} : { [groupKey]: true }));
+  }, []);
+
+  const expandGroup = useCallback(groupKey => {
+    if (!groupKey) return;
+    setExpandedGroups({ [groupKey]: true });
   }, []);
 
   return {
@@ -84,8 +88,10 @@ export function useSidebarState() {
     setDrawerOpen,
     openDrawer,
     closeDrawer,
-    collapsedGroups,
+    expandedGroups,
+    collapsedGroups: expandedGroups,
     toggleGroupCollapsed,
+    expandGroup,
     sidebarFilter,
     setSidebarFilter,
   };

@@ -1,23 +1,63 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { t } from '../../i18n.js';
 
-function buildSmoothPath(points) {
-  if (points.length === 0) return '';
-  if (points.length === 1) return `M ${points[0].x} ${points[0].y}`;
+const VISIBLE_POINTS = 20;
+const POLL_SECONDS = 3;
+
+/* Monotone Cubic Hermite Spline (Fritsch-Carlson).
+ * Guarantees C1 smoothness with ZERO overshoot/undershoot between samples. */
+function buildMonotonePath(points) {
+  const n = points.length;
+  if (n === 0) return '';
+  if (n === 1) return `M ${points[0].x.toFixed(1)} ${points[0].y.toFixed(1)}`;
+  if (n === 2) {
+    return `M ${points[0].x.toFixed(1)} ${points[0].y.toFixed(1)} L ${points[1].x.toFixed(1)} ${points[1].y.toFixed(1)}`;
+  }
+
+  const dx = new Array(n - 1);
+  const dy = new Array(n - 1);
+  const m = new Array(n - 1);
+  for (let i = 0; i < n - 1; i++) {
+    dx[i] = points[i + 1].x - points[i].x;
+    dy[i] = points[i + 1].y - points[i].y;
+    m[i] = dx[i] !== 0 ? dy[i] / dx[i] : 0;
+  }
+
+  const tangents = new Array(n);
+  tangents[0] = m[0];
+  tangents[n - 1] = m[n - 2];
+  for (let i = 1; i < n - 1; i++) {
+    if (m[i - 1] * m[i] <= 0) {
+      tangents[i] = 0;
+    } else {
+      const w1 = 2 * dx[i] + dx[i - 1];
+      const w2 = dx[i] + 2 * dx[i - 1];
+      tangents[i] = (w1 + w2) / (w1 / m[i - 1] + w2 / m[i]);
+    }
+  }
+
   let d = `M ${points[0].x.toFixed(1)} ${points[0].y.toFixed(1)}`;
-  for (let i = 0; i < points.length - 1; i++) {
-    const p0 = points[Math.max(0, i - 1)];
-    const p1 = points[i];
-    const p2 = points[i + 1];
-    const p3 = points[Math.min(points.length - 1, i + 2)];
-    const tension = 0.2;
-    const cp1x = p1.x + (p2.x - p0.x) * tension;
-    const cp1y = p1.y + (p2.y - p0.y) * tension;
-    const cp2x = p2.x - (p3.x - p1.x) * tension;
-    const cp2y = p2.y - (p3.y - p1.y) * tension;
-    d += ` C ${cp1x.toFixed(1)} ${cp1y.toFixed(1)}, ${cp2x.toFixed(1)} ${cp2y.toFixed(1)}, ${p2.x.toFixed(1)} ${p2.y.toFixed(1)}`;
+  for (let i = 0; i < n - 1; i++) {
+    const h = dx[i] / 3;
+    const cp1x = points[i].x + h;
+    const cp1y = points[i].y + tangents[i] * h;
+    const cp2x = points[i + 1].x - h;
+    const cp2y = points[i + 1].y - tangents[i + 1] * h;
+    d += ` C ${cp1x.toFixed(1)} ${cp1y.toFixed(1)}, ${cp2x.toFixed(1)} ${cp2y.toFixed(1)}, ${points[i + 1].x.toFixed(1)} ${points[i + 1].y.toFixed(1)}`;
   }
   return d;
+}
+
+function chooseNiceCeiling(peak, prevCeiling) {
+  const bands = [40, 60, 80, 100];
+  const needed = Math.min(100, peak + 8);
+  const target = bands.find(b => b >= needed) || 100;
+  // Hysteresis: step up immediately, step down only when peak stays comfortably below.
+  if (prevCeiling && target < prevCeiling) {
+    const lowerBand = bands[Math.max(0, bands.indexOf(prevCeiling) - 1)];
+    if (peak > lowerBand - 12) return prevCeiling;
+  }
+  return target;
 }
 
 export function TelemetryChart({
@@ -31,17 +71,93 @@ export function TelemetryChart({
   storageLimitBytes,
 }) {
   const [hoverIdx, setHoverIdx] = useState(null);
+  const canvasRef = useRef(null);
+  const [size, setSize] = useState({ width: 560, height: 196 });
 
-  const normalizedSeries = useMemo(() => {
+  useEffect(() => {
+    const node = canvasRef.current;
+    if (!node) return undefined;
+    const updateSize = () => {
+      const rect = node.getBoundingClientRect();
+      const w = Math.max(240, Math.round(rect.width));
+      const h = Math.max(150, Math.round(rect.height));
+      setSize(prev => (prev.width === w && prev.height === h ? prev : { width: w, height: h }));
+    };
+    updateSize();
+    if (typeof ResizeObserver !== 'undefined') {
+      const observer = new ResizeObserver(updateSize);
+      observer.observe(node);
+      return () => observer.disconnect();
+    }
+    window.addEventListener('resize', updateSize);
+    return () => window.removeEventListener('resize', updateSize);
+  }, [isAdmin]);
+
+  const targetSeries = useMemo(() => {
     const raw = telemetryHistory.length > 0
       ? telemetryHistory
       : [{ cpu: 0, ram: 0 }];
-    const targetLen = 12;
-    if (raw.length >= targetLen) return raw.slice(-targetLen);
-    const padCount = targetLen - raw.length;
-    const first = raw[0];
-    return [...Array.from({ length: padCount }, () => first), ...raw];
+    if (raw.length >= VISIBLE_POINTS) return raw.slice(-VISIBLE_POINTS);
+    const padCount = VISIBLE_POINTS - raw.length;
+    // Pad smoothly using the latest steady value when only 1-2 samples exist
+    // so an initial load spike never draws a giant cliff across the whole chart.
+    const baseline = raw.length === 1 ? raw[0] : raw[0];
+    return [...Array.from({ length: padCount }, () => ({ cpu: baseline.cpu, ram: baseline.ram })), ...raw];
   }, [telemetryHistory]);
+
+  const [renderedSeries, setRenderedSeries] = useState(targetSeries);
+  const [renderedYMax, setRenderedYMax] = useState(40);
+  const currentSeriesRef = useRef(targetSeries);
+  const currentYMaxRef = useRef(40);
+  const ceilingRef = useRef(40);
+
+  useEffect(() => {
+    if (!isAdmin) return undefined;
+    const fromSeries = currentSeriesRef.current.length === targetSeries.length
+      ? currentSeriesRef.current
+      : targetSeries;
+    const peak = Math.max(
+      ...targetSeries.map(s => Math.max(Number(s.cpu) || 0, Number(s.ram) || 0)),
+      5
+    );
+    const nextCeiling = chooseNiceCeiling(peak, ceilingRef.current);
+    ceilingRef.current = nextCeiling;
+
+    const fromYMax = currentYMaxRef.current;
+    const duration = 620;
+    const start = performance.now();
+    let rafId = 0;
+
+    const tick = now => {
+      const elapsed = now - start;
+      const progress = Math.min(1, elapsed / duration);
+      // Cubic ease-out for fluid 60fps transitions without abrupt jumps
+      const eased = 1 - Math.pow(1 - progress, 3);
+
+      const frame = targetSeries.map((pt, i) => {
+        const prevPt = fromSeries[i] || pt;
+        return {
+          cpu: prevPt.cpu + (pt.cpu - prevPt.cpu) * eased,
+          ram: prevPt.ram + (pt.ram - prevPt.ram) * eased,
+        };
+      });
+      const frameYMax = fromYMax + (nextCeiling - fromYMax) * eased;
+
+      currentSeriesRef.current = frame;
+      currentYMaxRef.current = frameYMax;
+      setRenderedSeries(frame);
+      setRenderedYMax(frameYMax);
+
+      if (progress < 1) {
+        rafId = window.requestAnimationFrame(tick);
+      }
+    };
+
+    rafId = window.requestAnimationFrame(tick);
+    return () => {
+      if (rafId) window.cancelAnimationFrame(rafId);
+    };
+  }, [isAdmin, targetSeries]);
 
   if (!isAdmin) {
     const sum = dashSummary || {};
@@ -111,45 +227,44 @@ export function TelemetryChart({
     );
   }
 
-  const W = 560;
-  const H = 190;
-  const padL = 36;
-  const padR = 12;
-  const padT = 12;
+  const W = size.width;
+  const H = size.height;
+  const padL = 40;
+  const padR = 14;
+  const padT = 14;
   const padB = 26;
-  const plotW = W - padL - padR;
-  const plotH = H - padT - padB;
+  const plotW = Math.max(100, W - padL - padR);
+  const plotH = Math.max(80, H - padT - padB);
 
-  const peak = Math.max(
-    ...normalizedSeries.map(s => Math.max(Number(s.cpu) || 0, Number(s.ram) || 0)),
-    10
-  );
-  const yMax = Math.min(100, Math.max(40, Math.ceil((peak + 8) / 10) * 10));
-  const yTicks = [0, 0.25, 0.5, 0.75, 1].map(ratio => Math.round(yMax * ratio));
+  const yMax = Math.max(40, renderedYMax);
+  const labelMax = ceilingRef.current;
+  const yTicks = [0, 0.25, 0.5, 0.75, 1].map(ratio => Math.round(labelMax * ratio));
 
-  const xFor = i => padL + (i / Math.max(1, normalizedSeries.length - 1)) * plotW;
+  const xFor = i => padL + (i / Math.max(1, renderedSeries.length - 1)) * plotW;
   const yFor = val => {
     const clamped = Math.max(0, Math.min(yMax, Number(val) || 0));
     return padT + plotH - (clamped / yMax) * plotH;
   };
 
-  const cpuPts = normalizedSeries.map((s, i) => ({ x: xFor(i), y: yFor(s.cpu) }));
-  const ramPts = normalizedSeries.map((s, i) => ({ x: xFor(i), y: yFor(s.ram) }));
-  const cpuLine = buildSmoothPath(cpuPts);
-  const ramLine = buildSmoothPath(ramPts);
+  const cpuPts = renderedSeries.map((s, i) => ({ x: xFor(i), y: yFor(s.cpu) }));
+  const ramPts = renderedSeries.map((s, i) => ({ x: xFor(i), y: yFor(s.ram) }));
+  const cpuLine = buildMonotonePath(cpuPts);
+  const ramLine = buildMonotonePath(ramPts);
   const baseY = (padT + plotH).toFixed(1);
   const cpuArea = `${cpuLine} L ${cpuPts[cpuPts.length - 1].x.toFixed(1)} ${baseY} L ${cpuPts[0].x.toFixed(1)} ${baseY} Z`;
   const ramArea = `${ramLine} L ${ramPts[ramPts.length - 1].x.toFixed(1)} ${baseY} L ${ramPts[0].x.toFixed(1)} ${baseY} Z`;
 
-  const activeIdx = hoverIdx !== null ? hoverIdx : normalizedSeries.length - 1;
-  const activeSample = normalizedSeries[activeIdx] || { cpu: 0, ram: 0 };
+  const lastIdx = renderedSeries.length - 1;
+  const activeIdx = hoverIdx !== null ? hoverIdx : lastIdx;
+  const activeSample = targetSeries[activeIdx] || { cpu: 0, ram: 0 };
+  const xTickIndices = [0, 5, 10, 15, lastIdx];
 
   return (
     <div className="sp2-card sp2-telemetry-chart-card">
       <div className="sp2-card-head">
         <div style={{ minWidth: 0 }}>
           <h3 className="sp2-card-title">{t('Real-time CPU & RAM Telemetry')}</h3>
-          <p className="sp2-card-sub">{t('Auto-refreshes every 5 seconds')}</p>
+          <p className="sp2-card-sub">{t('Auto-refreshes every 3 seconds')}</p>
         </div>
         <div className="sp2-chart-legend">
           <span className="sp2-legend-item">
@@ -163,10 +278,11 @@ export function TelemetryChart({
         </div>
       </div>
 
-      <div className="sp2-telemetry-canvas">
+      <div className="sp2-telemetry-canvas" ref={canvasRef}>
         <svg
+          width={W}
+          height={H}
           viewBox={`0 0 ${W} ${H}`}
-          preserveAspectRatio="none"
           className="sp2-telemetry-svg"
           role="img"
           aria-label={t('Real-time CPU & RAM Telemetry')}
@@ -193,14 +309,14 @@ export function TelemetryChart({
                   x2={W - padR}
                   y2={y}
                   stroke="var(--sp2-border-default)"
-                  strokeDasharray="3 3"
+                  strokeDasharray="3 4"
                   strokeWidth="1"
                 />
                 <text
-                  x={padL - 6}
-                  y={y + 3}
+                  x={padL - 8}
+                  y={y + 3.5}
                   textAnchor="end"
-                  fontSize="10"
+                  fontSize="10.5"
                   fill="var(--sp2-text-secondary)"
                   fontFamily="var(--font-mono)"
                 >
@@ -210,15 +326,15 @@ export function TelemetryChart({
             );
           })}
 
-          {[0, 3, 6, 9, 11].map(idx => {
-            const secondsAgo = (11 - idx) * 5;
+          {xTickIndices.map(idx => {
+            const secondsAgo = (lastIdx - idx) * POLL_SECONDS;
             return (
               <text
                 key={idx}
                 x={xFor(idx)}
                 y={H - 6}
-                textAnchor={idx === 0 ? 'start' : idx === 11 ? 'end' : 'middle'}
-                fontSize="10"
+                textAnchor={idx === 0 ? 'start' : idx === lastIdx ? 'end' : 'middle'}
+                fontSize="10.5"
                 fill="var(--sp2-text-secondary)"
                 fontFamily="var(--font-mono)"
               >
@@ -229,8 +345,14 @@ export function TelemetryChart({
 
           <path d={ramArea} fill="url(#sp2RamGrad)" />
           <path d={cpuArea} fill="url(#sp2CpuGrad)" />
-          <path d={ramLine} fill="none" stroke="#10b981" strokeWidth="2.2" strokeLinecap="round" />
-          <path d={cpuLine} fill="none" stroke="#6366f1" strokeWidth="2.2" strokeLinecap="round" />
+          <path d={ramLine} fill="none" stroke="#10b981" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />
+          <path d={cpuLine} fill="none" stroke="#6366f1" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />
+
+          {/* Live endpoint indicators on the latest (0s) point */}
+          <circle cx={ramPts[lastIdx].x} cy={ramPts[lastIdx].y} r="5.5" fill="#10b981" fillOpacity="0.2" />
+          <circle cx={ramPts[lastIdx].x} cy={ramPts[lastIdx].y} r="3" fill="#10b981" stroke="var(--sp2-bg-surface)" strokeWidth="1.5" />
+          <circle cx={cpuPts[lastIdx].x} cy={cpuPts[lastIdx].y} r="5.5" fill="#6366f1" fillOpacity="0.2" />
+          <circle cx={cpuPts[lastIdx].x} cy={cpuPts[lastIdx].y} r="3" fill="#6366f1" stroke="var(--sp2-bg-surface)" strokeWidth="1.5" />
 
           {hoverIdx !== null && (
             <g>
@@ -240,16 +362,16 @@ export function TelemetryChart({
                 x2={xFor(hoverIdx)}
                 y2={padT + plotH}
                 stroke="var(--sp2-text-muted)"
-                strokeDasharray="2 2"
+                strokeDasharray="2 3"
                 strokeWidth="1"
               />
-              <circle cx={ramPts[hoverIdx].x} cy={ramPts[hoverIdx].y} r="3.5" fill="#10b981" stroke="var(--sp2-bg-surface)" strokeWidth="1.5" />
-              <circle cx={cpuPts[hoverIdx].x} cy={cpuPts[hoverIdx].y} r="3.5" fill="#6366f1" stroke="var(--sp2-bg-surface)" strokeWidth="1.5" />
+              <circle cx={ramPts[hoverIdx].x} cy={ramPts[hoverIdx].y} r="4" fill="#10b981" stroke="var(--sp2-bg-surface)" strokeWidth="1.75" />
+              <circle cx={cpuPts[hoverIdx].x} cy={cpuPts[hoverIdx].y} r="4" fill="#6366f1" stroke="var(--sp2-bg-surface)" strokeWidth="1.75" />
             </g>
           )}
 
-          {normalizedSeries.map((_, idx) => {
-            const sliceW = plotW / normalizedSeries.length;
+          {renderedSeries.map((_, idx) => {
+            const sliceW = plotW / renderedSeries.length;
             const rx = Math.max(padL, xFor(idx) - sliceW / 2);
             return (
               <rect

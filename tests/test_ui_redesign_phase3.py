@@ -51,6 +51,10 @@ def test_telemetry_chart_is_pure_svg_theme_reactive_and_rbac_safe():
     assert "var(--sp2-text-secondary)" in src
     assert "sp2CpuGrad" in src
     assert "sp2RamGrad" in src
+    assert "buildMonotonePath" in src
+    assert "requestAnimationFrame" in src
+    assert "ResizeObserver" in src
+    assert 'preserveAspectRatio="none"' not in src
 
 
 def test_side_health_panel_pinned_strip_and_feature_grid_contracts():

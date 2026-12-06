@@ -1508,8 +1508,9 @@ function AppContent() {
     drawerOpen,
     openDrawer,
     closeDrawer,
-    collapsedGroups,
+    expandedGroups,
     toggleGroupCollapsed,
+    expandGroup,
     sidebarFilter,
     setSidebarFilter,
   } = useSidebarState();
@@ -2400,14 +2401,14 @@ function AppContent() {
   }
 
   async function loadResourceUsage() {
-    const data = await request('/services/resource-usage');
+    const data = await request('/services/resource-usage', { silent: true });
     if (data) {
       setResourceUsage(data);
       const cpuVal = Number(data?.cpu?.percent);
       const ramVal = Number(data?.memory?.percent);
       if (Number.isFinite(cpuVal) || Number.isFinite(ramVal)) {
         setTelemetryHistory(prev => [
-          ...prev.slice(-11),
+          ...prev.slice(-19),
           {
             cpu: Number.isFinite(cpuVal) ? Math.max(0, Math.min(100, cpuVal)) : 0,
             ram: Number.isFinite(ramVal) ? Math.max(0, Math.min(100, ramVal)) : 0,
@@ -3420,7 +3421,7 @@ function AppContent() {
   useEffect(() => {
     if (!isAuthenticated || page !== 'dashboard' || !isAdmin) return undefined;
     loadResourceUsage();
-    const timer = setInterval(loadResourceUsage, 5000);
+    const timer = setInterval(loadResourceUsage, 3000);
     return () => clearInterval(timer);
   }, [isAuthenticated, page, isAdmin]);
 
@@ -5009,8 +5010,9 @@ function AppContent() {
         onToggleCollapse={handleToggleSidebarCollapsed}
         drawerOpen={drawerOpen}
         onCloseDrawer={closeDrawer}
-        collapsedGroups={collapsedGroups}
+        expandedGroups={expandedGroups}
         onToggleGroup={toggleGroupCollapsed}
+        onExpandGroup={expandGroup}
         sidebarFilter={sidebarFilter}
         onFilterChange={setSidebarFilter}
         pinnedKeys={pinnedKeys}

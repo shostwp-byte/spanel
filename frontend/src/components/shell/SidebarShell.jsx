@@ -12,7 +12,7 @@ import {
   X,
 } from 'lucide-react';
 import { t } from '../../i18n.js';
-import { getNavItemMeta } from './navMeta.js';
+import { getNavGroupIcon, getNavItemMeta } from './navMeta.js';
 
 export function SidebarShell({
   navSections,
@@ -28,8 +28,9 @@ export function SidebarShell({
   onToggleCollapse,
   drawerOpen,
   onCloseDrawer,
-  collapsedGroups,
+  expandedGroups = {},
   onToggleGroup,
+  onExpandGroup,
   sidebarFilter,
   onFilterChange,
   pinnedKeys,
@@ -101,7 +102,7 @@ export function SidebarShell({
             </span>
             <span className="sp2-brand-meta sp2-sidebar-label">
               <span className="sp2-brand-title-row">
-                <span className="sp2-brand-name">{appName}</span>
+                <span className="sp2-brand-name" title={appName}>{appName}</span>
                 {appVersion && <span className="sp2-version-pill">v{appVersion}</span>}
               </span>
               <span className="sp2-brand-sub" style={{ display: 'block' }}>{t('Server Panel')}</span>
@@ -187,79 +188,104 @@ export function SidebarShell({
             </div>
           ) : (
             filteredSections.map(section => {
-              const isGroupCollapsed = !!collapsedGroups[section.key] && !filterQuery;
+              const GroupIcon = getNavGroupIcon(section.key);
+              const hasActiveChild =
+                effectivePage !== 'dashboard' &&
+                section.items.some(([key]) => navPage === key);
+              const isExpanded =
+                !sidebarCollapsed &&
+                (!!filterQuery || showPinnedOnly || !!expandedGroups[section.key] || hasActiveChild);
+
               return (
                 <div className="sp2-nav-group" key={section.key}>
                   {section.title && (
                     <button
                       type="button"
-                      className="sp2-nav-group-btn sp2-sidebar-label"
-                      onClick={() => onToggleGroup(section.key)}
-                      aria-expanded={!isGroupCollapsed}
+                      className={`sp2-nav-group-btn${isExpanded ? ' is-expanded' : ''}${hasActiveChild ? ' has-active' : ''}`}
+                      onClick={() => {
+                        if (sidebarCollapsed) {
+                          onToggleCollapse();
+                          if (onExpandGroup) onExpandGroup(section.key);
+                          else onToggleGroup(section.key);
+                        } else {
+                          onToggleGroup(section.key);
+                        }
+                      }}
+                      aria-expanded={isExpanded}
+                      title={t(section.title)}
                     >
-                      <span className="sp2-nav-item-label">{t(section.title)}</span>
-                      {isGroupCollapsed ? <ChevronRight size={12} /> : <ChevronDown size={12} />}
+                      <span className="sp2-nav-group-left">
+                        <GroupIcon size={15} className="sp2-nav-group-icon" />
+                        <span className="sp2-nav-item-label sp2-sidebar-label">{t(section.title)}</span>
+                      </span>
+                      <span className="sp2-nav-group-right sp2-sidebar-label">
+                        <span className="sp2-nav-group-count">{section.items.length}</span>
+                        {isExpanded ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
+                      </span>
                     </button>
                   )}
 
-                  {!isGroupCollapsed &&
-                    section.items.map(([key, label, Icon]) => {
-                      const isUnimplemented = unimplementedKeys.includes(key);
-                      const translated = t(label);
+                  {isExpanded && (
+                    <div className="sp2-nav-group-items">
+                      {section.items.map(([key, label, Icon]) => {
+                        const isUnimplemented = unimplementedKeys.includes(key);
+                        const translated = t(label);
 
-                      if (key === 'create_ticket') {
-                        if (ticketHref) {
+                        if (key === 'create_ticket') {
+                          if (ticketHref) {
+                            return (
+                              <a
+                                key={key}
+                                href={ticketHref}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="sp2-nav-item sp2-nav-subitem"
+                                title={ticketHref}
+                                onClick={onCloseDrawer}
+                              >
+                                <Icon size={15} style={{ flexShrink: 0 }} />
+                                <span className="sp2-nav-item-label sp2-sidebar-label">{translated}</span>
+                                <ExternalLink size={12} className="sp2-sidebar-label" style={{ opacity: 0.55, flexShrink: 0 }} />
+                              </a>
+                            );
+                          }
                           return (
-                            <a
+                            <button
                               key={key}
-                              href={ticketHref}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="sp2-nav-item"
-                              title={ticketHref}
-                              onClick={onCloseDrawer}
+                              type="button"
+                              className="sp2-nav-item sp2-nav-subitem is-disabled"
+                              onClick={() => {
+                                onCloseDrawer();
+                                onUnconfiguredTicket();
+                              }}
+                              title={t('Support Ticket URL is not configured. Administrators can set it in Settings.')}
                             >
-                              <Icon size={16} style={{ flexShrink: 0 }} />
+                              <Icon size={15} style={{ flexShrink: 0 }} />
                               <span className="sp2-nav-item-label sp2-sidebar-label">{translated}</span>
-                              <ExternalLink size={12} className="sp2-sidebar-label" style={{ opacity: 0.55, flexShrink: 0 }} />
-                            </a>
+                            </button>
                           );
                         }
+
+                        const active = navPage === key && effectivePage !== 'dashboard';
                         return (
                           <button
                             key={key}
                             type="button"
-                            className="sp2-nav-item is-disabled"
+                            className={`sp2-nav-item sp2-nav-subitem${active ? ' is-active' : ''}${isUnimplemented ? ' is-disabled' : ''}`}
                             onClick={() => {
                               onCloseDrawer();
-                              onUnconfiguredTicket();
+                              onSelectNav(key);
                             }}
-                            title={t('Support Ticket URL is not configured. Administrators can set it in Settings.')}
+                            aria-current={active ? 'page' : undefined}
+                            title={isUnimplemented ? t('Coming soon') : translated}
                           >
-                            <Icon size={16} style={{ flexShrink: 0 }} />
+                            <Icon size={15} style={{ flexShrink: 0 }} />
                             <span className="sp2-nav-item-label sp2-sidebar-label">{translated}</span>
                           </button>
                         );
-                      }
-
-                      const active = navPage === key && effectivePage !== 'dashboard';
-                      return (
-                        <button
-                          key={key}
-                          type="button"
-                          className={`sp2-nav-item${active ? ' is-active' : ''}${isUnimplemented ? ' is-disabled' : ''}`}
-                          onClick={() => {
-                            onCloseDrawer();
-                            onSelectNav(key);
-                          }}
-                          aria-current={active ? 'page' : undefined}
-                          title={isUnimplemented ? t('Coming soon') : translated}
-                        >
-                          <Icon size={16} style={{ flexShrink: 0 }} />
-                          <span className="sp2-nav-item-label sp2-sidebar-label">{translated}</span>
-                        </button>
-                      );
-                    })}
+                      })}
+                    </div>
+                  )}
                 </div>
               );
             })
