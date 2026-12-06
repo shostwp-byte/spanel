@@ -23,6 +23,7 @@ import { TopHeader } from './components/shell/TopHeader.jsx';
 import { MobileBottomNav } from './components/shell/MobileBottomNav.jsx';
 import { ShellBanners } from './components/shell/ShellBanners.jsx';
 import { CommandPaletteModal } from './components/shell/CommandPaletteModal.jsx';
+import { DashboardView } from './components/dashboard/DashboardView.jsx';
 
 const CHUNK_RELOAD_KEY = 'spanel_chunk_reload_ts';
 
@@ -1095,6 +1096,7 @@ function AppContent() {
 
 
   const [resourceUsage, setResourceUsage] = useState(null);
+  const [telemetryHistory, setTelemetryHistory] = useState([]);
   const [dashSummary, setDashSummary] = useState(null);
   // Notifications addon: my own settings, and (administrators) the server's.
   const [notifyMe, setNotifyMe] = useState(null);
@@ -1524,6 +1526,7 @@ function AppContent() {
       '.sidebar, .topbar, .top-actions, .user-menu, .mobile-nav-toggle, ' +
       '.sp2-sidebar, .sp2-header, .sp2-role-strip-mobile, .sp2-bottom-nav, ' +
       '.sp2-cmd-modal, .sp2-feature-card, .sp2-pill, .sp2-pinned-list, ' +
+      '.sp2-side-item-row, .sp2-refresh-btn, .sp2-card-pin-btn, .sp2-quick-btn, ' +
       '[role="tab"], [role="tablist"], [role="menuitem"], [role="switch"], ' +
       '.segmented-control, .user-mgmt-tabs, .user-mgmt-tab, .backup-tabs, ' +
       '.da-grid-card, .da-cat-header, .da-tree-Caret, .da-tree-label, .da-crumb-link, ' +
@@ -1830,6 +1833,7 @@ function AppContent() {
     setUserTab('list');
     setAdminAccountForm({ email: '', current_password: '', password: '', confirm_password: '', code: '' });
     setResourceUsage(null);
+    setTelemetryHistory([]);
     setServiceStates({});
     setBackupTab('website');
     setBackupJobs([]);
@@ -2387,7 +2391,20 @@ function AppContent() {
 
   async function loadResourceUsage() {
     const data = await request('/services/resource-usage');
-    if (data) setResourceUsage(data);
+    if (data) {
+      setResourceUsage(data);
+      const cpuVal = Number(data?.cpu?.percent);
+      const ramVal = Number(data?.memory?.percent);
+      if (Number.isFinite(cpuVal) || Number.isFinite(ramVal)) {
+        setTelemetryHistory(prev => [
+          ...prev.slice(-11),
+          {
+            cpu: Number.isFinite(cpuVal) ? Math.max(0, Math.min(100, cpuVal)) : 0,
+            ram: Number.isFinite(ramVal) ? Math.max(0, Math.min(100, ramVal)) : 0,
+          },
+        ]);
+      }
+    }
   }
 
 
@@ -3947,150 +3964,51 @@ function AppContent() {
   }
 
   function renderDashboard() {
-    const cpu = resourceUsage?.cpu || {};
-    const memory = resourceUsage?.memory || {};
-    const disk = resourceUsage?.disk || {};
-    const network = resourceUsage?.network || {};
-    const networkTotal = (Number(network.rx_per_sec) || 0) + (Number(network.tx_per_sec) || 0);
+    const handleTogglePin = (key, displayName) => {
+      const wasPinned = isPinned(key);
+      togglePin(key);
+      setNotice(
+        wasPinned
+          ? t('Unpinned "{name}" from shortcuts.', { name: displayName })
+          : t('Pinned "{name}" to shortcuts.', { name: displayName })
+      );
+    };
 
-    const sum = dashSummary || {};
-    const sites = sum.websites || { total: websites.length, suspended: 0, waf_on: websites.filter(site => site.waf_enabled).length };
-    const ssl = sum.ssl || { total: websites.length, secured: websites.filter(site => site.ssl_enabled).length, unsecured: [], unsecured_count: 0 };
-    const dbCount = sum.databases?.total ?? databases.length;
+    const handleRefreshDashboard = () => {
+      loadDashboardSummary();
+      if (isAdmin) loadResourceUsage();
+    };
 
-    const storageLimit = currentUser ? storageLimitBytes(currentUser) : 0;
-    const siteLimit = currentUser ? Number(currentUser.website_limit ?? -1) : -1;
-    const hasSiteLimit = siteLimit >= 0;
-    const usedBytes = currentUser ? (Number(currentUser.storage_used_bytes) || 0) : 0;
-    const pct = (used, limit) => limit > 0 ? (used / limit) * 100 : null;
-
-    let quickActions = [];
-    if (isReseller) {
-      quickActions = [
-        { key: 'add-user', icon: Users, label: t('List / Modify Users'), primary: true, run: () => navigateToPage('users') },
-        { key: 'packages', icon: Boxes, label: t('Manage User Packages'), run: () => navigateToPage('packages') },
-        { key: 'backup', icon: Archive, label: t('Backup and Restore'), run: () => navigateToPage('backups') },
-        { key: 'waf', icon: Shield, label: t('Web Application Firewall'), run: () => navigateToPage('waf') },
-        { key: 'stats', icon: Activity, label: t('System Info'), run: () => navigateToPage('server_statistics') },
-      ];
-    } else if (!isAdmin) {
-      quickActions = [
-        { key: 'site', icon: Plus, label: t('Add Domain'), primary: true, run: () => { setCreateFormOpen(true); navigateToPage('websites'); } },
-        { key: 'db', icon: Database, label: t('New database'), run: () => { setDbCreateOpen(true); navigateToPage('databases'); } },
-        { key: 'ssl', icon: Lock, label: t('Install SSL'), run: () => navigateToPage('ssl') },
-        { key: 'backup', icon: Archive, label: t('Back up a website'), run: () => navigateToPage('backups') },
-        {
-          key: 'sftp', icon: KeyRound, label: t('New SFTP account'), run: () => {
-            navigateToPage('sftp');
-            window.setTimeout(() => document.querySelector('.sftp-form input')?.focus(), 150);
-          }
-        }
-      ];
-    }
-
-    const iconColors = [
-      '#3b82f6', '#10b981', '#f59e0b', '#8b5cf6', '#ec4899', '#14b8a6', '#6366f1', '#f43f5e', '#84cc16'
-    ];
-    let colorIndex = 0;
-
-    const gridSections = navSections.map(section => ({
-      title: section.title,
-      items: section.items.map(([key, label, Icon]) => {
-        const color = iconColors[colorIndex % iconColors.length];
-        colorIndex++;
-        return { label, icon: Icon, key, color };
-      })
-    }));
-
-    return <div className="dashboard user-grid-dashboard">
-      <div className="dashboard-hero">
-        <div>
-          <h2>{t('Welcome back,')} {currentUser?.username || username || 'Admin'}</h2>
-          <p>{t('Your control panel overview and quick actions.')}</p>
-        </div>
-        <div className="hero-quick-actions">
-          {quickActions.slice(0, 3).map(action => <button type="button" key={action.key} className={action.primary ? 'primary' : 'secondary'} onClick={action.run}><action.icon size={15} />{action.label}</button>)}
-        </div>
-      </div>
-
-      <div className="aapanel-resources-grid" style={{ '--meter-cols': isAdmin ? 4 : 3 }}>
-        {isAdmin ? <>
-          <ResourceCard icon={Cpu} label="CPU" value={formatPercent(cpu.percent)} percent={cpu.percent} detail={cpu.load?.length ? t('Load {load}', { load: cpu.load.join(' / ') }) : t('{count} cores', { count: cpu.cores || '--' })} />
-          <ResourceCard icon={MemoryStick} label="RAM" value={formatPercent(memory.percent)} percent={memory.percent} detail={`${formatBytes(memory.used)} / ${formatBytes(memory.total)}`} />
-          <ResourceCard icon={HardDrive} label={t('Disk')} value={formatPercent(disk.percent)} percent={disk.percent} detail={`${formatBytes(disk.used)} / ${formatBytes(disk.total)}`} />
-          <ResourceCard icon={Network} label={t('Network')} value={`${formatBytes(networkTotal)}/s`} detail={t('Down {down}/s · Up {up}/s', { down: formatBytes(network.rx_per_sec), up: formatBytes(network.tx_per_sec) })} />
-        </> : currentUser ? <>
-          <ResourceCard icon={HardDrive} label={t('Storage')} value={storageLimit ? formatPercent(pct(usedBytes, storageLimit)) : formatBytes(usedBytes)} percent={storageLimit ? pct(usedBytes, storageLimit) : null} detail={storageLimit ? t('{used} of {limit}', { used: formatBytes(usedBytes), limit: formatBytes(storageLimit) }) : t('unlimited')} />
-          <ResourceCard icon={Globe} label={t('Websites')} value={hasSiteLimit ? `${websites.length} / ${siteLimit}` : String(websites.length)} percent={siteLimit > 0 ? pct(websites.length, siteLimit) : (siteLimit === 0 ? 100 : null)} detail={hasSiteLimit ? t('{used} of {limit}', { used: websites.length, limit: siteLimit }) : t('unlimited')} />
-          <ResourceCard icon={Database} label={t('Databases')} value={String(databases.length)} percent={null} detail={t('in your account')} />
-        </> : null}
-      </div>
-
-      <div className="da-grids-wrapper">
-        {gridSections.map((section, i) => (
-          <div key={i} className="da-grid-section">
-            <h3 className="da-grid-title">{t(section.title)}</h3>
-            <div className="da-grid-items">
-              {section.items.map(item => {
-                const isUnimplemented = UNIMPLEMENTED_NAV_KEYS.includes(item.key);
-                if (item.key === 'create_ticket') {
-                  const ticketUrl = (panelSettings?.ticket_url || '').trim();
-                  const ticketHref = ticketUrl ? (/^https?:\/\//i.test(ticketUrl) ? ticketUrl : `https://${ticketUrl}`) : '';
-                  if (ticketHref) {
-                    return (
-                      <a
-                        key={item.key}
-                        href={ticketHref}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="da-grid-card"
-                        style={{ textDecoration: 'none' }}
-                        title={ticketHref}
-                      >
-                        <div className="da-grid-icon" style={{ color: item.color, background: `${item.color}15` }}>
-                          <item.icon size={28} strokeWidth={1.5} />
-                        </div>
-                        <span className="da-grid-label">{t(item.label)}</span>
-                      </a>
-                    );
-                  }
-                  return (
-                    <button
-                      type="button"
-                      key={item.key}
-                      className="da-grid-card"
-                      onClick={() => setNotice(t('Support Ticket URL is not configured. Administrators can set it in Settings.'))}
-                      style={{ opacity: 0.5 }}
-                      title={t('Support Ticket URL is not configured. Administrators can set it in Settings.')}
-                    >
-                      <div className="da-grid-icon" style={{ color: item.color, background: `${item.color}15` }}>
-                        <item.icon size={28} strokeWidth={1.5} />
-                      </div>
-                      <span className="da-grid-label">{t(item.label)}</span>
-                    </button>
-                  );
-                }
-                return (
-                  <button
-                    type="button"
-                    key={item.key}
-                    className="da-grid-card"
-                    onClick={() => handleNavSelect(item.key)}
-                    style={isUnimplemented ? { opacity: 0.5 } : {}}
-                    title={isUnimplemented ? t('Coming soon') : ''}
-                  >
-                    <div className="da-grid-icon" style={{ color: item.color, background: `${item.color}15` }}>
-                      <item.icon size={28} strokeWidth={1.5} />
-                    </div>
-                    <span className="da-grid-label">{t(item.label)}</span>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-        ))}
-      </div>
-    </div>;
+    return (
+      <DashboardView
+        currentUser={currentUser}
+        username={username}
+        effectiveRole={effectiveRole}
+        isAdmin={isAdmin}
+        isReseller={isReseller}
+        hostname={currentPanelHost()}
+        resourceUsage={resourceUsage}
+        telemetryHistory={telemetryHistory}
+        dashSummary={dashSummary}
+        websites={roleScopedWebsites}
+        databases={databases}
+        packages={packages}
+        siteApps={siteApps}
+        navSections={navSections}
+        panelSettings={panelSettings}
+        pinnedKeys={pinnedKeys}
+        showPinnedOnly={showPinnedOnly}
+        unimplementedKeys={UNIMPLEMENTED_NAV_KEYS}
+        storageLimitBytes={storageLimitBytes}
+        onSelectNav={handleNavSelect}
+        onTogglePin={handleTogglePin}
+        onClearPinnedFilter={() => setShowPinnedOnly(false)}
+        onUnconfiguredTicket={() => setNotice(t('Support Ticket URL is not configured. Administrators can set it in Settings.'))}
+        onRefreshDashboard={handleRefreshDashboard}
+        onQuickAddDomain={() => { setCreateFormOpen(true); navigateToPage('websites'); }}
+        onQuickAddDatabase={() => { setDbCreateOpen(true); navigateToPage('databases'); }}
+      />
+    );
   }
 
   function renderAdminOnly() {

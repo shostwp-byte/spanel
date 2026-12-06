@@ -3130,6 +3130,8 @@ export const vi = {
   "SSL Security": "Bảo mật SSL",
   "Healthy": "Ổn định",
   "No matching tools.": "Không tìm thấy chức năng phù hợp.",
+  "Ready": "Sẵn sàng",
+  "List / Modify Users": "Quản lý Người dùng",
 };
 
 /* Said in English by the people who run these servers. Translating them
