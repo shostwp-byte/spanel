@@ -1,0 +1,91 @@
+from __future__ import annotations
+
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+SRC = ROOT / "frontend" / "src"
+SHELL_DIR = SRC / "components" / "shell"
+APP_JSX = SRC / "App.jsx"
+REDESIGN_CSS = SRC / "redesign-shell.css"
+
+
+def test_phase2_shell_components_exist_and_wired_in_app():
+    expected_files = [
+        "SidebarShell.jsx",
+        "TopHeader.jsx",
+        "MobileBottomNav.jsx",
+        "ShellBanners.jsx",
+        "CommandPaletteModal.jsx",
+    ]
+    app_src = APP_JSX.read_text(encoding="utf-8")
+    for fname in expected_files:
+        path = SHELL_DIR / fname
+        assert path.is_file(), f"Missing Phase 2 component: {fname}"
+        comp = fname.replace(".jsx", "")
+        assert f"<{comp}" in app_src, f"Component {comp} is not wired in App.jsx"
+
+    # Existing core safety mechanisms remain intact
+    for token in (
+        "<ChunkErrorBoundary resetKey={page}>",
+        "renderPage()",
+        "donateModalOpen",
+        "standaloneEditor",
+        "cmdPaletteOpen",
+        "Ctrl+K",
+        ".sp2-sidebar, .sp2-header, .sp2-role-strip-mobile, .sp2-bottom-nav",
+        "sp2-demo-strip",
+    ):
+        assert token in app_src, f"Missing expected App.jsx contract token: {token}"
+
+
+def test_sidebar_shell_separates_pin_star_and_donate_heart_and_preserves_ticket():
+    src = (SHELL_DIR / "SidebarShell.jsx").read_text(encoding="utf-8")
+    assert "sp2-pin-filter-btn" in src
+    assert "sp2-donate-pill-btn" in src
+    assert "<Star " in src
+    assert "<Heart " in src
+    assert "create_ticket" in src
+    assert "onUnconfiguredTicket" in src
+    assert "sp2-sidebar-filter-input" in src
+    assert "is-collapsed" in src
+    assert "is-drawer-open" in src
+    assert "sp2-drawer-backdrop" in src
+
+
+def test_top_header_enforces_rbac_role_switcher_and_mobile_language_access():
+    src = (SHELL_DIR / "TopHeader.jsx").read_text(encoding="utf-8")
+    assert "canSwitchToAdmin" in src
+    assert "canSwitchToReseller" in src
+    assert "sp2-role-switcher-desktop" in src
+    assert "sp2-role-strip-mobile" in src
+    assert "sp2-lang-desktop" in src
+    assert "sp2-profile-lang-row" in src
+    assert "Mark all read" in src
+    assert "onExitImpersonation" in src
+    assert "onOpenDonate" in src
+    assert "onLogout" in src
+
+
+def test_shell_banners_preserve_impersonation_and_ui_preview_mode():
+    src = (SHELL_DIR / "ShellBanners.jsx").read_text(encoding="utf-8")
+    assert "currentUser?.impersonated && currentUser?.impersonated_by" in src
+    assert "onExitImpersonation" in src
+    assert "effectiveRole !== actualRole" in src
+    assert "UI Preview Mode" in src
+    assert "Return to Admin" in src
+
+
+def test_mobile_bottom_nav_and_command_palette_contracts():
+    bottom_src = (SHELL_DIR / "MobileBottomNav.jsx").read_text(encoding="utf-8")
+    for label in ("Overview", "Search", "Pinned", "Menu"):
+        assert f"t('{label}')" in bottom_src
+
+    cmd_src = (SHELL_DIR / "CommandPaletteModal.jsx").read_text(encoding="utf-8")
+    for key in ("ArrowDown", "ArrowUp", "Enter", "Escape"):
+        assert f"'{key}'" in cmd_src
+    assert "sp2-cmd-modal" in cmd_src
+
+    css = REDESIGN_CSS.read_text(encoding="utf-8")
+    assert ".sp2-content-scroll > .content-body" in css
+    assert "button.sp2-icon-btn:hover:not(:disabled)" in css
+    assert "button.sp2-nav-item.is-active" in css

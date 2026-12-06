@@ -15,6 +15,14 @@ import { formatBytes, roleLabel } from './utils/helpers.js';
 import { AppContext, AppProvider, useAppContext, dnsTtlLabel } from './contexts/AppContext.jsx';
 import { WebsiteSelect } from './components/WebsiteSelect.jsx';
 import { PasswordField, PasswordResultBox, generateStrongPassword } from './components/PasswordField.jsx';
+import { usePinnedTools } from './hooks/usePinnedTools.js';
+import { useSidebarState } from './hooks/useSidebarState.js';
+import { ROLE_HEADER_META } from './components/shell/navMeta.js';
+import { SidebarShell } from './components/shell/SidebarShell.jsx';
+import { TopHeader } from './components/shell/TopHeader.jsx';
+import { MobileBottomNav } from './components/shell/MobileBottomNav.jsx';
+import { ShellBanners } from './components/shell/ShellBanners.jsx';
+import { CommandPaletteModal } from './components/shell/CommandPaletteModal.jsx';
 
 const CHUNK_RELOAD_KEY = 'spanel_chunk_reload_ts';
 
@@ -1474,6 +1482,26 @@ function AppContent() {
   const [donateCopiedField, setDonateCopiedField] = useState("");
   const notificationsRef = useRef();
   const userMenuRef = useRef(null);
+  const mainScrollRef = useRef(null);
+  const {
+    pinnedKeys,
+    isPinned,
+    togglePin,
+    showPinnedOnly,
+    setShowPinnedOnly,
+    toggleShowPinnedOnly,
+  } = usePinnedTools();
+  const {
+    sidebarCollapsed,
+    toggleSidebarCollapsed,
+    drawerOpen,
+    openDrawer,
+    closeDrawer,
+    collapsedGroups,
+    toggleGroupCollapsed,
+    sidebarFilter,
+    setSidebarFilter,
+  } = useSidebarState();
   // Set while signing out on purpose. Requests already in flight come back
   // 401 once the server drops the session; they are this sign-out, not an
   // expiry, and must not replace "Logged out." with "Your session expired".
@@ -1494,6 +1522,8 @@ function AppContent() {
     if (el.disabled || el.classList.contains('disabled') || el.getAttribute('aria-disabled') === 'true') return false;
     if (el.closest(
       '.sidebar, .topbar, .top-actions, .user-menu, .mobile-nav-toggle, ' +
+      '.sp2-sidebar, .sp2-header, .sp2-role-strip-mobile, .sp2-bottom-nav, ' +
+      '.sp2-cmd-modal, .sp2-feature-card, .sp2-pill, .sp2-pinned-list, ' +
       '[role="tab"], [role="tablist"], [role="menuitem"], [role="switch"], ' +
       '.segmented-control, .user-mgmt-tabs, .user-mgmt-tab, .backup-tabs, ' +
       '.da-grid-card, .da-cat-header, .da-tree-Caret, .da-tree-label, .da-crumb-link, ' +
@@ -3410,7 +3440,7 @@ function AppContent() {
 
 
 
-  useEffect(() => { setMobileMenuOpen(false); }, [page]);
+  useEffect(() => { setMobileMenuOpen(false); closeDrawer(); }, [page, closeDrawer]);
 
   // The account menu closes on a click anywhere else, on Escape, and on navigation.
   useEffect(() => {
@@ -3640,6 +3670,7 @@ function AppContent() {
 
   useEffect(() => {
     if (!isAuthenticated || standaloneEditor) return undefined;
+    // Quick Search & Command Palette shortcut (Ctrl+K / Cmd+K)
     const onKeyDown = e => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
@@ -4949,556 +4980,147 @@ function AppContent() {
 
   if (standaloneEditor && isUser) return <AppContext.Provider value={sharedContextValue}>{renderStandaloneEditor()}</AppContext.Provider>;
 
-  const ActiveIcon = pageItem?.[2] || Home;
+  const roleMeta = ROLE_HEADER_META[effectiveRole] || ROLE_HEADER_META.user;
+  const headerTitle = effectivePage === 'dashboard'
+    ? t(roleMeta.title)
+    : (pageItem?.[1] ? t(pageItem[1]) : (panelSettings.app_name || 'SPanel'));
+  const headerSubtitle = effectivePage === 'dashboard'
+    ? t(roleMeta.subtitle)
+    : currentPanelHost();
 
-  return <AppContext.Provider value={sharedContextValue}><main className="app-shell">
-    <section className="layout">
-      {mobileMenuOpen && <div className="mobile-nav-backdrop" onClick={() => setMobileMenuOpen(false)} aria-hidden="true"></div>}
-      <aside className={`sidebar ${mobileMenuOpen ? 'open' : ''}`} role="navigation" aria-label={t('Main navigation')}>
-        <div className="sidebar-head">
-          <div className="sidebar-brand" onClick={() => navigateToPage("dashboard")} style={{ cursor: "pointer" }} title="Dashboard">
-            {renderBrandMark()}
-            <div>
-              <strong>{panelSettings.app_name || 'spanel'}</strong>
-              <small>{t('Server Panel')}</small>
-            </div>
-          </div>
-          <button className="sidebar-close" onClick={() => setMobileMenuOpen(false)} aria-label={t('Close menu')}><X size={18} /></button>
-        </div>
-        <nav className="sidebar-nav">
-          {navSections.map(section => <div className="sidebar-section" key={section.key}>
-            {section.title && <p className="sidebar-section-title">{t(section.title)}</p>}
-            {section.items.map(([key, label, Icon]) => {
-              const isUnimplemented = UNIMPLEMENTED_NAV_KEYS.includes(key);
+  const openCmdPalette = () => {
+    setCmdPaletteQuery('');
+    setCmdPaletteIndex(0);
+    setCmdPaletteOpen(true);
+  };
 
-              if (key === 'create_ticket') {
-                const ticketUrl = (panelSettings?.ticket_url || '').trim();
-                const ticketHref = ticketUrl ? (/^https?:\/\//i.test(ticketUrl) ? ticketUrl : `https://${ticketUrl}`) : '';
-                if (ticketHref) {
-                  return (
-                    <a
-                      key={key}
-                      href={ticketHref}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="sidebar-link-btn"
-                      title={ticketHref}
-                    >
-                      <Icon size={16} /><span>{t(label)}</span>
-                      <ExternalLink size={13} style={{ marginLeft: 'auto', opacity: 0.6 }} />
-                    </a>
-                  );
-                } else {
-                  return (
-                    <button
-                      key={key}
-                      type="button"
-                      className={navPage === key ? 'active' : ''}
-                      onClick={() => setNotice(t('Support Ticket URL is not configured. Administrators can set it in Settings.'))}
-                      aria-current={navPage === key ? 'page' : undefined}
-                      style={{ opacity: 0.5 }}
-                      title={t('Support Ticket URL is not configured. Administrators can set it in Settings.')}
-                    >
-                      <Icon size={16} /><span>{t(label)}</span>
-                    </button>
-                  );
-                }
-              }
+  const handleRoleSwitch = nextRole => {
+    setViewLevel(nextRole);
+    setSidebarFilter('');
+    navigateToPage('dashboard');
+  };
 
-              return (
-                <button
-                  key={key}
-                  type="button"
-                  className={navPage === key ? 'active' : ''}
-                  onClick={() => handleNavSelect(key)}
-                  aria-current={navPage === key ? 'page' : undefined}
-                  style={isUnimplemented ? { opacity: 0.5 } : {}}
-                  title={isUnimplemented ? t('Coming soon') : ''}
-                >
-                  <Icon size={16} /><span>{t(label)}</span>
-                </button>
-              );
-            })}
-          </div>)}
-        </nav>
-        <div className="sidebar-footer-row">
-          {appVersion && <div className="sidebar-version">v{appVersion}</div>}
-          <button
-            type="button"
-            className="sidebar-donate-btn"
-            onClick={() => {
-              setMobileMenuOpen(false);
-              setDonateModalOpen(true);
-            }}
-            title={t('Donate to SPanel')}
-            aria-label={t('Donate to SPanel')}
-          >
-            <Heart size={14} fill="currentColor" className="donate-heart-icon" />
-          </button>
-        </div>
-      </aside>
-      <div className="content">
-        {currentUser?.impersonated && currentUser?.impersonated_by ? (
-          <div className="impersonation-banner">
-            <div className="banner-text">
-              <span className="banner-icon">⚠️</span>
-              <span>{t('You are currently logged in as')} <strong>{currentUser.username}</strong> ({t(roleLabel(actualRole))}).</span>
-            </div>
-            <button type="button" onClick={() => exitImpersonation()}>{t('Return to')} {currentUser.impersonated_by}</button>
-          </div>
-        ) : effectiveRole !== actualRole && (
-          <div className="impersonation-banner">
-            <div className="banner-text">
-              <span className="banner-icon">⚠️</span>
-              <span>{t('UI Preview Mode: You are currently viewing the panel interface as')} <strong>{effectiveRole.toUpperCase()}</strong> ({t('use "Login as" on a user account for full tenant impersonation')}).</span>
-            </div>
-            <button type="button" onClick={() => { setViewLevel(actualRole); navigateToPage('dashboard'); }}>{t('Return to')} {actualRole.toUpperCase()}</button>
+  return <AppContext.Provider value={sharedContextValue}><main className="app-shell sp2-shell">
+    <ShellBanners
+      currentUser={currentUser}
+      actualRole={actualRole}
+      effectiveRole={effectiveRole}
+      onExitImpersonation={() => exitImpersonation()}
+      onReturnActualRole={() => {
+        setViewLevel(actualRole);
+        setSidebarFilter('');
+        navigateToPage('dashboard');
+      }}
+    />
+    <section className="sp2-workspace">
+      <SidebarShell
+        navSections={navSections}
+        navPage={navPage}
+        effectivePage={effectivePage}
+        onSelectNav={handleNavSelect}
+        onGoDashboard={() => navigateToPage('dashboard')}
+        panelSettings={panelSettings}
+        brandInitials={brandInitials()}
+        appVersion={appVersion}
+        hostname={currentPanelHost()}
+        sidebarCollapsed={sidebarCollapsed}
+        onToggleCollapse={toggleSidebarCollapsed}
+        drawerOpen={drawerOpen}
+        onCloseDrawer={closeDrawer}
+        collapsedGroups={collapsedGroups}
+        onToggleGroup={toggleGroupCollapsed}
+        sidebarFilter={sidebarFilter}
+        onFilterChange={setSidebarFilter}
+        pinnedKeys={pinnedKeys}
+        showPinnedOnly={showPinnedOnly}
+        onToggleShowPinnedOnly={toggleShowPinnedOnly}
+        onOpenDonate={() => setDonateModalOpen(true)}
+        onUnconfiguredTicket={() => setNotice(t('Support Ticket URL is not configured. Administrators can set it in Settings.'))}
+        unimplementedKeys={UNIMPLEMENTED_NAV_KEYS}
+      />
+
+      <div className="sp2-main-column">
+        <TopHeader
+          page={effectivePage}
+          pageTitle={headerTitle}
+          pageSubtitle={headerSubtitle}
+          effectiveRole={effectiveRole}
+          canSwitchToAdmin={canSwitchToAdmin}
+          canSwitchToReseller={canSwitchToReseller}
+          onSwitchRole={handleRoleSwitch}
+          onOpenDrawer={openDrawer}
+          onOpenCmdPalette={openCmdPalette}
+          systemNotifications={systemNotifications}
+          onSelectNotificationTarget={handleNavSelect}
+          theme={theme}
+          onToggleTheme={toggleTheme}
+          language={language}
+          onChangeLanguage={changeLanguage}
+          currentUser={currentUser}
+          username={username}
+          accountLabel={accountLabel}
+          isAdmin={isAdmin}
+          isReseller={isReseller}
+          onOpenSecurity={() => navigateToPage('security')}
+          onOpenChangePasswords={() => navigateToPage('change_passwords')}
+          onExitImpersonation={() => exitImpersonation()}
+          onOpenDonate={() => setDonateModalOpen(true)}
+          onLogout={() => logout()}
+        />
+
+        {currentUser?.demo && (
+          <div className="sp2-demo-strip" role="status">
+            <Eye size={15} />
+            <span>{t('This is a demo: you can look at everything, but changes are not saved.')}</span>
           </div>
         )}
-        <section className="topbar">
-          <div className="topbar-left">
-            <button className="mobile-nav-toggle" onClick={() => setMobileMenuOpen(o => !o)} aria-expanded={mobileMenuOpen} aria-label={t('Toggle navigation')}>
-              <Menu size={20} /><span><ActiveIcon size={17} />{t(pageItem?.[1] || 'Menu')}</span>
-            </button>
-            <div className="page-title">
-              <h1>{pageItem?.[1] ? t(pageItem[1]) : (panelSettings.app_name || 'spanel')}</h1>
-            </div>
-          </div>
-          {/* The page title, then one account menu - profile, account security
-              and sign out live in it, as they do in OPanel. */}
-          <div className="top-actions">
-            {(canSwitchToAdmin || canSwitchToReseller) && (
-              <div className="segmented role-switcher-seg" aria-label="Access Level Preview" title={t('UI View Level Preview (use Login As in Users list to manage a specific customer account)')}>
-                {canSwitchToAdmin && <button className={effectiveRole === 'admin' ? 'active' : ''} onClick={() => { setViewLevel('admin'); navigateToPage('dashboard'); }}>Admin</button>}
-                {canSwitchToReseller && <button className={effectiveRole === 'reseller' ? 'active' : ''} onClick={() => { setViewLevel('reseller'); navigateToPage('dashboard'); }}>Reseller</button>}
-                <button className={effectiveRole === 'user' ? 'active' : ''} onClick={() => { setViewLevel('user'); navigateToPage('dashboard'); }}>User</button>
-              </div>
-            )}
 
-            <div className="top-utility-group">
-              <button
-                type="button"
-                className="secondary-light mini"
-                onClick={() => {
-                  setCmdPaletteQuery('');
-                  setCmdPaletteIndex(0);
-                  setCmdPaletteOpen(true);
-                }}
-                title={`${t('Quick Search & Command Palette')} (Ctrl+K)`}
-                aria-label={t('Quick Search & Command Palette')}
-                style={{
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: '6px',
-                  height: '32px',
-                  minHeight: '32px',
-                  padding: '0 10px',
-                  borderRadius: '8px',
-                  fontSize: '12px',
-                  fontWeight: 600,
-                }}
-              >
-                <Search size={14} />
-                <span className="donate-trigger-label">{t('Quick Jump')}</span>
-                <kbd
-                  style={{
-                    fontSize: '10.5px',
-                    padding: '1px 5px',
-                    borderRadius: '4px',
-                    background: 'var(--surface-alt)',
-                    border: '1px solid var(--border)',
-                    color: 'var(--text-muted)',
-                    fontFamily: 'monospace',
-                  }}
-                >
-                  Ctrl+K
-                </kbd>
-              </button>
-              <button
-                type="button"
-                className="donate-trigger-btn"
-                onClick={() => setDonateModalOpen(true)}
-                title={t('Donate to SPanel')}
-                aria-label={t('Donate to SPanel')}
-              >
-                <Heart size={16} fill="currentColor" className="donate-heart-icon" />
-              </button>
-
-              <div className="user-menu" ref={notificationsRef}>
-              <a href="#" className="theme-toggle" onClick={(e) => { e.preventDefault(); setNotificationsOpen(!notificationsOpen); }} title={t('Notifications')} style={{ position: 'relative' }}>
-                <Bell size={16} />
-                {systemNotifications.length > 0 && (
-                  <span style={{ position: 'absolute', top: '-4px', right: '-4px', background: '#ef4444', color: '#fff', fontSize: '10px', fontWeight: 'bold', padding: '0 4px', height: '16px', minWidth: '16px', display: 'flex', alignItems: 'center', justifyContent: 'center', borderRadius: '99px', boxShadow: '0 1px 2px rgba(0,0,0,0.1)' }}>{systemNotifications.length}</span>
-                )}
-              </a>
-              {notificationsOpen && (
-                <div
-                  className="user-menu-panel notifications-dropdown-panel"
-                  style={{
-                    width: '380px',
-                    maxWidth: 'calc(100vw - 24px)',
-                    padding: '0',
-                    maxHeight: '440px',
-                    overflowY: 'auto',
-                    overflowX: 'hidden',
-                    display: 'block',
-                    background: theme === 'dark' ? '#1e293b' : '#ffffff',
-                    boxShadow: '0 14px 34px rgba(15, 23, 42, 0.22)',
-                  }}
-                >
-                  <div
-                    className="user-menu-head"
-                    style={{
-                      borderBottom: '1px solid var(--border)',
-                      padding: '14px 16px 12px',
-                      margin: 0,
-                      display: 'block',
-                    }}
-                  >
-                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
-                      <strong style={{ fontSize: '14px' }}>{t('Notifications')}</strong>
-                      <span
-                        style={{
-                          fontSize: '10.5px',
-                          fontWeight: 700,
-                          textTransform: 'uppercase',
-                          letterSpacing: '0.04em',
-                          padding: '2px 8px',
-                          borderRadius: '999px',
-                          whiteSpace: 'nowrap',
-                          background: isAdmin
-                            ? 'rgba(239, 68, 68, 0.14)'
-                            : isReseller
-                            ? 'rgba(139, 92, 246, 0.14)'
-                            : 'rgba(59, 130, 246, 0.14)',
-                          color: isAdmin ? '#ef4444' : isReseller ? '#8b5cf6' : '#3b82f6',
-                          border: `1px solid ${isAdmin ? 'rgba(239, 68, 68, 0.28)' : isReseller ? 'rgba(139, 92, 246, 0.28)' : 'rgba(59, 130, 246, 0.28)'}`,
-                        }}
-                      >
-                        {isAdmin ? t('Admin Level') : isReseller ? t('Reseller Level') : t('User Level')}
-                      </span>
-                    </div>
-                    <small
-                      style={{
-                        display: 'block',
-                        marginTop: '4px',
-                        color: 'var(--text-muted)',
-                        whiteSpace: 'normal',
-                        overflow: 'visible',
-                        textOverflow: 'clip',
-                        lineHeight: 1.4,
-                      }}
-                    >
-                      {isAdmin
-                        ? t('Server infrastructure, security & tenant alerts ({n})', { n: systemNotifications.length })
-                        : isReseller
-                        ? t('Customer accounts, quotas & reseller alerts ({n})', { n: systemNotifications.length })
-                        : t('Your websites, SSL, quota & account alerts ({n})', { n: systemNotifications.length })}
-                    </small>
-                  </div>
-                  {systemNotifications.length === 0 ? (
-                    <div style={{ padding: '28px 20px', textAlign: 'center', color: 'var(--text-muted)' }}>
-                      <CheckCircle size={24} style={{ color: '#10b981', margin: '0 auto 8px', opacity: 0.9 }} />
-                      <div style={{ fontSize: '13px', fontWeight: 500 }}>
-                        {isAdmin
-                          ? t('All server systems & services are healthy.')
-                          : isReseller
-                          ? t('All managed customer accounts are healthy.')
-                          : t('No new notifications for your account.')}
-                      </div>
-                    </div>
-                  ) : (
-                    <div style={{ padding: '10px 12px', display: 'flex', flexDirection: 'column', gap: '8px' }}>
-                      {systemNotifications.map(item => {
-                        const toneColor = item.tone === 'bad' ? '#ef4444' : item.tone === 'warn' ? '#f59e0b' : '#3b82f6';
-                        const toneBg =
-                          item.tone === 'bad'
-                            ? theme === 'dark' ? 'rgba(239, 68, 68, 0.12)' : '#fef2f2'
-                            : item.tone === 'warn'
-                            ? theme === 'dark' ? 'rgba(245, 158, 11, 0.12)' : '#fffbeb'
-                            : theme === 'dark' ? 'rgba(59, 130, 246, 0.12)' : '#eff6ff';
-                        const toneBorder =
-                          item.tone === 'bad'
-                            ? theme === 'dark' ? 'rgba(239, 68, 68, 0.28)' : '#fecaca'
-                            : item.tone === 'warn'
-                            ? theme === 'dark' ? 'rgba(245, 158, 11, 0.3)' : '#fde68a'
-                            : theme === 'dark' ? 'rgba(59, 130, 246, 0.28)' : '#bfdbfe';
-                        return (
-                          <div
-                            key={`${item.category}-${item.text}`}
-                            style={{
-                              display: 'grid',
-                              gridTemplateColumns: '28px minmax(0, 1fr) auto',
-                              alignItems: 'center',
-                              gap: '10px',
-                              padding: '10px 12px',
-                              borderRadius: '10px',
-                              background: toneBg,
-                              border: `1px solid ${toneBorder}`,
-                              boxSizing: 'border-box',
-                              width: '100%',
-                            }}
-                          >
-                            <div
-                              style={{
-                                width: '28px',
-                                height: '28px',
-                                borderRadius: '8px',
-                                display: 'flex',
-                                alignItems: 'center',
-                                justifyContent: 'center',
-                                background: theme === 'dark' ? 'rgba(255, 255, 255, 0.06)' : 'rgba(255, 255, 255, 0.8)',
-                                color: toneColor,
-                                flexShrink: 0,
-                              }}
-                            >
-                              <item.icon size={15} />
-                            </div>
-                            <div style={{ minWidth: 0, overflow: 'hidden' }}>
-                              {item.category && (
-                                <div style={{ marginBottom: '3px' }}>
-                                  <span
-                                    style={{
-                                      display: 'inline-block',
-                                      fontSize: '10px',
-                                      fontWeight: 700,
-                                      textTransform: 'uppercase',
-                                      letterSpacing: '0.03em',
-                                      padding: '1px 6px',
-                                      borderRadius: '4px',
-                                      background:
-                                        item.tone === 'bad'
-                                          ? 'rgba(239, 68, 68, 0.16)'
-                                          : item.tone === 'warn'
-                                          ? 'rgba(245, 158, 11, 0.18)'
-                                          : 'rgba(59, 130, 246, 0.16)',
-                                      color: toneColor,
-                                    }}
-                                  >
-                                    {item.category}
-                                  </span>
-                                </div>
-                              )}
-                              <div
-                                style={{
-                                  fontSize: '12.5px',
-                                  lineHeight: 1.4,
-                                  color: 'var(--text)',
-                                  overflowWrap: 'anywhere',
-                                  wordBreak: 'normal',
-                                  whiteSpace: 'normal',
-                                }}
-                              >
-                                {item.text}
-                              </div>
-                            </div>
-                            <button
-                              type="button"
-                              className="mini secondary"
-                              style={{
-                                width: 'auto',
-                                minWidth: 'unset',
-                                height: '28px',
-                                minHeight: '28px',
-                                padding: '0 10px',
-                                fontSize: '12px',
-                                fontWeight: 600,
-                                whiteSpace: 'nowrap',
-                                flexShrink: 0,
-                                display: 'inline-flex',
-                                alignItems: 'center',
-                                justifyContent: 'center',
-                                borderRadius: '6px',
-                                background: theme === 'dark' ? '#0f172a' : '#ffffff',
-                                color: 'var(--text)',
-                                border: '1px solid var(--border)',
-                                boxShadow: '0 1px 2px rgba(0, 0, 0, 0.05)',
-                              }}
-                              onClick={() => {
-                                setNotificationsOpen(false);
-                                handleNavSelect(item.target);
-                              }}
-                            >
-                              {item.action}
-                            </button>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  )}
-                </div>
-              )}
-            </div>
-            <LanguageToggle language={language} onChange={changeLanguage} />
-            <ThemeToggle theme={theme} onToggle={toggleTheme} />
-            <div className="user-menu" ref={userMenuRef}>
-              <button type="button" className="user-menu-trigger" onClick={() => setUserMenuOpen(open => !open)} aria-haspopup="menu" aria-expanded={userMenuOpen} title={t('Logged in as')}>
-                <span className="user-avatar" aria-hidden="true">{(currentUser?.username || username || '?').slice(0, 1).toUpperCase()}</span>
-                <span className="user-menu-name">{currentUser?.username || username}</span>
-                <ChevronDown size={14} className="user-menu-chevron" />
-              </button>
-              {userMenuOpen && <div className="user-menu-panel" role="menu">
-                <div className="user-menu-head">
-                  <strong>{accountLabel}</strong>
-                  <small>{currentUser?.email || t(roleLabel(currentUser?.role))}</small>
-                </div>
-                {currentUser?.impersonated && currentUser?.impersonated_by && (
-                  <button type="button" role="menuitem" onClick={() => { setUserMenuOpen(false); exitImpersonation(); }}><ArrowRightLeft size={15} />{t('Return to')} {currentUser.impersonated_by}</button>
-                )}
-                <button type="button" role="menuitem" onClick={() => { setUserMenuOpen(false); navigateToPage('security'); }}><LockKeyhole size={15} />{t('Account security')}</button>
-                <button type="button" role="menuitem" className="user-menu-logout" onClick={() => { setUserMenuOpen(false); logout(); }}><LogOut size={15} />{t('Logout')}</button>
-              </div>}
-            </div>
-            </div>
+        <div className="sp2-content-scroll sp2-thin-scroll" ref={mainScrollRef}>
+          <div className="content-body">
+            <ChunkErrorBoundary resetKey={page}>
+              <React.Suspense fallback={<div className="loading sp-chunk-loading"><span></span>{t('Loading...')}</div>}>
+                {renderPage()}
+              </React.Suspense>
+            </ChunkErrorBoundary>
           </div>
-        </section>
-        {currentUser?.demo && <div className="demo-strip" role="status"><Eye size={15} /><span>{t('This is a demo: you can look at everything, but changes are not saved.')}</span></div>}
-        <div className="content-body">
-          <ChunkErrorBoundary resetKey={page}>
-            <React.Suspense fallback={<div className="loading sp-chunk-loading"><span></span>{t('Loading...')}</div>}>
-              {renderPage()}
-            </React.Suspense>
-          </ChunkErrorBoundary>
         </div>
+
+        <MobileBottomNav
+          effectivePage={effectivePage}
+          drawerOpen={drawerOpen}
+          showPinnedOnly={showPinnedOnly}
+          onGoOverview={() => {
+            setShowPinnedOnly(false);
+            closeDrawer();
+            navigateToPage('dashboard');
+            mainScrollRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
+          }}
+          onOpenSearch={() => {
+            closeDrawer();
+            openCmdPalette();
+          }}
+          onTogglePinned={() => {
+            const next = !showPinnedOnly;
+            setShowPinnedOnly(next);
+            if (next) {
+              if (effectivePage !== 'dashboard') navigateToPage('dashboard');
+              openDrawer();
+            }
+          }}
+          onOpenMenu={openDrawer}
+        />
       </div>
     </section>
 
-    {cmdPaletteOpen && (
-      <div
-        className="modal-backdrop"
-        onClick={() => setCmdPaletteOpen(false)}
-        style={{
-          position: 'fixed',
-          inset: 0,
-          zIndex: 1300,
-          background: 'rgba(15, 23, 42, 0.58)',
-          backdropFilter: 'blur(4px)',
-          display: 'flex',
-          alignItems: 'flex-start',
-          justifyContent: 'center',
-          padding: '8vh 14px 14px',
-        }}
-      >
-        <div
-          className="modal"
-          onClick={e => e.stopPropagation()}
-          style={{
-            width: '100%',
-            maxWidth: '580px',
-            borderRadius: '14px',
-            background: 'var(--bg-elevated, var(--surface))',
-            border: '1px solid var(--border-strong, var(--border))',
-            boxShadow: '0 24px 48px rgba(15, 23, 42, 0.32)',
-            overflow: 'hidden',
-          }}
-        >
-          <div
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              gap: '10px',
-              padding: '12px 16px',
-              borderBottom: '1px solid var(--border)',
-            }}
-          >
-            <Search size={17} style={{ color: 'var(--text-muted)', flexShrink: 0 }} />
-            <input
-              type="text"
-              autoFocus
-              value={cmdPaletteQuery}
-              onChange={e => {
-                setCmdPaletteQuery(e.target.value);
-                setCmdPaletteIndex(0);
-              }}
-              onKeyDown={e => {
-                if (e.key === 'ArrowDown') {
-                  e.preventDefault();
-                  setCmdPaletteIndex(i => Math.min(cmdPaletteItems.length - 1, i + 1));
-                } else if (e.key === 'ArrowUp') {
-                  e.preventDefault();
-                  setCmdPaletteIndex(i => Math.max(0, i - 1));
-                } else if (e.key === 'Enter' && cmdPaletteItems[cmdPaletteIndex]) {
-                  e.preventDefault();
-                  const chosen = cmdPaletteItems[cmdPaletteIndex];
-                  setCmdPaletteOpen(false);
-                  chosen.run();
-                }
-              }}
-              placeholder={t('Type a domain, user, database, app, or panel tool...')}
-              style={{
-                border: 'none',
-                background: 'transparent',
-                outline: 'none',
-                width: '100%',
-                fontSize: '14px',
-                color: 'var(--text)',
-                boxShadow: 'none',
-                padding: '4px 0',
-              }}
-            />
-            <kbd
-              style={{
-                fontSize: '11px',
-                padding: '2px 6px',
-                borderRadius: '5px',
-                background: 'var(--surface-alt)',
-                border: '1px solid var(--border)',
-                color: 'var(--text-muted)',
-                cursor: 'pointer',
-              }}
-              onClick={() => setCmdPaletteOpen(false)}
-            >
-              ESC
-            </kbd>
-          </div>
-          <div style={{ maxHeight: '360px', overflowY: 'auto', padding: '8px' }}>
-            {cmdPaletteItems.length === 0 ? (
-              <div style={{ padding: '24px', textAlign: 'center' }} className="hint">
-                {t('No matching domains, accounts, databases, or tools found.')}
-              </div>
-            ) : (
-              cmdPaletteItems.map((item, idx) => {
-                const ItemIcon = item.icon || Globe;
-                const active = idx === cmdPaletteIndex;
-                return (
-                  <div
-                    key={item.id}
-                    onMouseEnter={() => setCmdPaletteIndex(idx)}
-                    onClick={() => {
-                      setCmdPaletteOpen(false);
-                      item.run();
-                    }}
-                    style={{
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'space-between',
-                      gap: '12px',
-                      padding: '9px 12px',
-                      borderRadius: '9px',
-                      cursor: 'pointer',
-                      background: active ? 'var(--surface-alt)' : 'transparent',
-                    }}
-                  >
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '10px', minWidth: 0 }}>
-                      <ItemIcon size={16} style={{ color: active ? 'var(--primary)' : 'var(--text-muted)', flexShrink: 0 }} />
-                      <div style={{ minWidth: 0 }}>
-                        <div style={{ fontWeight: 600, fontSize: '13.5px', color: 'var(--text)' }}>{item.title}</div>
-                        {item.subtitle && (
-                          <div style={{ fontSize: '11.5px', color: 'var(--text-muted)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                            {item.subtitle}
-                          </div>
-                        )}
-                      </div>
-                    </div>
-                    <span className="badge" style={{ flexShrink: 0 }}>{item.category}</span>
-                  </div>
-                );
-              })
-            )}
-          </div>
-        </div>
-      </div>
-    )}
+    <CommandPaletteModal
+      open={cmdPaletteOpen}
+      query={cmdPaletteQuery}
+      onQueryChange={setCmdPaletteQuery}
+      activeIndex={cmdPaletteIndex}
+      onActiveIndexChange={setCmdPaletteIndex}
+      items={cmdPaletteItems}
+      onClose={() => setCmdPaletteOpen(false)}
+    />
 
     {donateModalOpen && (
       <div

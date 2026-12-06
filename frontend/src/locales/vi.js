@@ -3129,6 +3129,7 @@ export const vi = {
   "Unpin shortcut": "Bỏ ghim lối tắt",
   "SSL Security": "Bảo mật SSL",
   "Healthy": "Ổn định",
+  "No matching tools.": "Không tìm thấy chức năng phù hợp.",
 };
 
 /* Said in English by the people who run these servers. Translating them
