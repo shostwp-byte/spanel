@@ -763,8 +763,8 @@ button.sp2-quick-jump-btn {
   display: inline-flex;
   align-items: center;
   gap: 7px;
-  height: 34px;
-  min-height: 34px;
+  height: 36px;
+  min-height: 36px;
   padding: 0 10px;
   border-radius: 10px;
   border: 1px solid var(--sp2-border-default);
@@ -2210,6 +2210,12 @@ button.sp2-feature-card:hover:not(:disabled):not(.is-disabled) {
 
   .sp2-role-strip-mobile {
     display: flex;
+  }
+
+  button.sp2-role-btn-fill {
+    height: 36px;
+    min-height: 36px;
+    font-size: 12px;
   }
 
   .sp2-bottom-nav {

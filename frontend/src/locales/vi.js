@@ -3132,6 +3132,9 @@ export const vi = {
   "No matching tools.": "Không tìm thấy chức năng phù hợp.",
   "Ready": "Sẵn sàng",
   "List / Modify Users": "Quản lý Người dùng",
+  "UI Preview Mode: You are currently viewing the panel interface as": "Chế độ Xem trước Giao diện (UI Preview): Bạn đang xem với vai trò",
+  "You are currently logged in as": "Bạn đang đăng nhập dưới quyền tài khoản",
+  "Return to": "Quay lại",
 };
 
 /* Said in English by the people who run these servers. Translating them
