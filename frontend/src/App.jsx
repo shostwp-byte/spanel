@@ -500,7 +500,13 @@ function useTheme() {
     });
   }, []);
 
-  return [theme, toggleTheme];
+  const setThemeExplicit = useCallback(next => {
+    if (next !== 'dark' && next !== 'light') return;
+    try { localStorage.setItem(THEME_STORAGE_KEY, next); } catch { }
+    setTheme(next);
+  }, []);
+
+  return [theme, toggleTheme, setThemeExplicit];
 }
 
 function ThemeToggle({ theme, onToggle, className = '' }) {
@@ -1032,7 +1038,7 @@ function AppContent() {
   const [isAuthenticated, setIsAuthenticated] = useState(false);
   const currentUserRef = useRef(currentUser);
   currentUserRef.current = currentUser;
-  const [theme, toggleTheme] = useTheme();
+  const [theme, toggleTheme, setThemeExplicit] = useTheme();
   // Subscribed, not owned - the same shape as the theme. Reading it here
   // is what makes the whole tree render again when the language changes,
   // because every t() call is evaluated during render.
@@ -1485,8 +1491,10 @@ function AppContent() {
   const notificationsRef = useRef();
   const userMenuRef = useRef(null);
   const mainScrollRef = useRef(null);
+  const syncedPrefsUserIdRef = useRef(null);
   const {
     pinnedKeys,
+    setPinnedKeys,
     isPinned,
     togglePin,
     showPinnedOnly,
@@ -1495,6 +1503,7 @@ function AppContent() {
   } = usePinnedTools();
   const {
     sidebarCollapsed,
+    setSidebarCollapsed,
     toggleSidebarCollapsed,
     drawerOpen,
     openDrawer,
@@ -1834,6 +1843,7 @@ function AppContent() {
     setAdminAccountForm({ email: '', current_password: '', password: '', confirm_password: '', code: '' });
     setResourceUsage(null);
     setTelemetryHistory([]);
+    syncedPrefsUserIdRef.current = null;
     setServiceStates({});
     setBackupTab('website');
     setBackupJobs([]);
@@ -3963,10 +3973,47 @@ function AppContent() {
     </article>;
   }
 
+  async function persistUiPreferences(patch) {
+    if (!isAuthenticated || !currentUser || currentUser.demo || !patch) return;
+    try {
+      await request('/users/me/preferences', {
+        method: 'PATCH',
+        body: JSON.stringify(patch),
+        silent: true,
+      });
+    } catch {
+      // Optimistic localStorage stays active even if offline.
+    }
+  }
+
+  useEffect(() => {
+    const uid = currentUser?.id;
+    if (!isAuthenticated || !uid || syncedPrefsUserIdRef.current === uid) return undefined;
+    syncedPrefsUserIdRef.current = uid;
+    let cancelled = false;
+    (async () => {
+      try {
+        const prefs = await request('/users/me/preferences', { silent: true });
+        if (cancelled || !prefs || typeof prefs !== 'object') return;
+        if (Array.isArray(prefs.pinned)) setPinnedKeys(prefs.pinned);
+        if (typeof prefs.sidebar_collapsed === 'boolean') setSidebarCollapsed(prefs.sidebar_collapsed);
+        if (prefs.theme === 'dark' || prefs.theme === 'light') setThemeExplicit(prefs.theme);
+        if (prefs.lang === 'vi' || prefs.lang === 'en') changeLanguage(prefs.lang);
+      } catch {
+        // Fallback silently to localStorage preferences.
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [isAuthenticated, currentUser?.id]);
+
   function renderDashboard() {
     const handleTogglePin = (key, displayName) => {
       const wasPinned = isPinned(key);
+      const nextPinned = wasPinned
+        ? pinnedKeys.filter(item => item !== key)
+        : [...pinnedKeys, key];
       togglePin(key);
+      persistUiPreferences({ pinned: nextPinned });
       setNotice(
         wasPinned
           ? t('Unpinned "{name}" from shortcuts.', { name: displayName })
@@ -4918,6 +4965,23 @@ function AppContent() {
     navigateToPage('dashboard');
   };
 
+  const handleToggleSidebarCollapsed = () => {
+    const next = !sidebarCollapsed;
+    toggleSidebarCollapsed();
+    persistUiPreferences({ sidebar_collapsed: next });
+  };
+
+  const handleToggleThemeSynced = () => {
+    const next = theme === 'dark' ? 'light' : 'dark';
+    toggleTheme();
+    persistUiPreferences({ theme: next });
+  };
+
+  const handleChangeLanguageSynced = nextLang => {
+    changeLanguage(nextLang);
+    persistUiPreferences({ lang: nextLang });
+  };
+
   return <AppContext.Provider value={sharedContextValue}><main className="app-shell sp2-shell">
     <ShellBanners
       currentUser={currentUser}
@@ -4942,7 +5006,7 @@ function AppContent() {
         appVersion={appVersion}
         hostname={currentPanelHost()}
         sidebarCollapsed={sidebarCollapsed}
-        onToggleCollapse={toggleSidebarCollapsed}
+        onToggleCollapse={handleToggleSidebarCollapsed}
         drawerOpen={drawerOpen}
         onCloseDrawer={closeDrawer}
         collapsedGroups={collapsedGroups}
@@ -4971,9 +5035,9 @@ function AppContent() {
           systemNotifications={systemNotifications}
           onSelectNotificationTarget={handleNavSelect}
           theme={theme}
-          onToggleTheme={toggleTheme}
+          onToggleTheme={handleToggleThemeSynced}
           language={language}
-          onChangeLanguage={changeLanguage}
+          onChangeLanguage={handleChangeLanguageSynced}
           currentUser={currentUser}
           username={username}
           accountLabel={accountLabel}

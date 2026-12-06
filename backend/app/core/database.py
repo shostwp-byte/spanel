@@ -130,6 +130,7 @@ def _ensure_resource_limit_columns() -> None:
             ("mysql_max_queries_per_hour", "INTEGER NOT NULL DEFAULT 0"),
             ("mysql_max_updates_per_hour", "INTEGER NOT NULL DEFAULT 0"),
             ("mysql_max_connections_per_hour", "INTEGER NOT NULL DEFAULT 0"),
+            ("ui_preferences", "TEXT DEFAULT NULL"),
         ],
         "database_accounts": [
             ("size_bytes", "INTEGER NOT NULL DEFAULT 0"),

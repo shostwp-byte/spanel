@@ -73,6 +73,33 @@
   padding: 0;
   margin: 0;
   min-width: 0;
+  max-width: 100%;
+}
+
+/* Phase 4/5 Responsive Safety Net for all 51 existing sub-pages:
+   Keep wide tables horizontally scrollable inside their section/card without
+   causing page-level horizontal overflow on Mobile/Tablet viewports. */
+.sp2-content-scroll > .content-body > * {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.sp2-content-scroll .section,
+.sp2-content-scroll .table-wrap,
+.sp2-content-scroll .pkg-list-card,
+.sp2-content-scroll .user-mgmt-card {
+  max-width: 100%;
+  overflow-x: auto;
+}
+
+/* Stacking safety: legacy overlays & toasts always render above shell drawer/popovers */
+.sp2-shell .chmod-backdrop,
+.sp2-shell .modal-backdrop {
+  z-index: 1200;
+}
+
+.sp2-shell .app-toast-stack {
+  z-index: 1400;
 }
 
 /* ------------------------ Banners (Preview/Impersonate) ------------------ */
