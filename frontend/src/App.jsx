@@ -9,6 +9,8 @@ import './theme.css';
 // OPanel's layout layer, loaded last so it wins ties: navy sidebar in
 // groups, one account menu, one blue button per task.
 import './ui.css';
+// Scoped v2 responsive shell & dashboard layer (`.sp2-*` only, zero legacy overrides).
+import './redesign-shell.css';
 import { formatBytes, roleLabel } from './utils/helpers.js';
 import { AppContext, AppProvider, useAppContext, dnsTtlLabel } from './contexts/AppContext.jsx';
 import { WebsiteSelect } from './components/WebsiteSelect.jsx';

@@ -3,6 +3,48 @@
    Loaded after style.css / brand.css so :root here wins.
    ============================================================ */
 
+/* Self-hosted variable fonts (CSP-compliant: font-src 'self' data:). */
+@font-face{
+  font-family:'Inter';
+  font-style:normal;
+  font-weight:400 800;
+  font-display:swap;
+  src:url('./assets/fonts/inter-vietnamese.woff2') format('woff2');
+  unicode-range:U+0102-0103, U+0110-0111, U+0128-0129, U+0168-0169, U+01A0-01A1, U+01AF-01B0, U+0300-0301, U+0303-0304, U+0308-0309, U+0323, U+0329, U+1EA0-1EF9, U+20AB;
+}
+@font-face{
+  font-family:'Inter';
+  font-style:normal;
+  font-weight:400 800;
+  font-display:swap;
+  src:url('./assets/fonts/inter-latin-ext.woff2') format('woff2');
+  unicode-range:U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+@font-face{
+  font-family:'Inter';
+  font-style:normal;
+  font-weight:400 800;
+  font-display:swap;
+  src:url('./assets/fonts/inter-latin.woff2') format('woff2');
+  unicode-range:U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+@font-face{
+  font-family:'JetBrains Mono';
+  font-style:normal;
+  font-weight:400 600;
+  font-display:swap;
+  src:url('./assets/fonts/jetbrains-mono-vietnamese.woff2') format('woff2');
+  unicode-range:U+0102-0103, U+0110-0111, U+0128-0129, U+0168-0169, U+01A0-01A1, U+01AF-01B0, U+0300-0301, U+0303-0304, U+0308-0309, U+0323, U+0329, U+1EA0-1EF9, U+20AB;
+}
+@font-face{
+  font-family:'JetBrains Mono';
+  font-style:normal;
+  font-weight:400 600;
+  font-display:swap;
+  src:url('./assets/fonts/jetbrains-mono-latin.woff2') format('woff2');
+  unicode-range:U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
 /* ==================== Typography, shared by both themes ====================
    One scale, named by role rather than by size, so a heading and a hint cannot
    drift apart page by page. 14px body is the size control panels are read at -
@@ -13,7 +55,7 @@
    sizes, ports, quotas, load averages, percentages - and proportional digits
    make a column of them ragged, so a changing figure jitters in place. */
 :root{
-  --font-sans:-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  --font-sans:'Inter', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
   --font-mono:'JetBrains Mono', Consolas, 'Liberation Mono', Menlo, monospace;
 
   --text-xs:12px;      /* badges, chips */
@@ -129,6 +171,40 @@
   --code-fg:var(--console-text);
   --code-border:var(--console-border);
   --code-muted:var(--console-muted);
+
+  /* SPanel Redesign v2 Design Tokens (Light) — additive, preserves legacy vars */
+  --sp2-bg-canvas:#f8fafc;
+  --sp2-bg-surface:#ffffff;
+  --sp2-bg-surface-glass:rgba(255, 255, 255, 0.94);
+  --sp2-bg-subtle:#f1f5f9;
+  --sp2-bg-card-inner:rgba(248, 250, 252, 0.65);
+  --sp2-border-default:rgba(226, 232, 240, 0.85);
+  --sp2-border-subtle:#f1f5f9;
+  --sp2-text-primary:#0f172a;
+  --sp2-text-secondary:#64748b;
+  --sp2-text-muted:#94a3b8;
+  --sp2-brand-primary:var(--primary);
+  --sp2-brand-primary-soft:#eef2ff;
+  --sp2-brand-primary-border:rgba(199, 210, 254, 0.8);
+  --sp2-brand-accent:#f59e0b;
+  --sp2-status-success:#10b981;
+  --sp2-status-success-bg:#ecfdf5;
+  --sp2-status-success-text:#047857;
+  --sp2-status-success-border:rgba(167, 243, 208, 0.75);
+  --sp2-status-danger:#e11d48;
+  --sp2-status-danger-bg:#fff1f2;
+  --sp2-status-warning-bg:#fffbeb;
+  --sp2-status-warning-border:#fde68a;
+  --sp2-status-warning-text:#78350f;
+  --sp2-shadow-card:0 1px 2px rgba(15, 23, 42, 0.04);
+  --sp2-shadow-popover:0 16px 36px -8px rgba(15, 23, 42, 0.16), 0 4px 12px -4px rgba(15, 23, 42, 0.08);
+  --sp2-radius-card:16px;
+  --sp2-radius-control:12px;
+  --sp2-radius-pill:9999px;
+  --sp2-sidebar-width:256px;
+  --sp2-sidebar-collapsed:80px;
+  --sp2-header-height:56px;
+  --sp2-bottom-nav-height:56px;
 }
 
 /* ============================ DARK ============================ */
@@ -215,6 +291,33 @@
   --primary-light-hover:#1b3b69;
   --brand-yellow:#f6c431;
   --brand-yellow-soft:#332b12;
+
+  /* SPanel Redesign v2 Design Tokens (Dark) */
+  --sp2-bg-canvas:#020617;
+  --sp2-bg-surface:#0f172a;
+  --sp2-bg-surface-glass:rgba(15, 23, 42, 0.94);
+  --sp2-bg-subtle:#1e293b;
+  --sp2-bg-card-inner:rgba(30, 41, 59, 0.35);
+  --sp2-border-default:#1e293b;
+  --sp2-border-subtle:rgba(30, 41, 59, 0.85);
+  --sp2-text-primary:#ffffff;
+  --sp2-text-secondary:#94a3b8;
+  --sp2-text-muted:#64748b;
+  --sp2-brand-primary:var(--primary);
+  --sp2-brand-primary-soft:rgba(49, 46, 129, 0.55);
+  --sp2-brand-primary-border:rgba(55, 48, 163, 0.7);
+  --sp2-brand-accent:#fbbf24;
+  --sp2-status-success:#34d399;
+  --sp2-status-success-bg:rgba(6, 78, 59, 0.55);
+  --sp2-status-success-text:#6ee7b7;
+  --sp2-status-success-border:rgba(6, 95, 70, 0.65);
+  --sp2-status-danger:#fb7185;
+  --sp2-status-danger-bg:rgba(136, 19, 55, 0.45);
+  --sp2-status-warning-bg:rgba(69, 26, 3, 0.6);
+  --sp2-status-warning-border:rgba(146, 64, 14, 0.7);
+  --sp2-status-warning-text:#fde68a;
+  --sp2-shadow-card:0 1px 2px rgba(0, 0, 0, 0.35);
+  --sp2-shadow-popover:0 20px 44px -8px rgba(0, 0, 0, 0.65);
 }
 
 /* Follow the OS when no explicit choice is stored. */
@@ -300,6 +403,31 @@
     --primary-light-hover:#1b3b69;
     --brand-yellow:#f6c431;
     --brand-yellow-soft:#332b12;
+    --sp2-bg-canvas:#020617;
+    --sp2-bg-surface:#0f172a;
+    --sp2-bg-surface-glass:rgba(15, 23, 42, 0.94);
+    --sp2-bg-subtle:#1e293b;
+    --sp2-bg-card-inner:rgba(30, 41, 59, 0.35);
+    --sp2-border-default:#1e293b;
+    --sp2-border-subtle:rgba(30, 41, 59, 0.85);
+    --sp2-text-primary:#ffffff;
+    --sp2-text-secondary:#94a3b8;
+    --sp2-text-muted:#64748b;
+    --sp2-brand-primary:var(--primary);
+    --sp2-brand-primary-soft:rgba(49, 46, 129, 0.55);
+    --sp2-brand-primary-border:rgba(55, 48, 163, 0.7);
+    --sp2-brand-accent:#fbbf24;
+    --sp2-status-success:#34d399;
+    --sp2-status-success-bg:rgba(6, 78, 59, 0.55);
+    --sp2-status-success-text:#6ee7b7;
+    --sp2-status-success-border:rgba(6, 95, 70, 0.65);
+    --sp2-status-danger:#fb7185;
+    --sp2-status-danger-bg:rgba(136, 19, 55, 0.45);
+    --sp2-status-warning-bg:rgba(69, 26, 3, 0.6);
+    --sp2-status-warning-border:rgba(146, 64, 14, 0.7);
+    --sp2-status-warning-text:#fde68a;
+    --sp2-shadow-card:0 1px 2px rgba(0, 0, 0, 0.35);
+    --sp2-shadow-popover:0 20px 44px -8px rgba(0, 0, 0, 0.65);
   }
 }
 
