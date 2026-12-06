@@ -1,18 +1,25 @@
 from __future__ import annotations
 
-import sqlite3
 from pathlib import Path
 
+from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from app.core.database import SessionLocal
+from app.api import users as users_api
+from app.core.database import Base, SessionLocal, engine
 from app.core.security import create_access_token, hash_password
-from app.main import app
 from app.models.entities import User
 
 ROOT = Path(__file__).resolve().parents[1]
 APP_JSX = ROOT / "frontend" / "src" / "App.jsx"
 REDESIGN_CSS = ROOT / "frontend" / "src" / "redesign-shell.css"
+
+
+def _build_users_app() -> FastAPI:
+    Base.metadata.create_all(bind=engine)
+    test_app = FastAPI()
+    test_app.include_router(users_api.router, prefix="/api")
+    return test_app
 
 
 def _make_user(db, username: str, role: str = "end_user") -> User:
@@ -44,13 +51,13 @@ def _auth_headers(user: User) -> dict[str, str]:
 
 
 def test_user_preferences_requires_authentication():
-    client = TestClient(app)
+    client = TestClient(_build_users_app())
     assert client.get("/api/users/me/preferences").status_code == 401
     assert client.patch("/api/users/me/preferences", json={"theme": "dark"}).status_code == 401
 
 
 def test_user_preferences_crud_partial_merge_validation_and_isolation():
-    client = TestClient(app)
+    client = TestClient(_build_users_app())
     db = SessionLocal()
     try:
         alice = _make_user(db, "prefs_alice_p5", role="end_user")
