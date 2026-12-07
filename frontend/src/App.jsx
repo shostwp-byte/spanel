@@ -9,10 +9,22 @@ import './theme.css';
 // OPanel's layout layer, loaded last so it wins ties: navy sidebar in
 // groups, one account menu, one blue button per task.
 import './ui.css';
+// Scoped v2 responsive shell & dashboard layer (`.sp2-*` only, zero legacy overrides).
+import './redesign-shell.css';
 import { formatBytes, roleLabel } from './utils/helpers.js';
 import { AppContext, AppProvider, useAppContext, dnsTtlLabel } from './contexts/AppContext.jsx';
 import { WebsiteSelect } from './components/WebsiteSelect.jsx';
 import { PasswordField, PasswordResultBox, generateStrongPassword } from './components/PasswordField.jsx';
+import { usePinnedTools } from './hooks/usePinnedTools.js';
+import { useSidebarState } from './hooks/useSidebarState.js';
+import { ROLE_HEADER_META, getNavItemMeta } from './components/shell/navMeta.js';
+import { SidebarShell } from './components/shell/SidebarShell.jsx';
+import { TopHeader } from './components/shell/TopHeader.jsx';
+import { MobileBottomNav } from './components/shell/MobileBottomNav.jsx';
+import { ShellBanners } from './components/shell/ShellBanners.jsx';
+import { CommandPaletteModal } from './components/shell/CommandPaletteModal.jsx';
+import { DashboardView } from './components/dashboard/DashboardView.jsx';
+import { LoginView } from './components/auth/LoginView.jsx';
 
 const CHUNK_RELOAD_KEY = 'spanel_chunk_reload_ts';
 
@@ -244,10 +256,20 @@ function composeWebPorts(plan, wanted) {
   return service?.container_ports || [];
 }
 
-// Pages opened from inside another page instead of the sidebar. They have no
-// nav entry of their own, so without this the header falls back to the first
-// item and titles the page "Dashboard".
-const NAV_PARENT_PAGE = { 'waf-site': 'waf', 'malware-scan': 'malware', 'panel-settings': 'settings' };
+// Pages opened from inside another page or consolidated sub-tabs. Mapping them
+// to their parent keeps the sidebar highlight and page title accurate while
+// preserving 100% backward compatibility with existing bookmarks and URLs.
+const NAV_PARENT_PAGE = {
+  'waf-site': 'waf',
+  'malware-scan': 'malware',
+  'panel-settings': 'settings',
+  my_users: 'users',
+  resellers: 'users',
+  administrators: 'users',
+  suspend: 'users',
+  reseller_packages: 'packages',
+  mail_spam: 'mail',
+};
 
 // 'waf-site' is reached from the WAF overview rather than the sidebar, but it
 // still belongs to Settings so the menu stays open and WAF stays highlighted.
@@ -269,6 +291,7 @@ const PAGE_ROUTES = {
   backups: '/backups',
   users: '/users',
   my_users: '/my-users',
+  suspend: '/suspend',
   resource_monitor: '/resource-monitor',
   move_users: '/move-users',
   message_templates: '/message-templates',
@@ -303,6 +326,7 @@ const PAGE_ROUTES = {
   mail: '/email',
   mail_forwarders: '/mail-forwarders',
   mail_auto: '/mail-autoresponders',
+  mail_spam: '/mail-spam',
   docker_manager: '/docker-manager',
   nodejs_manager: '/nodejs-manager',
   laravel_manager: '/laravel-manager',
@@ -398,6 +422,7 @@ const USER_ALLOWED_PAGES = new Set([
   'mail',
   'mail_forwarders',
   'mail_auto',
+  'mail_spam',
   'applications',
   'docker_manager',
   'nodejs_manager',
@@ -489,7 +514,13 @@ function useTheme() {
     });
   }, []);
 
-  return [theme, toggleTheme];
+  const setThemeExplicit = useCallback(next => {
+    if (next !== 'dark' && next !== 'light') return;
+    try { localStorage.setItem(THEME_STORAGE_KEY, next); } catch { }
+    setTheme(next);
+  }, []);
+
+  return [theme, toggleTheme, setThemeExplicit];
 }
 
 function ThemeToggle({ theme, onToggle, className = '' }) {
@@ -1021,7 +1052,7 @@ function AppContent() {
   const [isAuthenticated, setIsAuthenticated] = useState(false);
   const currentUserRef = useRef(currentUser);
   currentUserRef.current = currentUser;
-  const [theme, toggleTheme] = useTheme();
+  const [theme, toggleTheme, setThemeExplicit] = useTheme();
   // Subscribed, not owned - the same shape as the theme. Reading it here
   // is what makes the whole tree render again when the language changes,
   // because every t() call is evaluated during render.
@@ -1085,6 +1116,7 @@ function AppContent() {
 
 
   const [resourceUsage, setResourceUsage] = useState(null);
+  const [telemetryHistory, setTelemetryHistory] = useState([]);
   const [dashSummary, setDashSummary] = useState(null);
   // Notifications addon: my own settings, and (administrators) the server's.
   const [notifyMe, setNotifyMe] = useState(null);
@@ -1472,6 +1504,30 @@ function AppContent() {
   const [donateCopiedField, setDonateCopiedField] = useState("");
   const notificationsRef = useRef();
   const userMenuRef = useRef(null);
+  const mainScrollRef = useRef(null);
+  const syncedPrefsUserIdRef = useRef(null);
+  const {
+    pinnedKeys,
+    setPinnedKeys,
+    isPinned,
+    togglePin,
+    showPinnedOnly,
+    setShowPinnedOnly,
+    toggleShowPinnedOnly,
+  } = usePinnedTools();
+  const {
+    sidebarCollapsed,
+    setSidebarCollapsed,
+    toggleSidebarCollapsed,
+    drawerOpen,
+    openDrawer,
+    closeDrawer,
+    expandedGroups,
+    toggleGroupCollapsed,
+    expandGroup,
+    sidebarFilter,
+    setSidebarFilter,
+  } = useSidebarState();
   // Set while signing out on purpose. Requests already in flight come back
   // 401 once the server drops the session; they are this sign-out, not an
   // expiry, and must not replace "Logged out." with "Your session expired".
@@ -1492,6 +1548,9 @@ function AppContent() {
     if (el.disabled || el.classList.contains('disabled') || el.getAttribute('aria-disabled') === 'true') return false;
     if (el.closest(
       '.sidebar, .topbar, .top-actions, .user-menu, .mobile-nav-toggle, ' +
+      '.sp2-sidebar, .sp2-header, .sp2-role-strip-mobile, .sp2-bottom-nav, ' +
+      '.sp2-cmd-modal, .sp2-feature-card, .sp2-pill, .sp2-pinned-list, ' +
+      '.sp2-side-item-row, .sp2-refresh-btn, .sp2-card-pin-btn, .sp2-quick-btn, ' +
       '[role="tab"], [role="tablist"], [role="menuitem"], [role="switch"], ' +
       '.segmented-control, .user-mgmt-tabs, .user-mgmt-tab, .backup-tabs, ' +
       '.da-grid-card, .da-cat-header, .da-tree-Caret, .da-tree-label, .da-crumb-link, ' +
@@ -1732,6 +1791,7 @@ function AppContent() {
   // own restoration ran before the page had content and restored nothing.
   useLayoutEffect(() => {
     window.scrollTo({ top: 0, left: 0, behavior: 'instant' });
+    mainScrollRef.current?.scrollTo({ top: 0, left: 0, behavior: 'instant' });
   }, [page]);
   useEffect(() => {
     if ('scrollRestoration' in window.history) window.history.scrollRestoration = 'manual';
@@ -1798,6 +1858,8 @@ function AppContent() {
     setUserTab('list');
     setAdminAccountForm({ email: '', current_password: '', password: '', confirm_password: '', code: '' });
     setResourceUsage(null);
+    setTelemetryHistory([]);
+    syncedPrefsUserIdRef.current = null;
     setServiceStates({});
     setBackupTab('website');
     setBackupJobs([]);
@@ -2354,8 +2416,21 @@ function AppContent() {
   }
 
   async function loadResourceUsage() {
-    const data = await request('/services/resource-usage');
-    if (data) setResourceUsage(data);
+    const data = await request('/services/resource-usage', { silent: true });
+    if (data) {
+      setResourceUsage(data);
+      const cpuVal = Number(data?.cpu?.percent);
+      const ramVal = Number(data?.memory?.percent);
+      if (Number.isFinite(cpuVal) || Number.isFinite(ramVal)) {
+        setTelemetryHistory(prev => [
+          ...prev.slice(-19),
+          {
+            cpu: Number.isFinite(cpuVal) ? Math.max(0, Math.min(100, cpuVal)) : 0,
+            ram: Number.isFinite(ramVal) ? Math.max(0, Math.min(100, ramVal)) : 0,
+          },
+        ]);
+      }
+    }
   }
 
 
@@ -3361,7 +3436,7 @@ function AppContent() {
   useEffect(() => {
     if (!isAuthenticated || page !== 'dashboard' || !isAdmin) return undefined;
     loadResourceUsage();
-    const timer = setInterval(loadResourceUsage, 5000);
+    const timer = setInterval(loadResourceUsage, 3000);
     return () => clearInterval(timer);
   }, [isAuthenticated, page, isAdmin]);
 
@@ -3408,7 +3483,7 @@ function AppContent() {
 
 
 
-  useEffect(() => { setMobileMenuOpen(false); }, [page]);
+  useEffect(() => { setMobileMenuOpen(false); closeDrawer(); }, [page, closeDrawer]);
 
   // The account menu closes on a click anywhere else, on Escape, and on navigation.
   useEffect(() => {
@@ -3432,6 +3507,7 @@ function AppContent() {
       (page === 'dns' && !dnsAddonInstalled) ||
       (isMailPage && !mailAddonInstalled) ||
       (isAppsPage && !appsFeatureEnabled) ||
+      (page === 'nodejs_manager' && !nodejsManagerEnabled) ||
       (page === 'mcp' && !mcpAddonInstalled) ||
       (isMalwarePage && !malwareAddonInstalled) ||
       (page === 'notifications')
@@ -3445,6 +3521,7 @@ function AppContent() {
     dnsAddonInstalled,
     mailAddonInstalled,
     appsFeatureEnabled,
+    nodejsManagerEnabled,
     mcpAddonInstalled,
     malwareAddonInstalled,
     navigateToPage,
@@ -3458,80 +3535,76 @@ function AppContent() {
   // is on - Application, AI assistants, Notifications.
 
 
+  const hasTicketUrl = Boolean((panelSettings?.ticket_url || '').trim());
   let navSections = [];
   if (isAdmin) {
     navSections = [
       { key: 'account_manager', title: 'Account Manager', items: [
-        ['users', 'Show All Users', Users],
-        ['my_users', 'My Users', Users],
-        ['resource_monitor', 'Resource Monitor', Cpu],
-        ['packages', 'Manage User Packages', Boxes],
+        ['users', 'Accounts & Users', Users],
+        ['packages', 'Hosting Packages', Boxes],
         ['move_users', 'Move Users Between Resellers', ArrowRightLeft],
-        ['message_templates', 'Message templates', FileText],
         ['change_passwords', 'Change Passwords', KeyRound],
-        ['resellers', 'Resellers', Users],
-        ['reseller_packages', 'Manage Reseller Packages', Boxes],
-        ['administrators', 'Administrators', Shield],
+        ['message_templates', 'Message templates', FileText],
+        ['message_all', 'Message All Users', Mail],
       ]},
       { key: 'server_manager', title: 'Server Manager', items: [
         ['settings', 'Administrator Settings', SettingsIcon],
+        ['services', 'System Services', Activity],
+        ['php', 'PHP Settings', Code2],
         ['custom_httpd', 'Custom HTTPD Configurations', Server],
-        ['dns', 'DNS Administration', Network],
         ['ipmanager', 'IP Management', Network],
         ['name_servers', 'Name Servers', Globe],
         ['multi_server', 'Multi Server Setup', Server],
-        ['php', 'PHP Settings', Code2],
+        ...(dnsAddonInstalled ? [['dns', 'DNS Administration', Network]] : []),
+        ...(mailAddonInstalled ? [['mail', 'Mail Server & Queue', Mail]] : []),
+      ]},
+      { key: 'security_center', title: 'Security & Firewall', items: [
+        ['firewall', 'Firewall Manager', Shield],
+        ['waf', 'Web Application Firewall', ShieldAlert],
+        ['brute_force', 'Brute Force Monitor', ShieldAlert],
         ['server_tls', 'Server TLS Certificate', Lock],
+        ...(malwareAddonInstalled ? [['malware', 'Malware Scanner', Bug]] : []),
+      ]},
+      { key: 'monitoring', title: 'Monitoring & Logs', items: [
+        ['resource_monitor', 'Resource Monitor', Cpu],
+        ['process_monitor', 'Process Monitor', Activity],
+        ['server_statistics', 'Server Statistics', BarChart],
+        ['access-logs', 'Access & Error Logs', FileText],
+        ['all_crons', 'All User Cron Jobs', Clock],
         ...(notificationsAddonInstalled ? [['notifications', 'System Notifications', Bell]] : []),
-        ['custombuild', 'CustomBuild', Wrench],
       ]},
       { key: 'admin_tools', title: 'Admin Tools', items: [
         ['backups', 'Backup and Restore', Archive],
-        ['brute_force', 'Brute Force Monitor', ShieldAlert],
-        ['process_monitor', 'Process Monitor', Activity],
-        ['mail', 'Mail Queue Administration', Mail],
-        ['services', 'System Services', Activity],
-        ['migration', 'cPanel Import', Copy],
-        ['message_all', 'Message All Users', Mail],
-        ['reseller_settings', 'Customize Skin', SettingsIcon],
+        ['migration', 'Panel Migration & Import', Copy],
+        ['custombuild', 'CustomBuild', Wrench],
+        ['reseller_settings', 'Customize Skin', LayoutTemplate],
         ['maintenance', 'Maintenance', Wrench],
-      ]},
-      { key: 'system_info', title: 'System Info & Files', items: [
-        ['access-logs', 'Access & Error Logs', FileText],
-        ['all_crons', 'All User Cron Jobs', Clock],
-        ['server_statistics', 'Server Statistics', BarChart],
-      ]},
-      { key: 'extra_features', title: 'Extra Features', items: [
         ['addons', 'Addon Manager', Boxes],
-        ['waf', 'Web Application Firewall', ShieldAlert],
-        ['malware', 'Imunify360 Plugin', Bug],
-        ['firewall', 'ConfigServer Security & Firewall', Shield],
         ...(appsFeatureEnabled ? [['applications', 'Applications (Node/Python/Docker)', Cpu]] : []),
         ...(mcpAddonInstalled ? [['mcp', 'AI Assistants (MCP)', Bot]] : []),
       ]},
       { key: 'support', title: 'Support', items: [
-        ['create_ticket', 'Support Ticket', MessageSquare],
         ['updates', 'Updates', RotateCcw],
         ['licensing', 'Licensing', Key],
+        ['create_ticket', 'Support Ticket', MessageSquare],
       ]}
     ];
   } else if (isReseller) {
     navSections = [
       { key: 'account_manager', title: 'Account Manager', items: [
         ['users', 'List Users', Users],
-        ['resource_monitor', 'Resource Monitor', Cpu],
         ['packages', 'Manage User Packages', Boxes],
         ['change_passwords', 'Change Passwords', KeyRound],
-        ['suspend', 'Suspend / Unsuspend', AlertTriangle],
       ]},
       { key: 'reseller_tools', title: 'Reseller Tools', items: [
-        ['reseller_settings', 'Customize Skin', SettingsIcon],
+        ['reseller_settings', 'Customize Skin', LayoutTemplate],
         ['backups', 'Backup and Restore', Archive],
-        ['migration', 'cPanel Import', Copy],
+        ['migration', 'Panel Migration & Import', Copy],
         ['ipmanager', 'IP Management', Network],
-        ['server_statistics', 'System/Service Info', BarChart],
       ]},
-      { key: 'system_info', title: 'System Info & Files', items: [
+      { key: 'monitoring', title: 'Monitoring & Logs', items: [
+        ['resource_monitor', 'Resource Monitor', Cpu],
+        ['server_statistics', 'Account Statistics', BarChart],
         ['access-logs', 'Access & Error Logs', FileText],
       ]},
       { key: 'extra_features', title: 'Extra Features', items: [
@@ -3539,9 +3612,9 @@ function AppContent() {
         ...(appsFeatureEnabled ? [['applications', 'Applications (Node/Python/Docker)', Cpu]] : []),
         ...(mcpAddonInstalled ? [['mcp', 'AI Assistants (MCP)', Bot]] : []),
       ]},
-      { key: 'support', title: 'Support', items: [
+      ...(hasTicketUrl ? [{ key: 'support', title: 'Support', items: [
         ['create_ticket', 'Support Ticket', MessageSquare],
-      ]}
+      ]}] : [])
     ];
   } else {
     navSections = [
@@ -3581,9 +3654,9 @@ function AppContent() {
         ['access-logs', 'Access & Error Logs', FileText],
         ['site_stats', 'Site Summary / Statistics', BarChart],
       ]},
-      { key: 'support', title: 'Support', items: [
+      ...(hasTicketUrl ? [{ key: 'support', title: 'Support', items: [
         ['create_ticket', 'Support Ticket', MessageSquare],
-      ]}
+      ]}] : [])
     ];
   }
   navSections = navSections.filter(section => Array.isArray(section.items) && section.items.length > 0);
@@ -3604,10 +3677,13 @@ function AppContent() {
       navigateToPage('mail');
       return;
     }
+    if (key === 'mail') {
+      setMailTab(isAdmin ? 'queue' : 'mailboxes');
+      navigateToPage('mail');
+      return;
+    }
     if (key === 'suspend') {
-      setUserTab('list');
-      navigateToPage('users');
-      setNotice(t('Use the Suspend / Unsuspend action on any user account below.'));
+      navigateToPage('suspend');
       return;
     }
     if (key === 'log_viewer') {
@@ -3638,6 +3714,7 @@ function AppContent() {
 
   useEffect(() => {
     if (!isAuthenticated || standaloneEditor) return undefined;
+    // Quick Search & Command Palette shortcut (Ctrl+K / Cmd+K)
     const onKeyDown = e => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
@@ -3662,8 +3739,9 @@ function AppContent() {
       {
         id: 'nav-dashboard',
         category: t('Navigation'),
-        title: t('Dashboard'),
+        title: t('Overview'),
         subtitle: '/',
+        keywords: 'dashboard overview tong quan home',
         icon: Home,
         run: () => navigateToPage('dashboard'),
       },
@@ -3671,16 +3749,49 @@ function AppContent() {
     navSections.forEach(sec => {
       (sec.items || []).forEach(([key, label, Icon]) => {
         if (key === 'create_ticket') return;
+        const meta = getNavItemMeta(key);
         list.push({
           id: `nav-${key}`,
           category: t(sec.title || 'Menu'),
           title: t(label),
           subtitle: PAGE_ROUTES[key] || `/${key}`,
+          keywords: `${label} ${meta.desc || ''} ${meta.desc ? t(meta.desc) : ''}`,
           icon: Icon || Globe,
           run: () => handleNavSelect(key),
         });
       });
     });
+    if (isAdmin) {
+      [
+        ['my_users', 'My Users', 'Account Manager', Users],
+        ['resellers', 'Resellers', 'Account Manager', Users],
+        ['administrators', 'Administrators', 'Account Manager', Shield],
+        ['reseller_packages', 'Reseller Packages', 'Account Manager', Boxes],
+      ].forEach(([key, label, cat, Icon]) => {
+        const meta = getNavItemMeta(key);
+        list.push({
+          id: `nav-${key}`,
+          category: t(cat),
+          title: t(label),
+          subtitle: PAGE_ROUTES[key] || `/${key}`,
+          keywords: `${label} ${meta.desc || ''} ${meta.desc ? t(meta.desc) : ''}`,
+          icon: Icon,
+          run: () => handleNavSelect(key),
+        });
+      });
+    }
+    if (isAdmin || isReseller) {
+      const secMeta = getNavItemMeta('security');
+      list.push({
+        id: 'nav-security',
+        category: t('Account'),
+        title: t('Account security'),
+        subtitle: '/security',
+        keywords: `2FA Two-Step Authentication security passkey ${secMeta.desc || ''} ${secMeta.desc ? t(secMeta.desc) : ''}`,
+        icon: LockKeyhole,
+        run: () => navigateToPage('security'),
+      });
+    }
     if (isUser) {
       (websites || []).forEach(site => {
         list.push({
@@ -3714,16 +3825,18 @@ function AppContent() {
         });
       });
     }
-    (siteApps?.items || []).forEach(app => {
-      list.push({
-        id: `app-${app.id}`,
-        category: t('Application'),
-        title: app.name,
-        subtitle: `${app.kind} · 127.0.0.1:${app.port}`,
-        icon: Cpu,
-        run: () => navigateToPage('applications'),
+    if (appsFeatureEnabled) {
+      (siteApps?.items || []).forEach(app => {
+        list.push({
+          id: `app-${app.id}`,
+          category: t('Application'),
+          title: app.name,
+          subtitle: `${app.kind} · 127.0.0.1:${app.port}`,
+          icon: Cpu,
+          run: () => navigateToPage(isUser ? 'docker_manager' : 'applications'),
+        });
       });
-    });
+    }
     if (isAdmin || isReseller) {
       (users || []).forEach(u => {
         list.push({
@@ -3737,16 +3850,17 @@ function AppContent() {
       });
     }
     const q = cmdPaletteQuery.trim().toLowerCase();
-    if (!q) return list.slice(0, 25);
+    if (!q) return list.slice(0, 40);
     return list
       .filter(
         item =>
           item.title.toLowerCase().includes(q) ||
           item.category.toLowerCase().includes(q) ||
-          (item.subtitle || '').toLowerCase().includes(q)
+          (item.subtitle || '').toLowerCase().includes(q) ||
+          (item.keywords || '').toLowerCase().includes(q)
       )
-      .slice(0, 25);
-  }, [navSections, websites, databases, siteApps, users, isAdmin, isReseller, cmdPaletteQuery, t]);
+      .slice(0, 30);
+  }, [navSections, websites, databases, siteApps, users, isAdmin, isReseller, isUser, appsFeatureEnabled, cmdPaletteQuery, t]);
 
   function renderNotifications() {
     const errorMessage = formatApiError(error, '').trim();
@@ -3913,151 +4027,89 @@ function AppContent() {
     </article>;
   }
 
-  function renderDashboard() {
-    const cpu = resourceUsage?.cpu || {};
-    const memory = resourceUsage?.memory || {};
-    const disk = resourceUsage?.disk || {};
-    const network = resourceUsage?.network || {};
-    const networkTotal = (Number(network.rx_per_sec) || 0) + (Number(network.tx_per_sec) || 0);
-
-    const sum = dashSummary || {};
-    const sites = sum.websites || { total: websites.length, suspended: 0, waf_on: websites.filter(site => site.waf_enabled).length };
-    const ssl = sum.ssl || { total: websites.length, secured: websites.filter(site => site.ssl_enabled).length, unsecured: [], unsecured_count: 0 };
-    const dbCount = sum.databases?.total ?? databases.length;
-
-    const storageLimit = currentUser ? storageLimitBytes(currentUser) : 0;
-    const siteLimit = currentUser ? Number(currentUser.website_limit ?? -1) : -1;
-    const hasSiteLimit = siteLimit >= 0;
-    const usedBytes = currentUser ? (Number(currentUser.storage_used_bytes) || 0) : 0;
-    const pct = (used, limit) => limit > 0 ? (used / limit) * 100 : null;
-
-    let quickActions = [];
-    if (isReseller) {
-      quickActions = [
-        { key: 'add-user', icon: Users, label: t('List / Modify Users'), primary: true, run: () => navigateToPage('users') },
-        { key: 'packages', icon: Boxes, label: t('Manage User Packages'), run: () => navigateToPage('packages') },
-        { key: 'backup', icon: Archive, label: t('Backup and Restore'), run: () => navigateToPage('backups') },
-        { key: 'waf', icon: Shield, label: t('Web Application Firewall'), run: () => navigateToPage('waf') },
-        { key: 'stats', icon: Activity, label: t('System Info'), run: () => navigateToPage('server_statistics') },
-      ];
-    } else if (!isAdmin) {
-      quickActions = [
-        { key: 'site', icon: Plus, label: t('Add Domain'), primary: true, run: () => { setCreateFormOpen(true); navigateToPage('websites'); } },
-        { key: 'db', icon: Database, label: t('New database'), run: () => { setDbCreateOpen(true); navigateToPage('databases'); } },
-        { key: 'ssl', icon: Lock, label: t('Install SSL'), run: () => navigateToPage('ssl') },
-        { key: 'backup', icon: Archive, label: t('Back up a website'), run: () => navigateToPage('backups') },
-        {
-          key: 'sftp', icon: KeyRound, label: t('New SFTP account'), run: () => {
-            navigateToPage('sftp');
-            window.setTimeout(() => document.querySelector('.sftp-form input')?.focus(), 150);
-          }
-        }
-      ];
+  async function persistUiPreferences(patch) {
+    if (!isAuthenticated || !currentUser || currentUser.demo || !patch) return;
+    try {
+      await request('/users/me/preferences', {
+        method: 'PATCH',
+        body: JSON.stringify(patch),
+        silent: true,
+      });
+    } catch {
+      // Optimistic localStorage stays active even if offline.
     }
+  }
 
-    const iconColors = [
-      '#3b82f6', '#10b981', '#f59e0b', '#8b5cf6', '#ec4899', '#14b8a6', '#6366f1', '#f43f5e', '#84cc16'
-    ];
-    let colorIndex = 0;
+  useEffect(() => {
+    const uid = currentUser?.id;
+    if (!isAuthenticated || !uid || syncedPrefsUserIdRef.current === uid) return undefined;
+    syncedPrefsUserIdRef.current = uid;
+    let cancelled = false;
+    (async () => {
+      try {
+        const prefs = await request('/users/me/preferences', { silent: true });
+        if (cancelled || !prefs || typeof prefs !== 'object') return;
+        if (Array.isArray(prefs.pinned)) setPinnedKeys(prefs.pinned);
+        if (typeof prefs.sidebar_collapsed === 'boolean') setSidebarCollapsed(prefs.sidebar_collapsed);
+        if (prefs.theme === 'dark' || prefs.theme === 'light') setThemeExplicit(prefs.theme);
+        if (prefs.lang === 'vi' || prefs.lang === 'en') changeLanguage(prefs.lang);
+      } catch {
+        // Fallback silently to localStorage preferences.
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [isAuthenticated, currentUser?.id]);
 
-    const gridSections = navSections.map(section => ({
-      title: section.title,
-      items: section.items.map(([key, label, Icon]) => {
-        const color = iconColors[colorIndex % iconColors.length];
-        colorIndex++;
-        return { label, icon: Icon, key, color };
-      })
-    }));
+  function renderDashboard() {
+    const handleTogglePin = (key, displayName) => {
+      const wasPinned = isPinned(key);
+      const nextPinned = wasPinned
+        ? pinnedKeys.filter(item => item !== key)
+        : [...pinnedKeys, key];
+      togglePin(key);
+      persistUiPreferences({ pinned: nextPinned });
+      setNotice(
+        wasPinned
+          ? t('Unpinned "{name}" from shortcuts.', { name: displayName })
+          : t('Pinned "{name}" to shortcuts.', { name: displayName })
+      );
+    };
 
-    return <div className="dashboard user-grid-dashboard">
-      <div className="dashboard-hero">
-        <div>
-          <h2>{t('Welcome back,')} {currentUser?.username || username || 'Admin'}</h2>
-          <p>{t('Your control panel overview and quick actions.')}</p>
-        </div>
-        <div className="hero-quick-actions">
-          {quickActions.slice(0, 3).map(action => <button type="button" key={action.key} className={action.primary ? 'primary' : 'secondary'} onClick={action.run}><action.icon size={15} />{action.label}</button>)}
-        </div>
-      </div>
+    const handleRefreshDashboard = () => {
+      loadDashboardSummary();
+      if (isAdmin) loadResourceUsage();
+    };
 
-      <div className="aapanel-resources-grid" style={{ '--meter-cols': isAdmin ? 4 : 3 }}>
-        {isAdmin ? <>
-          <ResourceCard icon={Cpu} label="CPU" value={formatPercent(cpu.percent)} percent={cpu.percent} detail={cpu.load?.length ? t('Load {load}', { load: cpu.load.join(' / ') }) : t('{count} cores', { count: cpu.cores || '--' })} />
-          <ResourceCard icon={MemoryStick} label="RAM" value={formatPercent(memory.percent)} percent={memory.percent} detail={`${formatBytes(memory.used)} / ${formatBytes(memory.total)}`} />
-          <ResourceCard icon={HardDrive} label={t('Disk')} value={formatPercent(disk.percent)} percent={disk.percent} detail={`${formatBytes(disk.used)} / ${formatBytes(disk.total)}`} />
-          <ResourceCard icon={Network} label={t('Network')} value={`${formatBytes(networkTotal)}/s`} detail={t('Down {down}/s · Up {up}/s', { down: formatBytes(network.rx_per_sec), up: formatBytes(network.tx_per_sec) })} />
-        </> : currentUser ? <>
-          <ResourceCard icon={HardDrive} label={t('Storage')} value={storageLimit ? formatPercent(pct(usedBytes, storageLimit)) : formatBytes(usedBytes)} percent={storageLimit ? pct(usedBytes, storageLimit) : null} detail={storageLimit ? t('{used} of {limit}', { used: formatBytes(usedBytes), limit: formatBytes(storageLimit) }) : t('unlimited')} />
-          <ResourceCard icon={Globe} label={t('Websites')} value={hasSiteLimit ? `${websites.length} / ${siteLimit}` : String(websites.length)} percent={siteLimit > 0 ? pct(websites.length, siteLimit) : (siteLimit === 0 ? 100 : null)} detail={hasSiteLimit ? t('{used} of {limit}', { used: websites.length, limit: siteLimit }) : t('unlimited')} />
-          <ResourceCard icon={Database} label={t('Databases')} value={String(databases.length)} percent={null} detail={t('in your account')} />
-        </> : null}
-      </div>
-
-      <div className="da-grids-wrapper">
-        {gridSections.map((section, i) => (
-          <div key={i} className="da-grid-section">
-            <h3 className="da-grid-title">{t(section.title)}</h3>
-            <div className="da-grid-items">
-              {section.items.map(item => {
-                const isUnimplemented = UNIMPLEMENTED_NAV_KEYS.includes(item.key);
-                if (item.key === 'create_ticket') {
-                  const ticketUrl = (panelSettings?.ticket_url || '').trim();
-                  const ticketHref = ticketUrl ? (/^https?:\/\//i.test(ticketUrl) ? ticketUrl : `https://${ticketUrl}`) : '';
-                  if (ticketHref) {
-                    return (
-                      <a
-                        key={item.key}
-                        href={ticketHref}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="da-grid-card"
-                        style={{ textDecoration: 'none' }}
-                        title={ticketHref}
-                      >
-                        <div className="da-grid-icon" style={{ color: item.color, background: `${item.color}15` }}>
-                          <item.icon size={28} strokeWidth={1.5} />
-                        </div>
-                        <span className="da-grid-label">{t(item.label)}</span>
-                      </a>
-                    );
-                  }
-                  return (
-                    <button
-                      type="button"
-                      key={item.key}
-                      className="da-grid-card"
-                      onClick={() => setNotice(t('Support Ticket URL is not configured. Administrators can set it in Settings.'))}
-                      style={{ opacity: 0.5 }}
-                      title={t('Support Ticket URL is not configured. Administrators can set it in Settings.')}
-                    >
-                      <div className="da-grid-icon" style={{ color: item.color, background: `${item.color}15` }}>
-                        <item.icon size={28} strokeWidth={1.5} />
-                      </div>
-                      <span className="da-grid-label">{t(item.label)}</span>
-                    </button>
-                  );
-                }
-                return (
-                  <button
-                    type="button"
-                    key={item.key}
-                    className="da-grid-card"
-                    onClick={() => handleNavSelect(item.key)}
-                    style={isUnimplemented ? { opacity: 0.5 } : {}}
-                    title={isUnimplemented ? t('Coming soon') : ''}
-                  >
-                    <div className="da-grid-icon" style={{ color: item.color, background: `${item.color}15` }}>
-                      <item.icon size={28} strokeWidth={1.5} />
-                    </div>
-                    <span className="da-grid-label">{t(item.label)}</span>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-        ))}
-      </div>
-    </div>;
+    return (
+      <DashboardView
+        currentUser={currentUser}
+        username={username}
+        effectiveRole={effectiveRole}
+        isAdmin={isAdmin}
+        isReseller={isReseller}
+        hostname={currentPanelHost()}
+        resourceUsage={resourceUsage}
+        telemetryHistory={telemetryHistory}
+        dashSummary={dashSummary}
+        websites={roleScopedWebsites}
+        databases={databases}
+        packages={packages}
+        siteApps={siteApps}
+        navSections={navSections}
+        panelSettings={panelSettings}
+        pinnedKeys={pinnedKeys}
+        showPinnedOnly={showPinnedOnly}
+        unimplementedKeys={UNIMPLEMENTED_NAV_KEYS}
+        storageLimitBytes={storageLimitBytes}
+        onSelectNav={handleNavSelect}
+        onTogglePin={handleTogglePin}
+        onClearPinnedFilter={() => setShowPinnedOnly(false)}
+        onUnconfiguredTicket={() => setNotice(t('Support Ticket URL is not configured. Administrators can set it in Settings.'))}
+        onRefreshDashboard={handleRefreshDashboard}
+        onQuickAddDomain={() => { setCreateFormOpen(true); navigateToPage('websites'); }}
+        onQuickAddDatabase={() => { setDbCreateOpen(true); navigateToPage('databases'); }}
+      />
+    );
   }
 
   function renderAdminOnly() {
@@ -4812,7 +4864,7 @@ function AppContent() {
     if (page === 'message_all') return <MessageAllPage request={request} isAdmin={isAdmin} />;
     if (page === 'mail_forwarders') return mailAddonInstalled ? <MailForwardersPage request={request} isAdmin={isAdmin} /> : renderAddonMissing('mail');
     if (page === 'mail_auto') return mailAddonInstalled ? <MailAutorespondersPage request={request} isAdmin={isAdmin} /> : renderAddonMissing('mail');
-    if (page === 'mail') return mailAddonInstalled ? <MailPage request={request} API={API} isAdmin={isAdmin} users={users} isReseller={isReseller} renderCopyBlock={renderCopyBlock} renderDnsRecordEditor={renderDnsRecordEditor} dnsTtlLabel={dnsTtlLabel} setPanelSettingsTab={setPanelSettingsTab} setPage={setPage} /> : renderAddonMissing('mail');
+    if (page === 'mail' || page === 'mail_spam') return mailAddonInstalled ? <MailPage request={request} API={API} isAdmin={isAdmin} users={users} isReseller={isReseller} renderCopyBlock={renderCopyBlock} renderDnsRecordEditor={renderDnsRecordEditor} dnsTtlLabel={dnsTtlLabel} setPanelSettingsTab={setPanelSettingsTab} setPage={setPage} /> : renderAddonMissing('mail');
     // Reachable by URL after the addon is removed, so it answers for itself
     // rather than rendering a page whose every request would be refused.
     if (page === 'wordpress_manager') return <WordPressManagerPage request={request} websites={roleScopedWebsites} openWebsiteFileManager={openWebsiteFileManager} navigateToPage={navigateToPage} />;
@@ -4852,7 +4904,8 @@ function AppContent() {
     if (page === 'settings' || page === 'panel-settings') return isAdmin ? <SettingsPage request={request} isAdmin={isAdmin} users={users} loadPanelSettings={loadPanelSettings} currentPanelHost={currentPanelHost} /> : renderAdminOnly();
     const usersProps = { request, isAdmin, isReseller, mailAddonInstalled, loadUsers, loadPackages, websites, refreshAll, assignWebsiteId, setAssignWebsiteId, assignUserId, setAssignUserId, assignDomainToUser };
     if (page === 'users') return <UsersPage {...usersProps} mode="users" />;
-    if (page === 'my_users' || page === 'suspend') return <UsersPage {...usersProps} mode="my_users" />;
+    if (page === 'my_users') return <UsersPage {...usersProps} mode="my_users" />;
+    if (page === 'suspend') return <UsersPage {...usersProps} mode="suspend" />;
     if (page === 'resource_monitor') return <ResourceMonitorPage request={request} isAdmin={isAdmin} isReseller={isReseller} />;
     if (page === 'resellers') return <UsersPage {...usersProps} mode="resellers" />;
     if (page === 'administrators') return <UsersPage {...usersProps} mode="administrators" />;
@@ -4877,626 +4930,218 @@ function AppContent() {
   }
 
   // Login screen
-  if (bootstrapping) {
-    return <main className="login-page" style={panelSettings?.login_background_url ? { backgroundImage: `url(${panelSettings.login_background_url})`, backgroundSize: "cover", backgroundPosition: "center" } : {}}>
-      <section className="login-card">
-        <div className="login-brand">{renderBrandMark('login-brand-mark')}<div><p className="eyebrow">{panelSettings.app_name || 'spanel'}</p><h1>{t('Loading…')}</h1></div></div>
-      </section>
-    </main>;
-  }
-
-  if (!isAuthenticated) {
-    return <main className="login-page" style={panelSettings?.login_background_url ? { backgroundImage: `url(${panelSettings.login_background_url})`, backgroundSize: "cover", backgroundPosition: "center" } : {}}>
-      <section className="login-card">
-        <div className="login-card-head">
-          <div className="login-brand">
-            {renderBrandMark('login-brand-mark')}
-            <div>
-              <p className="eyebrow">{t('Server Management Panel')}</p>
-              <h1>{panelSettings.app_name || 'spanel'}</h1>
-            </div>
-          </div>
-          <LanguageToggle language={language} onChange={changeLanguage} />
-          <ThemeToggle theme={theme} onToggle={toggleTheme} />
-        </div>
-        {justChangedLoginCreds && (
-          <PasswordResultBox
-            title={t('New password ready to sign in')}
-            items={[
-              { label: t('Username'), value: justChangedLoginCreds.username, noticeMessage: t('Copied username.') },
-              { label: t('New password'), value: justChangedLoginCreds.password },
-            ]}
-            onDismiss={() => setJustChangedLoginCreds(null)}
-          />
-        )}
-        <div className="login-form">
-          <input value={username} onChange={e => setUsername(e.target.value)} placeholder={t('Username')} autoComplete="username" />
-          <input value={password} onChange={e => setPassword(e.target.value)} placeholder={t('Password')} type="password" autoComplete="current-password" onKeyDown={e => { if (e.key === 'Enter') login(); }} />
-          {passkeyPrompt && !needsTwoFactor && <div className="info-box">
-            <p className="hint">{t('Touch your passkey to sign in.')}</p>
-            <div className="site-app-form-actions">
-              <button disabled={!!loading} onClick={() => usePasskey(passkeyPrompt.options)}><KeyRound size={14} />{t('Try the passkey again')}</button>
-              {/* A passkey belongs to one hostname. Reaching the panel by
-                  another name offers nothing, so the app has to stay in reach. */}
-              {passkeyPrompt.canUseOtp && <button className="secondary-light" disabled={!!loading} onClick={() => { setNeedsTwoFactor(true); setPasskeyPrompt(null); setNotice(t('Enter the code from your authenticator app.')); }}>{t('Use a code instead')}</button>}
-            </div>
-          </div>}
-          {needsTwoFactor && <input value={otpCode} onChange={e => setOtpCode(e.target.value)} placeholder={t('Authentication code')} inputMode="numeric" autoComplete="one-time-code" onKeyDown={e => { if (e.key === 'Enter') login(); }} />}
-          <label className="login-remember">
-            <input type="checkbox" checked={rememberMe} onChange={e => setRememberMe(e.target.checked)} />{t('Keep me signed in for 30 days')}</label>
-          {/* Not onClick={login}: that hands login() the click event as its
-              passkey argument, so every click sent passkey=[object Object]
-              and an account without two-factor was refused with "no second
-              factor configured". Only Enter in a field ever worked. */}
-          <button disabled={!!loading || !username || !password} onClick={() => login()}>{loading ? t('Logging in...') : t('Login')}</button>
-        </div>
-        {demoAccess.enabled && <div className="demo-login">
-          <p className="demo-login-title"><Eye size={15} /><strong>{t('Demo')}</strong><span>{t('Look around without changing anything.')}</span></p>
-          {demoAccess.accounts.map(account => <div className="demo-login-row" key={account.slot}>
-            <div className="demo-login-account">
-              <strong>{t(account.slot === 'admin' ? 'Admin' : account.slot === 'reseller' ? 'Reseller' : 'End User')}</strong>
-              <code>{account.username} / {account.password}</code>
-            </div>
-            <button className="secondary-light" disabled={!!loading} onClick={() => { setViewLevel(null); login('', { username: account.username, password: account.password }); }}><LogIn size={14}/>{t('Sign in')}</button>
-          </div>)}
-        </div>}
-      </section>
-      {renderNotifications()}
-    </main>;
+  if (bootstrapping || !isAuthenticated) {
+    return (
+      <LoginView
+        bootstrapping={bootstrapping}
+        panelSettings={panelSettings}
+        brandInitials={brandInitials()}
+        appVersion={appVersion}
+        hostname={currentPanelHost()}
+        panelPort={currentPanelPort()}
+        theme={theme}
+        onToggleTheme={toggleTheme}
+        language={language}
+        onChangeLanguage={changeLanguage}
+        username={username}
+        onUsernameChange={setUsername}
+        password={password}
+        onPasswordChange={setPassword}
+        otpCode={otpCode}
+        onOtpCodeChange={setOtpCode}
+        rememberMe={rememberMe}
+        onRememberMeChange={setRememberMe}
+        loading={loading}
+        errorMessage={formatApiError(error, '').trim()}
+        onClearError={() => setError('')}
+        passkeyPrompt={passkeyPrompt}
+        needsTwoFactor={needsTwoFactor}
+        onUsePasskey={usePasskey}
+        onSwitchToOtp={() => {
+          setNeedsTwoFactor(true);
+          setPasskeyPrompt(null);
+          setNotice(t('Enter the code from your authenticator app.'));
+        }}
+        onCancelTwoFactor={() => {
+          setNeedsTwoFactor(false);
+          setOtpCode('');
+          setError('');
+        }}
+        onSubmitLogin={() => login()}
+        justChangedLoginCreds={justChangedLoginCreds}
+        onDismissChangedCreds={() => setJustChangedLoginCreds(null)}
+        demoAccess={demoAccess}
+        onDemoSignIn={account => {
+          setViewLevel(null);
+          login('', { username: account.username, password: account.password });
+        }}
+        notificationsNode={renderNotifications()}
+      />
+    );
   }
 
   if (standaloneEditor && isUser) return <AppContext.Provider value={sharedContextValue}>{renderStandaloneEditor()}</AppContext.Provider>;
 
-  const ActiveIcon = pageItem?.[2] || Home;
+  const roleMeta = ROLE_HEADER_META[effectiveRole] || ROLE_HEADER_META.user;
+  const headerTitle = effectivePage === 'dashboard'
+    ? t(roleMeta.title)
+    : (pageItem?.[1] ? t(pageItem[1]) : (panelSettings.app_name || 'SPanel'));
+  const headerSubtitle = effectivePage === 'dashboard'
+    ? t(roleMeta.subtitle)
+    : currentPanelHost();
 
-  return <AppContext.Provider value={sharedContextValue}><main className="app-shell">
-    <section className="layout">
-      {mobileMenuOpen && <div className="mobile-nav-backdrop" onClick={() => setMobileMenuOpen(false)} aria-hidden="true"></div>}
-      <aside className={`sidebar ${mobileMenuOpen ? 'open' : ''}`} role="navigation" aria-label={t('Main navigation')}>
-        <div className="sidebar-head">
-          <div className="sidebar-brand" onClick={() => navigateToPage("dashboard")} style={{ cursor: "pointer" }} title="Dashboard">
-            {renderBrandMark()}
-            <div>
-              <strong>{panelSettings.app_name || 'spanel'}</strong>
-              <small>{t('Server Panel')}</small>
-            </div>
-          </div>
-          <button className="sidebar-close" onClick={() => setMobileMenuOpen(false)} aria-label={t('Close menu')}><X size={18} /></button>
-        </div>
-        <nav className="sidebar-nav">
-          {navSections.map(section => <div className="sidebar-section" key={section.key}>
-            {section.title && <p className="sidebar-section-title">{t(section.title)}</p>}
-            {section.items.map(([key, label, Icon]) => {
-              const isUnimplemented = UNIMPLEMENTED_NAV_KEYS.includes(key);
+  const openCmdPalette = () => {
+    setCmdPaletteQuery('');
+    setCmdPaletteIndex(0);
+    setCmdPaletteOpen(true);
+  };
 
-              if (key === 'create_ticket') {
-                const ticketUrl = (panelSettings?.ticket_url || '').trim();
-                const ticketHref = ticketUrl ? (/^https?:\/\//i.test(ticketUrl) ? ticketUrl : `https://${ticketUrl}`) : '';
-                if (ticketHref) {
-                  return (
-                    <a
-                      key={key}
-                      href={ticketHref}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="sidebar-link-btn"
-                      title={ticketHref}
-                    >
-                      <Icon size={16} /><span>{t(label)}</span>
-                      <ExternalLink size={13} style={{ marginLeft: 'auto', opacity: 0.6 }} />
-                    </a>
-                  );
-                } else {
-                  return (
-                    <button
-                      key={key}
-                      type="button"
-                      className={navPage === key ? 'active' : ''}
-                      onClick={() => setNotice(t('Support Ticket URL is not configured. Administrators can set it in Settings.'))}
-                      aria-current={navPage === key ? 'page' : undefined}
-                      style={{ opacity: 0.5 }}
-                      title={t('Support Ticket URL is not configured. Administrators can set it in Settings.')}
-                    >
-                      <Icon size={16} /><span>{t(label)}</span>
-                    </button>
-                  );
-                }
-              }
+  const handleRoleSwitch = nextRole => {
+    setViewLevel(nextRole);
+    setSidebarFilter('');
+    navigateToPage('dashboard');
+  };
 
-              return (
-                <button
-                  key={key}
-                  type="button"
-                  className={navPage === key ? 'active' : ''}
-                  onClick={() => handleNavSelect(key)}
-                  aria-current={navPage === key ? 'page' : undefined}
-                  style={isUnimplemented ? { opacity: 0.5 } : {}}
-                  title={isUnimplemented ? t('Coming soon') : ''}
-                >
-                  <Icon size={16} /><span>{t(label)}</span>
-                </button>
-              );
-            })}
-          </div>)}
-        </nav>
-        <div className="sidebar-footer-row">
-          {appVersion && <div className="sidebar-version">v{appVersion}</div>}
-          <button
-            type="button"
-            className="sidebar-donate-btn"
-            onClick={() => {
-              setMobileMenuOpen(false);
-              setDonateModalOpen(true);
-            }}
-            title={t('Donate to SPanel')}
-            aria-label={t('Donate to SPanel')}
-          >
-            <Heart size={14} fill="currentColor" className="donate-heart-icon" />
-          </button>
-        </div>
-      </aside>
-      <div className="content">
-        {currentUser?.impersonated && currentUser?.impersonated_by ? (
-          <div className="impersonation-banner">
-            <div className="banner-text">
-              <span className="banner-icon">⚠️</span>
-              <span>{t('You are currently logged in as')} <strong>{currentUser.username}</strong> ({t(roleLabel(actualRole))}).</span>
-            </div>
-            <button type="button" onClick={() => exitImpersonation()}>{t('Return to')} {currentUser.impersonated_by}</button>
-          </div>
-        ) : effectiveRole !== actualRole && (
-          <div className="impersonation-banner">
-            <div className="banner-text">
-              <span className="banner-icon">⚠️</span>
-              <span>{t('UI Preview Mode: You are currently viewing the panel interface as')} <strong>{effectiveRole.toUpperCase()}</strong> ({t('use "Login as" on a user account for full tenant impersonation')}).</span>
-            </div>
-            <button type="button" onClick={() => { setViewLevel(actualRole); navigateToPage('dashboard'); }}>{t('Return to')} {actualRole.toUpperCase()}</button>
+  const handleToggleSidebarCollapsed = () => {
+    const next = !sidebarCollapsed;
+    toggleSidebarCollapsed();
+    persistUiPreferences({ sidebar_collapsed: next });
+  };
+
+  const handleToggleThemeSynced = () => {
+    const next = theme === 'dark' ? 'light' : 'dark';
+    toggleTheme();
+    persistUiPreferences({ theme: next });
+  };
+
+  const handleChangeLanguageSynced = nextLang => {
+    changeLanguage(nextLang);
+    persistUiPreferences({ lang: nextLang });
+  };
+
+  return <AppContext.Provider value={sharedContextValue}><main className="app-shell sp2-shell">
+    <ShellBanners
+      currentUser={currentUser}
+      actualRole={actualRole}
+      effectiveRole={effectiveRole}
+      onExitImpersonation={() => exitImpersonation()}
+      onReturnActualRole={() => {
+        setViewLevel(actualRole);
+        setSidebarFilter('');
+        navigateToPage('dashboard');
+      }}
+    />
+    <section className="sp2-workspace">
+      <SidebarShell
+        navSections={navSections}
+        navPage={navPage}
+        effectivePage={effectivePage}
+        onSelectNav={handleNavSelect}
+        onGoDashboard={() => navigateToPage('dashboard')}
+        panelSettings={panelSettings}
+        brandInitials={brandInitials()}
+        appVersion={appVersion}
+        hostname={currentPanelHost()}
+        sidebarCollapsed={sidebarCollapsed}
+        onToggleCollapse={handleToggleSidebarCollapsed}
+        drawerOpen={drawerOpen}
+        onCloseDrawer={closeDrawer}
+        expandedGroups={expandedGroups}
+        onToggleGroup={toggleGroupCollapsed}
+        onExpandGroup={expandGroup}
+        sidebarFilter={sidebarFilter}
+        onFilterChange={setSidebarFilter}
+        pinnedKeys={pinnedKeys}
+        showPinnedOnly={showPinnedOnly}
+        onToggleShowPinnedOnly={toggleShowPinnedOnly}
+        onOpenDonate={() => setDonateModalOpen(true)}
+        onUnconfiguredTicket={() => setNotice(t('Support Ticket URL is not configured. Administrators can set it in Settings.'))}
+        unimplementedKeys={UNIMPLEMENTED_NAV_KEYS}
+      />
+
+      <div className="sp2-main-column">
+        <TopHeader
+          page={effectivePage}
+          pageTitle={headerTitle}
+          pageSubtitle={headerSubtitle}
+          effectiveRole={effectiveRole}
+          canSwitchToAdmin={canSwitchToAdmin}
+          canSwitchToReseller={canSwitchToReseller}
+          onSwitchRole={handleRoleSwitch}
+          onOpenDrawer={openDrawer}
+          onOpenCmdPalette={openCmdPalette}
+          systemNotifications={systemNotifications}
+          onSelectNotificationTarget={handleNavSelect}
+          theme={theme}
+          onToggleTheme={handleToggleThemeSynced}
+          language={language}
+          onChangeLanguage={handleChangeLanguageSynced}
+          currentUser={currentUser}
+          username={username}
+          accountLabel={accountLabel}
+          isAdmin={isAdmin}
+          isReseller={isReseller}
+          onOpenSecurity={() => navigateToPage('security')}
+          onOpenChangePasswords={() => navigateToPage('change_passwords')}
+          onExitImpersonation={() => exitImpersonation()}
+          onOpenDonate={() => setDonateModalOpen(true)}
+          onLogout={() => logout()}
+        />
+
+        {currentUser?.demo && (
+          <div className="sp2-demo-strip" role="status">
+            <Eye size={15} />
+            <span>{t('This is a demo: you can look at everything, but changes are not saved.')}</span>
           </div>
         )}
-        <section className="topbar">
-          <div className="topbar-left">
-            <button className="mobile-nav-toggle" onClick={() => setMobileMenuOpen(o => !o)} aria-expanded={mobileMenuOpen} aria-label={t('Toggle navigation')}>
-              <Menu size={20} /><span><ActiveIcon size={17} />{t(pageItem?.[1] || 'Menu')}</span>
-            </button>
-            <div className="page-title">
-              <h1>{pageItem?.[1] ? t(pageItem[1]) : (panelSettings.app_name || 'spanel')}</h1>
-            </div>
-          </div>
-          {/* The page title, then one account menu - profile, account security
-              and sign out live in it, as they do in OPanel. */}
-          <div className="top-actions">
-            {(canSwitchToAdmin || canSwitchToReseller) && (
-              <div className="segmented role-switcher-seg" aria-label="Access Level Preview" title={t('UI View Level Preview (use Login As in Users list to manage a specific customer account)')}>
-                {canSwitchToAdmin && <button className={effectiveRole === 'admin' ? 'active' : ''} onClick={() => { setViewLevel('admin'); navigateToPage('dashboard'); }}>Admin</button>}
-                {canSwitchToReseller && <button className={effectiveRole === 'reseller' ? 'active' : ''} onClick={() => { setViewLevel('reseller'); navigateToPage('dashboard'); }}>Reseller</button>}
-                <button className={effectiveRole === 'user' ? 'active' : ''} onClick={() => { setViewLevel('user'); navigateToPage('dashboard'); }}>User</button>
-              </div>
-            )}
 
-            <div className="top-utility-group">
-              <button
-                type="button"
-                className="secondary-light mini"
-                onClick={() => {
-                  setCmdPaletteQuery('');
-                  setCmdPaletteIndex(0);
-                  setCmdPaletteOpen(true);
-                }}
-                title={`${t('Quick Search & Command Palette')} (Ctrl+K)`}
-                aria-label={t('Quick Search & Command Palette')}
-                style={{
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: '6px',
-                  height: '32px',
-                  minHeight: '32px',
-                  padding: '0 10px',
-                  borderRadius: '8px',
-                  fontSize: '12px',
-                  fontWeight: 600,
-                }}
-              >
-                <Search size={14} />
-                <span className="donate-trigger-label">{t('Quick Jump')}</span>
-                <kbd
-                  style={{
-                    fontSize: '10.5px',
-                    padding: '1px 5px',
-                    borderRadius: '4px',
-                    background: 'var(--surface-alt)',
-                    border: '1px solid var(--border)',
-                    color: 'var(--text-muted)',
-                    fontFamily: 'monospace',
-                  }}
-                >
-                  Ctrl+K
-                </kbd>
-              </button>
-              <button
-                type="button"
-                className="donate-trigger-btn"
-                onClick={() => setDonateModalOpen(true)}
-                title={t('Donate to SPanel')}
-                aria-label={t('Donate to SPanel')}
-              >
-                <Heart size={16} fill="currentColor" className="donate-heart-icon" />
-              </button>
-
-              <div className="user-menu" ref={notificationsRef}>
-              <a href="#" className="theme-toggle" onClick={(e) => { e.preventDefault(); setNotificationsOpen(!notificationsOpen); }} title={t('Notifications')} style={{ position: 'relative' }}>
-                <Bell size={16} />
-                {systemNotifications.length > 0 && (
-                  <span style={{ position: 'absolute', top: '-4px', right: '-4px', background: '#ef4444', color: '#fff', fontSize: '10px', fontWeight: 'bold', padding: '0 4px', height: '16px', minWidth: '16px', display: 'flex', alignItems: 'center', justifyContent: 'center', borderRadius: '99px', boxShadow: '0 1px 2px rgba(0,0,0,0.1)' }}>{systemNotifications.length}</span>
-                )}
-              </a>
-              {notificationsOpen && (
-                <div
-                  className="user-menu-panel notifications-dropdown-panel"
-                  style={{
-                    width: '380px',
-                    maxWidth: 'calc(100vw - 24px)',
-                    padding: '0',
-                    maxHeight: '440px',
-                    overflowY: 'auto',
-                    overflowX: 'hidden',
-                    display: 'block',
-                    background: theme === 'dark' ? '#1e293b' : '#ffffff',
-                    boxShadow: '0 14px 34px rgba(15, 23, 42, 0.22)',
-                  }}
-                >
-                  <div
-                    className="user-menu-head"
-                    style={{
-                      borderBottom: '1px solid var(--border)',
-                      padding: '14px 16px 12px',
-                      margin: 0,
-                      display: 'block',
-                    }}
-                  >
-                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
-                      <strong style={{ fontSize: '14px' }}>{t('Notifications')}</strong>
-                      <span
-                        style={{
-                          fontSize: '10.5px',
-                          fontWeight: 700,
-                          textTransform: 'uppercase',
-                          letterSpacing: '0.04em',
-                          padding: '2px 8px',
-                          borderRadius: '999px',
-                          whiteSpace: 'nowrap',
-                          background: isAdmin
-                            ? 'rgba(239, 68, 68, 0.14)'
-                            : isReseller
-                            ? 'rgba(139, 92, 246, 0.14)'
-                            : 'rgba(59, 130, 246, 0.14)',
-                          color: isAdmin ? '#ef4444' : isReseller ? '#8b5cf6' : '#3b82f6',
-                          border: `1px solid ${isAdmin ? 'rgba(239, 68, 68, 0.28)' : isReseller ? 'rgba(139, 92, 246, 0.28)' : 'rgba(59, 130, 246, 0.28)'}`,
-                        }}
-                      >
-                        {isAdmin ? t('Admin Level') : isReseller ? t('Reseller Level') : t('User Level')}
-                      </span>
-                    </div>
-                    <small
-                      style={{
-                        display: 'block',
-                        marginTop: '4px',
-                        color: 'var(--text-muted)',
-                        whiteSpace: 'normal',
-                        overflow: 'visible',
-                        textOverflow: 'clip',
-                        lineHeight: 1.4,
-                      }}
-                    >
-                      {isAdmin
-                        ? t('Server infrastructure, security & tenant alerts ({n})', { n: systemNotifications.length })
-                        : isReseller
-                        ? t('Customer accounts, quotas & reseller alerts ({n})', { n: systemNotifications.length })
-                        : t('Your websites, SSL, quota & account alerts ({n})', { n: systemNotifications.length })}
-                    </small>
-                  </div>
-                  {systemNotifications.length === 0 ? (
-                    <div style={{ padding: '28px 20px', textAlign: 'center', color: 'var(--text-muted)' }}>
-                      <CheckCircle size={24} style={{ color: '#10b981', margin: '0 auto 8px', opacity: 0.9 }} />
-                      <div style={{ fontSize: '13px', fontWeight: 500 }}>
-                        {isAdmin
-                          ? t('All server systems & services are healthy.')
-                          : isReseller
-                          ? t('All managed customer accounts are healthy.')
-                          : t('No new notifications for your account.')}
-                      </div>
-                    </div>
-                  ) : (
-                    <div style={{ padding: '10px 12px', display: 'flex', flexDirection: 'column', gap: '8px' }}>
-                      {systemNotifications.map(item => {
-                        const toneColor = item.tone === 'bad' ? '#ef4444' : item.tone === 'warn' ? '#f59e0b' : '#3b82f6';
-                        const toneBg =
-                          item.tone === 'bad'
-                            ? theme === 'dark' ? 'rgba(239, 68, 68, 0.12)' : '#fef2f2'
-                            : item.tone === 'warn'
-                            ? theme === 'dark' ? 'rgba(245, 158, 11, 0.12)' : '#fffbeb'
-                            : theme === 'dark' ? 'rgba(59, 130, 246, 0.12)' : '#eff6ff';
-                        const toneBorder =
-                          item.tone === 'bad'
-                            ? theme === 'dark' ? 'rgba(239, 68, 68, 0.28)' : '#fecaca'
-                            : item.tone === 'warn'
-                            ? theme === 'dark' ? 'rgba(245, 158, 11, 0.3)' : '#fde68a'
-                            : theme === 'dark' ? 'rgba(59, 130, 246, 0.28)' : '#bfdbfe';
-                        return (
-                          <div
-                            key={`${item.category}-${item.text}`}
-                            style={{
-                              display: 'grid',
-                              gridTemplateColumns: '28px minmax(0, 1fr) auto',
-                              alignItems: 'center',
-                              gap: '10px',
-                              padding: '10px 12px',
-                              borderRadius: '10px',
-                              background: toneBg,
-                              border: `1px solid ${toneBorder}`,
-                              boxSizing: 'border-box',
-                              width: '100%',
-                            }}
-                          >
-                            <div
-                              style={{
-                                width: '28px',
-                                height: '28px',
-                                borderRadius: '8px',
-                                display: 'flex',
-                                alignItems: 'center',
-                                justifyContent: 'center',
-                                background: theme === 'dark' ? 'rgba(255, 255, 255, 0.06)' : 'rgba(255, 255, 255, 0.8)',
-                                color: toneColor,
-                                flexShrink: 0,
-                              }}
-                            >
-                              <item.icon size={15} />
-                            </div>
-                            <div style={{ minWidth: 0, overflow: 'hidden' }}>
-                              {item.category && (
-                                <div style={{ marginBottom: '3px' }}>
-                                  <span
-                                    style={{
-                                      display: 'inline-block',
-                                      fontSize: '10px',
-                                      fontWeight: 700,
-                                      textTransform: 'uppercase',
-                                      letterSpacing: '0.03em',
-                                      padding: '1px 6px',
-                                      borderRadius: '4px',
-                                      background:
-                                        item.tone === 'bad'
-                                          ? 'rgba(239, 68, 68, 0.16)'
-                                          : item.tone === 'warn'
-                                          ? 'rgba(245, 158, 11, 0.18)'
-                                          : 'rgba(59, 130, 246, 0.16)',
-                                      color: toneColor,
-                                    }}
-                                  >
-                                    {item.category}
-                                  </span>
-                                </div>
-                              )}
-                              <div
-                                style={{
-                                  fontSize: '12.5px',
-                                  lineHeight: 1.4,
-                                  color: 'var(--text)',
-                                  overflowWrap: 'anywhere',
-                                  wordBreak: 'normal',
-                                  whiteSpace: 'normal',
-                                }}
-                              >
-                                {item.text}
-                              </div>
-                            </div>
-                            <button
-                              type="button"
-                              className="mini secondary"
-                              style={{
-                                width: 'auto',
-                                minWidth: 'unset',
-                                height: '28px',
-                                minHeight: '28px',
-                                padding: '0 10px',
-                                fontSize: '12px',
-                                fontWeight: 600,
-                                whiteSpace: 'nowrap',
-                                flexShrink: 0,
-                                display: 'inline-flex',
-                                alignItems: 'center',
-                                justifyContent: 'center',
-                                borderRadius: '6px',
-                                background: theme === 'dark' ? '#0f172a' : '#ffffff',
-                                color: 'var(--text)',
-                                border: '1px solid var(--border)',
-                                boxShadow: '0 1px 2px rgba(0, 0, 0, 0.05)',
-                              }}
-                              onClick={() => {
-                                setNotificationsOpen(false);
-                                handleNavSelect(item.target);
-                              }}
-                            >
-                              {item.action}
-                            </button>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  )}
-                </div>
-              )}
-            </div>
-            <LanguageToggle language={language} onChange={changeLanguage} />
-            <ThemeToggle theme={theme} onToggle={toggleTheme} />
-            <div className="user-menu" ref={userMenuRef}>
-              <button type="button" className="user-menu-trigger" onClick={() => setUserMenuOpen(open => !open)} aria-haspopup="menu" aria-expanded={userMenuOpen} title={t('Logged in as')}>
-                <span className="user-avatar" aria-hidden="true">{(currentUser?.username || username || '?').slice(0, 1).toUpperCase()}</span>
-                <span className="user-menu-name">{currentUser?.username || username}</span>
-                <ChevronDown size={14} className="user-menu-chevron" />
-              </button>
-              {userMenuOpen && <div className="user-menu-panel" role="menu">
-                <div className="user-menu-head">
-                  <strong>{accountLabel}</strong>
-                  <small>{currentUser?.email || t(roleLabel(currentUser?.role))}</small>
-                </div>
-                {currentUser?.impersonated && currentUser?.impersonated_by && (
-                  <button type="button" role="menuitem" onClick={() => { setUserMenuOpen(false); exitImpersonation(); }}><ArrowRightLeft size={15} />{t('Return to')} {currentUser.impersonated_by}</button>
-                )}
-                <button type="button" role="menuitem" onClick={() => { setUserMenuOpen(false); navigateToPage('security'); }}><LockKeyhole size={15} />{t('Account security')}</button>
-                <button type="button" role="menuitem" className="user-menu-logout" onClick={() => { setUserMenuOpen(false); logout(); }}><LogOut size={15} />{t('Logout')}</button>
-              </div>}
-            </div>
-            </div>
+        <div className="sp2-content-scroll sp2-thin-scroll" ref={mainScrollRef}>
+          <div className="content-body">
+            <ChunkErrorBoundary resetKey={page}>
+              <React.Suspense fallback={<div className="loading sp-chunk-loading"><span></span>{t('Loading...')}</div>}>
+                {renderPage()}
+              </React.Suspense>
+            </ChunkErrorBoundary>
           </div>
-        </section>
-        {currentUser?.demo && <div className="demo-strip" role="status"><Eye size={15} /><span>{t('This is a demo: you can look at everything, but changes are not saved.')}</span></div>}
-        <div className="content-body">
-          <ChunkErrorBoundary resetKey={page}>
-            <React.Suspense fallback={<div className="loading sp-chunk-loading"><span></span>{t('Loading...')}</div>}>
-              {renderPage()}
-            </React.Suspense>
-          </ChunkErrorBoundary>
         </div>
+
+        <MobileBottomNav
+          effectivePage={effectivePage}
+          drawerOpen={drawerOpen}
+          showPinnedOnly={showPinnedOnly}
+          onGoOverview={() => {
+            setShowPinnedOnly(false);
+            closeDrawer();
+            navigateToPage('dashboard');
+            mainScrollRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
+          }}
+          onOpenSearch={() => {
+            closeDrawer();
+            openCmdPalette();
+          }}
+          onTogglePinned={() => {
+            closeDrawer();
+            if (effectivePage !== 'dashboard') {
+              navigateToPage('dashboard');
+            }
+            window.setTimeout(() => {
+              document.getElementById('pinned-section')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+            }, 60);
+          }}
+          onOpenMenu={openDrawer}
+        />
       </div>
     </section>
 
-    {cmdPaletteOpen && (
-      <div
-        className="modal-backdrop"
-        onClick={() => setCmdPaletteOpen(false)}
-        style={{
-          position: 'fixed',
-          inset: 0,
-          zIndex: 1300,
-          background: 'rgba(15, 23, 42, 0.58)',
-          backdropFilter: 'blur(4px)',
-          display: 'flex',
-          alignItems: 'flex-start',
-          justifyContent: 'center',
-          padding: '8vh 14px 14px',
-        }}
-      >
-        <div
-          className="modal"
-          onClick={e => e.stopPropagation()}
-          style={{
-            width: '100%',
-            maxWidth: '580px',
-            borderRadius: '14px',
-            background: 'var(--bg-elevated, var(--surface))',
-            border: '1px solid var(--border-strong, var(--border))',
-            boxShadow: '0 24px 48px rgba(15, 23, 42, 0.32)',
-            overflow: 'hidden',
-          }}
-        >
-          <div
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              gap: '10px',
-              padding: '12px 16px',
-              borderBottom: '1px solid var(--border)',
-            }}
-          >
-            <Search size={17} style={{ color: 'var(--text-muted)', flexShrink: 0 }} />
-            <input
-              type="text"
-              autoFocus
-              value={cmdPaletteQuery}
-              onChange={e => {
-                setCmdPaletteQuery(e.target.value);
-                setCmdPaletteIndex(0);
-              }}
-              onKeyDown={e => {
-                if (e.key === 'ArrowDown') {
-                  e.preventDefault();
-                  setCmdPaletteIndex(i => Math.min(cmdPaletteItems.length - 1, i + 1));
-                } else if (e.key === 'ArrowUp') {
-                  e.preventDefault();
-                  setCmdPaletteIndex(i => Math.max(0, i - 1));
-                } else if (e.key === 'Enter' && cmdPaletteItems[cmdPaletteIndex]) {
-                  e.preventDefault();
-                  const chosen = cmdPaletteItems[cmdPaletteIndex];
-                  setCmdPaletteOpen(false);
-                  chosen.run();
-                }
-              }}
-              placeholder={t('Type a domain, user, database, app, or panel tool...')}
-              style={{
-                border: 'none',
-                background: 'transparent',
-                outline: 'none',
-                width: '100%',
-                fontSize: '14px',
-                color: 'var(--text)',
-                boxShadow: 'none',
-                padding: '4px 0',
-              }}
-            />
-            <kbd
-              style={{
-                fontSize: '11px',
-                padding: '2px 6px',
-                borderRadius: '5px',
-                background: 'var(--surface-alt)',
-                border: '1px solid var(--border)',
-                color: 'var(--text-muted)',
-                cursor: 'pointer',
-              }}
-              onClick={() => setCmdPaletteOpen(false)}
-            >
-              ESC
-            </kbd>
-          </div>
-          <div style={{ maxHeight: '360px', overflowY: 'auto', padding: '8px' }}>
-            {cmdPaletteItems.length === 0 ? (
-              <div style={{ padding: '24px', textAlign: 'center' }} className="hint">
-                {t('No matching domains, accounts, databases, or tools found.')}
-              </div>
-            ) : (
-              cmdPaletteItems.map((item, idx) => {
-                const ItemIcon = item.icon || Globe;
-                const active = idx === cmdPaletteIndex;
-                return (
-                  <div
-                    key={item.id}
-                    onMouseEnter={() => setCmdPaletteIndex(idx)}
-                    onClick={() => {
-                      setCmdPaletteOpen(false);
-                      item.run();
-                    }}
-                    style={{
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'space-between',
-                      gap: '12px',
-                      padding: '9px 12px',
-                      borderRadius: '9px',
-                      cursor: 'pointer',
-                      background: active ? 'var(--surface-alt)' : 'transparent',
-                    }}
-                  >
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '10px', minWidth: 0 }}>
-                      <ItemIcon size={16} style={{ color: active ? 'var(--primary)' : 'var(--text-muted)', flexShrink: 0 }} />
-                      <div style={{ minWidth: 0 }}>
-                        <div style={{ fontWeight: 600, fontSize: '13.5px', color: 'var(--text)' }}>{item.title}</div>
-                        {item.subtitle && (
-                          <div style={{ fontSize: '11.5px', color: 'var(--text-muted)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                            {item.subtitle}
-                          </div>
-                        )}
-                      </div>
-                    </div>
-                    <span className="badge" style={{ flexShrink: 0 }}>{item.category}</span>
-                  </div>
-                );
-              })
-            )}
-          </div>
-        </div>
-      </div>
-    )}
+    <CommandPaletteModal
+      open={cmdPaletteOpen}
+      query={cmdPaletteQuery}
+      onQueryChange={setCmdPaletteQuery}
+      activeIndex={cmdPaletteIndex}
+      onActiveIndexChange={setCmdPaletteIndex}
+      items={cmdPaletteItems}
+      onClose={() => setCmdPaletteOpen(false)}
+    />
 
     {donateModalOpen && (
       <div

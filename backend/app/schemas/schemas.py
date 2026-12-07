@@ -1966,3 +1966,36 @@ class MessageTemplateOut(MessageTemplateBase):
 
 class CustomHttpdUpdate(BaseModel):
     custom_directives: str
+
+
+_PREF_KEY_RE = re.compile(r"^[a-z0-9_-]{1,64}$")
+
+
+class UserPreferencesOut(BaseModel):
+    pinned: Optional[list[str]] = None
+    theme: Optional[Literal["light", "dark"]] = None
+    lang: Optional[Literal["vi", "en"]] = None
+    sidebar_collapsed: Optional[bool] = None
+
+
+class UserPreferencesUpdate(BaseModel):
+    pinned: Optional[list[str]] = Field(default=None, max_length=50)
+    theme: Optional[Literal["light", "dark"]] = None
+    lang: Optional[Literal["vi", "en"]] = None
+    sidebar_collapsed: Optional[bool] = None
+
+    @field_validator("pinned")
+    @classmethod
+    def validate_pinned(cls, value: Optional[list[str]]) -> Optional[list[str]]:
+        if value is None:
+            return None
+        cleaned: list[str] = []
+        seen: set[str] = set()
+        for raw in value:
+            key = str(raw or "").strip()
+            if not _PREF_KEY_RE.match(key):
+                raise ValueError(f"Invalid shortcut key: {raw!r}")
+            if key not in seen:
+                seen.add(key)
+                cleaned.append(key)
+        return cleaned

@@ -23,10 +23,11 @@ export function MailPage({ request, API, isAdmin, users, isReseller, renderCopyB
     mailServiceTab, setMailServiceTab, mailSpfForm, setMailSpfForm,
     rspamdHistoryFilter, setRspamdHistoryFilter, rspamdLogLines, setRspamdLogLines,
     showCreateMailDomain, setShowCreateMailDomain, showCreateRelay, setShowCreateRelay,
+    mailTab: contextMailTab, setMailTab: setContextMailTab,
   } = useAppContext();
   
   const [mailInfo, setMailInfo] = useState(null);
-  const [mailTab, setMailTab] = useState('mailboxes');
+  const [mailTab, setMailTab] = useState(() => contextMailTab || (isAdmin ? 'queue' : 'mailboxes'));
   const [mailFilter, setMailFilter] = useState({ domain_id: '', q: '' });
   const [mailPage, setMailPage] = useState(1);
   const [mailboxList, setMailboxList] = useState(null);
@@ -50,6 +51,11 @@ export function MailPage({ request, API, isAdmin, users, isReseller, renderCopyB
   const [queueDetail, setQueueDetail] = useState(null);
 
   useEffect(() => { loadMailInfo(); loadMailboxes(); }, []);
+  useEffect(() => {
+    if (contextMailTab && contextMailTab !== mailTab) {
+      setMailTab(contextMailTab);
+    }
+  }, [contextMailTab]);
   useEffect(() => { if (mailTab === 'server' || mailTab === 'settings') { loadMailSettings(); loadEximLog(); } }, [mailTab]);
   useEffect(() => { if (mailTab === 'relay' || mailTab === 'relays') loadMailRelays(); }, [mailTab]);
   useEffect(() => { if (mailTab === 'forwarders') loadForwarders(); }, [mailTab]);
@@ -1163,7 +1169,7 @@ export function MailPage({ request, API, isAdmin, users, isReseller, renderCopyB
         <div className="segmented-control backup-tabs mail-tabs" role="tablist" aria-label={t('Email sections')}>
           {tabs.map(([id, label, Icon]) => <button key={id} type="button" role="tab" aria-selected={activeTab === id}
             className={activeTab === id ? 'active' : ''} disabled={!domains.length && !['domains', ...serverTabs].includes(id)}
-            onClick={() => { setMailTab(id); setMailPage(1); }}><Icon size={14}/>{t(label)}</button>)}
+            onClick={() => { setMailTab(id); setContextMailTab?.(id); setMailPage(1); }}><Icon size={14}/>{t(label)}</button>)}
         </div>
         {activeTab === 'mailboxes' && renderMailboxes()}
         {activeTab === 'forwarders' && renderForwarders()}

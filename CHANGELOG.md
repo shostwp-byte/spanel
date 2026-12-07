@@ -4,6 +4,44 @@ Mọi thay đổi, bản vá bảo mật, tối ưu hiệu năng và tính năng
 
 ---
 
+## [v1.0.15] — 2026-12-06
+
+Bản cập nhật tinh chỉnh UX & tối ưu kiến trúc điều hướng `v1.0.15` (cắt từ nhánh `release/1.0.14`, [PR #44](https://github.com/shostwp-byte/spanel/pull/44)):
+
+### 📈 Biểu đồ Real-time CPU & RAM Telemetry mượt 60fps
+- Thay `preserveAspectRatio="none"` bằng đo kích thước thực tế qua `ResizeObserver` (`viewBox="0 0 W H"`) giúp chữ trục và nét vẽ sắc nét, không bị kéo giãn.
+- Áp dụng **Monotone Cubic Hermite Spline (Fritsch-Carlson)** kết hợp nội suy **60fps (`requestAnimationFrame`, ease-out 620ms)** cho cả đường dữ liệu lẫn trần trục Y (hysteresis `40/60/80/100%`), nâng lên 20 điểm mẫu với nhịp 3 giây (`silent: true`) và điểm live phát sáng tại `0s`.
+
+### 🧭 Sidebar chuẩn Concept & Tinh gọn Hệ thống Menu (Gói 1 + Gói 2)
+- **Trang Đăng nhập thế hệ mới (`LoginView.jsx`):** Thiết kế chia đôi màn hình trên Desktop (Brand Mesh Panel tối hỗ trợ ảnh nền Whitelabel, hiển thị hostname/port/TLS thực, 2 thẻ tính năng bảo mật & giám sát) và thẻ nổi tối giản kèm thanh Brand gọn trên Tablet/Mobile; hỗ trợ Hiện/Ẩn mật khẩu, cảnh báo Caps Lock, hộp lỗi nội tuyến, màn hình **2FA 6 ô OTP** tự nhảy ô/dán clipboard, Passkey WebAuthn và Demo Accounts.
+- **Sidebar sát mẫu concept:** Ô lọc bo mềm không viền gắt, nút `Tổng quan` bo pill mềm, 6 tiêu đề nhóm **VIẾT HOA căn sát lề trái** kèm mũi tên chevron (thu gọn mặc định dạng accordion, `line-height: 1.55` tránh cắt dấu tiếng Việt), nút Heart viền mảnh và tự đẩy phiên bản `v1.0.15` sang dòng phụ khi tên thương hiệu dài (`> 9` ký tự).
+- **Khắc phục 7 điểm nghẽn điều phối:** Đồng bộ `mailTab` giữa `App.jsx` và `Mail.jsx` (Admin vào thẳng `Queue`, User `Spam Filters` vào thẳng `Domains`/Spam); cuộn về đầu trang trên `.sp2-content-scroll` khi chuyển trang; bổ sung guard `nodejs_manager` và ẩn mục addon chưa cài ở Admin (`dns`, `mail`, `malware`); nâng cấp `Ctrl+K` tìm kiếm theo cả nhãn gốc tiếng Anh + mô tả + thêm lối tắt 2FA; sửa nút `Đã ghim` trên Mobile Bottom Nav cuộn mượt tới `#pinned-section`; thêm bộ lọc trạng thái `Đang tạm ngưng` trực tiếp trong `Users.jsx`.
+- **Cân bằng 6 nhóm menu Admin & tương thích ngược 100% route cũ:** Gom sub-tab `Tất cả / Của tôi / Reseller / Quản trị viên` vào `Users.jsx` và `Gói Người dùng / Gói Đại lý` vào `Packages.jsx`; sắp xếp lại 2 nhóm `Bảo mật & Tường lửa` và `Giám sát & Nhật ký`; chuẩn hóa tên gọi chính xác (`Tường lửa Hệ thống`, `Quét Mã độc`, `Di chuyển & Nhập dữ liệu`, `Thống kê Tài khoản`) và tự ẩn nhóm `Hỗ trợ` trống ở Reseller/User khi chưa cấu hình `ticket_url`.
+
+---
+
+## [v1.0.14] — 2026-12-06
+
+Phiên bản `v1.0.14` triển khai trọn bộ **UI/UX Redesign Đa Thiết Bị (Zero-Regression)** qua 5 giai đoạn (`PR #40`, `PR #41`, `PR #42`, `PR #43`), bảo toàn 100% logic của 51 trang chức năng hiện hữu, bổ sung đồng bộ tùy chọn giao diện qua Backend và đạt 10/10 tiêu chí nghiệm thu trên 5 độ phân giải (`360px`–`1440px`):
+
+### ✨ Giao diện Đa Thiết Bị & Điều hướng Responsive (Giai đoạn 1–2)
+- **Self-hosted Typography & Design Tokens (`theme.css`, `redesign-shell.css`):** Tự lưu trữ cục bộ 5 file variable `.woff2` (`Inter` Latin/Latin-Ext/Vietnamese + `JetBrains Mono` Latin/Vietnamese) tuân thủ chặt CSP `font-src 'self' data:`, bổ sung hệ token `--sp2-*` cho Light/Dark kế thừa biến `var(--primary)` (bảo toàn 100% Customize Skin / Whitelabel) và CSS đặt namespace `.sp2-*` tách biệt hoàn toàn khỏi 51 trang con (0 dependency npm mới).
+- **App Shell Responsive (`SidebarShell`, `TopHeader`, `MobileBottomNav`, `ShellBanners`, `CommandPaletteModal`):**
+  - Sidebar cố định `256px` hỗ trợ thu gọn `80px` trên Desktop, chuyển sang Slide-over Drawer + Backdrop mờ trên Tablet/Mobile (`< 1024px`), tích hợp ô lọc nhanh menu, thu gọn từng nhóm và tách rõ nút lọc **Đã ghim (`<Star>`)** với nút **Donate VietQR (`<Heart>`)**.
+  - Top Header `56px` tối giản theo 3 breakpoint; Role Switcher kiểm soát quyền `canSwitchToAdmin`/`canSwitchToReseller` tự tách dải riêng dưới Header trên Mobile (`< 640px`), vùng chạm ≥ `36px`; nút đổi ngôn ngữ `VI/EN` nằm gọn trong Profile Popover trên Mobile; bảo toàn cả 2 dải **Full-Tenant Impersonation** và **UI Preview Mode** (thuần tiếng Việt).
+  - Thanh điều hướng đáy **Mobile Bottom Navigation** (`Tổng quan`, `Tìm nhanh`, `Đã ghim`, `Danh mục`) và **Command Palette (`Ctrl+K`)** giữ nguyên tìm kiếm thực thể thật (Menu, Website, File, Database, App, User).
+
+### 📊 Redesign Trang Tổng quan & Power-User UX (Giai đoạn 3)
+- **4 thẻ KPI đồng bộ 3 vai trò (`KpiStatsGrid`):** Vòng tròn SVG Progress Ring trên Desktop (4 cột) / Tablet (2 cột) và tự chuyển sang thanh tiến độ ngang trên Mobile (`< 640px`, 2 cột).
+- **Biểu đồ Telemetry SVG thời gian thực & Cột Trạng thái (`TelemetryChart`, `SideHealthPanel`):** Biểu đồ đường/vùng SVG thuần React tự đổi màu trục/lưới tức thì theo Light/Dark, Admin đọc ring-buffer 12 mẫu từ `/api/services/resource-usage` mỗi 5 giây; Reseller & User tuyệt đối không gọi API máy chủ gốc (tuân thủ chặt RBAC).
+- **Lối tắt đã ghim & Lưới chức năng lọc nhóm (`PinnedShortcutsStrip`, `FeatureGroupsGrid`):** Thanh ghim lối tắt lọc theo vai trò, bộ lọc nhóm dạng Pill và lưới 5 / 3 / 2 cột điều hướng trực tiếp tới 51 trang thật.
+
+### 🔄 Đồng bộ Tùy chọn Đa Thiết Bị & Bảo vệ Responsive 51 trang con (Giai đoạn 5)
+- **API `GET/PATCH /api/users/me/preferences` + Alembic Migration `user_ui_preferences`:** Thêm cột nullable `users.ui_preferences` (1 Alembic head duy nhất), xác thực bắt buộc qua `Depends(get_current_user)`, kiểm định chặt `pinned`, `theme`, `lang`, `sidebar_collapsed`, đồng bộ 2 chiều với `localStorage` (tự bỏ qua ghi trong Demo Mode).
+- **Bảo vệ chống tràn ngang & tầng `z-index`:** Cô lập cuộn ngang bảng dữ liệu trong `.sp2-content-scroll` và chuẩn hóa tầng modal/toast trên toàn bộ 51 trang con; bổ sung 154 bản dịch tiếng Việt đồng nhất trong `frontend/src/locales/vi.js`.
+
+---
+
 ## [v1.0.13] — 2026-12-04
 
 Bản vá bảo mật & toàn vẹn dữ liệu `v1.0.13` xử lý triệt để toàn bộ 3 phát hiện (`T1` P1, `T2` P3, `T3`) của Thẩm định Độc lập Lần 22 (`PR #38`):

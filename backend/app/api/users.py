@@ -18,6 +18,8 @@ from app.schemas.schemas import (
     AuditLogOut,
     UserCreate,
     UserOut,
+    UserPreferencesOut,
+    UserPreferencesUpdate,
     SftpPasswordUpdate,
     UserPasswordUpdate,
     UserUpdate,
@@ -719,6 +721,46 @@ def storage_usage(db: Session = Depends(get_db), current_user: User = Depends(ge
 @router.get("/me", response_model=UserOut)
 def me(db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
     return _user_out(current_user, db)
+
+
+def _read_user_preferences(user: User) -> dict:
+    raw = getattr(user, "ui_preferences", None)
+    if not raw:
+        return {}
+    try:
+        parsed = json.loads(raw)
+        if not isinstance(parsed, dict):
+            return {}
+        return {
+            k: v
+            for k, v in parsed.items()
+            if k in {"pinned", "theme", "lang", "sidebar_collapsed"}
+        }
+    except Exception:
+        return {}
+
+
+@router.get("/me/preferences", response_model=UserPreferencesOut)
+def get_my_preferences(current_user: User = Depends(get_current_user)):
+    return UserPreferencesOut(**_read_user_preferences(current_user))
+
+
+@router.patch("/me/preferences", response_model=UserPreferencesOut)
+def update_my_preferences(
+    payload: UserPreferencesUpdate,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    prefs = _read_user_preferences(current_user)
+    updates = payload.model_dump(exclude_unset=True)
+    for field in ("pinned", "theme", "lang", "sidebar_collapsed"):
+        if field in updates:
+            prefs[field] = updates[field]
+    current_user.ui_preferences = json.dumps(prefs, separators=(",", ":"))
+    db.add(current_user)
+    db.commit()
+    db.refresh(current_user)
+    return UserPreferencesOut(**_read_user_preferences(current_user))
 
 
 @router.patch("/{user_id}", response_model=UserOut)

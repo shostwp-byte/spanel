@@ -190,6 +190,7 @@ class User(Base):
     totp_enabled: Mapped[bool] = mapped_column(Boolean, default=False)
     reseller_id: Mapped[Optional[int]] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True)
     reseller_package_id: Mapped[Optional[int]] = mapped_column(ForeignKey("reseller_packages.id", ondelete="SET NULL"), nullable=True, index=True)
+    ui_preferences: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
 
     websites: Mapped[List["Website"]] = relationship(back_populates="owner", cascade="all, delete-orphan")
