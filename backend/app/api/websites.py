@@ -1358,6 +1358,17 @@ def update_website(
     if not _is_authorized_for_website(db, website, current_user):
         ensure_role(current_user.role, Role.admin)
     accumulated_warnings: list[str] = []
+    if payload.owner_id is not None and payload.owner_id != website.owner_id:
+        extra_fields = {
+            k
+            for k, v in payload.model_dump(exclude_unset=True).items()
+            if k != "owner_id" and v is not None
+        }
+        if extra_fields:
+            raise HTTPException(
+                status_code=400,
+                detail="Owner change must be submitted separately from other website updates",
+            )
     if payload.domain is not None and payload.domain != website.domain:
         if _hostname_conflicts(db, payload.domain):
             raise HTTPException(status_code=409, detail="Domain already exists")
@@ -1514,7 +1525,7 @@ def update_website(
                     sync_waf_rules=True,
                     error_status=400,
                     error_prefix="",
-                    emit_audit=False,
+                    emit_audit=True,
                     warnings_out=accumulated_warnings,
                 )
         website.owner_id = payload.owner_id

@@ -3602,6 +3602,7 @@ function AppContent() {
     navSections = [
       { key: 'account_manager', title: 'Account Manager', items: [
         ['users', 'List Users', Users],
+        ['suspend', 'Suspend / Unsuspend', AlertTriangle],
         ['packages', 'Manage User Packages', Boxes],
         ['change_passwords', 'Change Passwords', KeyRound],
       ]},
@@ -3871,8 +3872,8 @@ function AppContent() {
       .slice(0, 30);
   }, [navSections, websites, databases, siteApps, users, isAdmin, isReseller, isUser, appsFeatureEnabled, cmdPaletteQuery, t]);
 
-  function renderNotifications() {
-    const errorMessage = formatApiError(error, '').trim();
+  function renderNotifications({ suppressError = false } = {}) {
+    const errorMessage = suppressError ? '' : formatApiError(error, '').trim();
     const noticeMessage = formatApiError(notice, '').trim();
     if (!errorMessage && !noticeMessage) return null;
     return <div className="app-toast-stack" aria-label={t('Notifications')}>
@@ -5005,7 +5006,7 @@ function AppContent() {
           setViewLevel(null);
           login('', { username: account.username, password: account.password });
         }}
-        notificationsNode={renderNotifications()}
+        notificationsNode={renderNotifications({ suppressError: true })}
       />
     );
   }
