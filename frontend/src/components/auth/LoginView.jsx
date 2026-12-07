@@ -56,6 +56,7 @@ export function LoginView({
 }) {
   const [showPassword, setShowPassword] = useState(false);
   const [capsLockOn, setCapsLockOn] = useState(false);
+  const [otpSlots, setOtpSlots] = useState(['', '', '', '', '', '']);
   const otpRefs = useRef([]);
 
   const appName = panelSettings?.app_name || 'SPanel';
@@ -69,7 +70,13 @@ export function LoginView({
   const themeLabel = isDark ? t('Switch to light mode') : t('Switch to dark mode');
   const currentYear = new Date().getFullYear();
 
-  const otpDigits = Array.from({ length: 6 }, (_, i) => (otpCode || '')[i] || '');
+  const otpComplete = otpSlots.every(d => d.length === 1);
+
+  useEffect(() => {
+    if (!needsTwoFactor || !otpCode) {
+      setOtpSlots(['', '', '', '', '', '']);
+    }
+  }, [needsTwoFactor, otpCode]);
 
   useEffect(() => {
     if (needsTwoFactor) {
@@ -89,23 +96,18 @@ export function LoginView({
 
   const handleOtpDigitChange = (index, rawVal) => {
     const cleaned = String(rawVal || '').replace(/\D/g, '');
-    if (cleaned.length > 1) {
-      const pasted = cleaned.slice(0, 6);
-      onOtpCodeChange(pasted);
-      const nextIdx = Math.min(5, pasted.length);
-      otpRefs.current[nextIdx]?.focus();
-      return;
-    }
-    const nextDigits = [...otpDigits];
-    nextDigits[index] = cleaned.slice(-1);
-    onOtpCodeChange(nextDigits.join(''));
-    if (cleaned && index < 5) {
+    const digit = cleaned ? cleaned.slice(-1) : '';
+    const nextSlots = [...otpSlots];
+    nextSlots[index] = digit;
+    setOtpSlots(nextSlots);
+    onOtpCodeChange(nextSlots.join(''));
+    if (digit && index < 5) {
       otpRefs.current[index + 1]?.focus();
     }
   };
 
   const handleOtpKeyDown = (index, event) => {
-    if (event.key === 'Backspace' && !otpDigits[index] && index > 0) {
+    if (event.key === 'Backspace' && !otpSlots[index] && index > 0) {
       otpRefs.current[index - 1]?.focus();
     } else if (event.key === 'ArrowLeft' && index > 0) {
       otpRefs.current[index - 1]?.focus();
@@ -118,7 +120,9 @@ export function LoginView({
     const text = (event.clipboardData?.getData('text') || '').replace(/\D/g, '').slice(0, 6);
     if (!text) return;
     event.preventDefault();
-    onOtpCodeChange(text);
+    const nextSlots = Array.from({ length: 6 }, (_, i) => text[i] || '');
+    setOtpSlots(nextSlots);
+    onOtpCodeChange(nextSlots.join(''));
     otpRefs.current[Math.min(5, text.length)]?.focus();
   };
 
@@ -126,7 +130,7 @@ export function LoginView({
     event.preventDefault();
     if (loading) return;
     if (!needsTwoFactor && (!username || !password)) return;
-    if (needsTwoFactor && otpCode.trim().length < 6) return;
+    if (needsTwoFactor && !otpComplete) return;
     onSubmitLogin();
   };
 
@@ -345,15 +349,16 @@ export function LoginView({
 
                   <form className="sp2-login-form" onSubmit={handleFormSubmit}>
                     <div className="sp2-login-otp-grid" onPaste={handleOtpPaste}>
-                      {otpDigits.map((digit, idx) => (
+                      {otpSlots.map((digit, idx) => (
                         <input
                           key={idx}
                           ref={el => { otpRefs.current[idx] = el; }}
                           type="text"
                           inputMode="numeric"
                           autoComplete={idx === 0 ? 'one-time-code' : 'off'}
-                          maxLength={6}
+                          maxLength={1}
                           value={digit}
+                          onFocus={e => e.target.select()}
                           onChange={e => handleOtpDigitChange(idx, e.target.value)}
                           onKeyDown={e => handleOtpKeyDown(idx, e)}
                           className="sp2-login-otp-box"
@@ -374,7 +379,7 @@ export function LoginView({
                     <button
                       type="submit"
                       className="sp2-login-submit-btn"
-                      disabled={!!loading || otpCode.trim().length < 6}
+                      disabled={!!loading || !otpComplete}
                     >
                       <span>{loading ? t('Logging in...') : t('Verify & Sign In')}</span>
                       <ArrowRight size={16} />

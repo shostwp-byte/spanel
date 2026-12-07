@@ -1506,6 +1506,7 @@ function AppContent() {
   const userMenuRef = useRef(null);
   const mainScrollRef = useRef(null);
   const syncedPrefsUserIdRef = useRef(null);
+  const loginPrefTouchedRef = useRef({ theme: false, lang: false });
   const {
     pinnedKeys,
     setPinnedKeys,
@@ -1853,6 +1854,7 @@ function AppContent() {
     }
     setWebsites([]);
     setDatabases([]);
+    setSiteApps({ items: [], limit: 0, used: 0, memory_ceiling_mb: 512, port_range: [21000, 21999], nodejs_manager_enabled: false, loaded: false });
     setUsers([]);
     setPackages([]);
     setUserTab('list');
@@ -1860,6 +1862,7 @@ function AppContent() {
     setResourceUsage(null);
     setTelemetryHistory([]);
     syncedPrefsUserIdRef.current = null;
+    loginPrefTouchedRef.current = { theme: false, lang: false };
     setServiceStates({});
     setBackupTab('website');
     setBackupJobs([]);
@@ -2224,7 +2227,10 @@ function AppContent() {
         occupied_websites_count: data.occupied_websites_count,
         website_quota_reached: !!data.website_quota_reached,
         nodejs_manager_enabled: !!data.nodejs_manager_enabled,
+        loaded: true,
       });
+    } else {
+      setSiteApps(prev => (prev.loaded ? prev : { ...prev, loaded: true }));
     }
   }
 
@@ -3503,11 +3509,12 @@ function AppContent() {
     const isMailPage = ['mail', 'mail_forwarders', 'mail_auto', 'mail_spam'].includes(page);
     const isMalwarePage = page === 'malware' || page === 'malware-scan';
     const isAppsPage = ['applications', 'docker_manager'].includes(page);
+    const siteAppsReady = !applicationAddonInstalled || Boolean(siteApps?.loaded);
     if (
       (page === 'dns' && !dnsAddonInstalled) ||
       (isMailPage && !mailAddonInstalled) ||
-      (isAppsPage && !appsFeatureEnabled) ||
-      (page === 'nodejs_manager' && !nodejsManagerEnabled) ||
+      (siteAppsReady && isAppsPage && !appsFeatureEnabled) ||
+      (siteAppsReady && page === 'nodejs_manager' && !nodejsManagerEnabled) ||
       (page === 'mcp' && !mcpAddonInstalled) ||
       (isMalwarePage && !malwareAddonInstalled) ||
       (page === 'notifications')
@@ -3518,6 +3525,8 @@ function AppContent() {
     addons.loaded,
     isAdmin,
     page,
+    applicationAddonInstalled,
+    siteApps?.loaded,
     dnsAddonInstalled,
     mailAddonInstalled,
     appsFeatureEnabled,
@@ -3593,6 +3602,7 @@ function AppContent() {
     navSections = [
       { key: 'account_manager', title: 'Account Manager', items: [
         ['users', 'List Users', Users],
+        ['suspend', 'Suspend / Unsuspend', AlertTriangle],
         ['packages', 'Manage User Packages', Boxes],
         ['change_passwords', 'Change Passwords', KeyRound],
       ]},
@@ -3862,8 +3872,8 @@ function AppContent() {
       .slice(0, 30);
   }, [navSections, websites, databases, siteApps, users, isAdmin, isReseller, isUser, appsFeatureEnabled, cmdPaletteQuery, t]);
 
-  function renderNotifications() {
-    const errorMessage = formatApiError(error, '').trim();
+  function renderNotifications({ suppressError = false } = {}) {
+    const errorMessage = suppressError ? '' : formatApiError(error, '').trim();
     const noticeMessage = formatApiError(notice, '').trim();
     if (!errorMessage && !noticeMessage) return null;
     return <div className="app-toast-stack" aria-label={t('Notifications')}>
@@ -4028,7 +4038,7 @@ function AppContent() {
   }
 
   async function persistUiPreferences(patch) {
-    if (!isAuthenticated || !currentUser || currentUser.demo || !patch) return;
+    if (!isAuthenticated || !currentUser || currentUser.demo || currentUser.impersonated || !patch) return;
     try {
       await request('/users/me/preferences', {
         method: 'PATCH',
@@ -4042,8 +4052,10 @@ function AppContent() {
 
   useEffect(() => {
     const uid = currentUser?.id;
-    if (!isAuthenticated || !uid || syncedPrefsUserIdRef.current === uid) return undefined;
+    if (!isAuthenticated || !uid || currentUser?.impersonated || syncedPrefsUserIdRef.current === uid) return undefined;
     syncedPrefsUserIdRef.current = uid;
+    const touched = { ...loginPrefTouchedRef.current };
+    loginPrefTouchedRef.current = { theme: false, lang: false };
     let cancelled = false;
     (async () => {
       try {
@@ -4051,14 +4063,26 @@ function AppContent() {
         if (cancelled || !prefs || typeof prefs !== 'object') return;
         if (Array.isArray(prefs.pinned)) setPinnedKeys(prefs.pinned);
         if (typeof prefs.sidebar_collapsed === 'boolean') setSidebarCollapsed(prefs.sidebar_collapsed);
-        if (prefs.theme === 'dark' || prefs.theme === 'light') setThemeExplicit(prefs.theme);
-        if (prefs.lang === 'vi' || prefs.lang === 'en') changeLanguage(prefs.lang);
+        const patchFromLogin = {};
+        if (touched.theme) {
+          if (prefs.theme !== theme) patchFromLogin.theme = theme;
+        } else if (prefs.theme === 'dark' || prefs.theme === 'light') {
+          setThemeExplicit(prefs.theme);
+        }
+        if (touched.lang) {
+          if (prefs.lang !== language) patchFromLogin.lang = language;
+        } else if (prefs.lang === 'vi' || prefs.lang === 'en') {
+          changeLanguage(prefs.lang);
+        }
+        if (Object.keys(patchFromLogin).length > 0 && !currentUser?.demo) {
+          await persistUiPreferences(patchFromLogin);
+        }
       } catch {
         // Fallback silently to localStorage preferences.
       }
     })();
     return () => { cancelled = true; };
-  }, [isAuthenticated, currentUser?.id]);
+  }, [isAuthenticated, currentUser?.id, currentUser?.impersonated]);
 
   function renderDashboard() {
     const handleTogglePin = (key, displayName) => {
@@ -4868,9 +4892,10 @@ function AppContent() {
     // Reachable by URL after the addon is removed, so it answers for itself
     // rather than rendering a page whose every request would be refused.
     if (page === 'wordpress_manager') return <WordPressManagerPage request={request} websites={roleScopedWebsites} openWebsiteFileManager={openWebsiteFileManager} navigateToPage={navigateToPage} />;
-    if (page === 'nodejs_manager') return nodejsManagerEnabled ? <NodejsManagerPage request={request} websites={roleScopedWebsites} openWebsiteFileManager={openWebsiteFileManager} navigateToPage={navigateToPage} /> : renderAddonMissing('application');
+    const siteAppsLoading = applicationAddonInstalled && !siteApps?.loaded && !isAdmin;
+    if (page === 'nodejs_manager') return siteAppsLoading ? <div className="loading sp-chunk-loading"><span></span>{t('Loading...')}</div> : (nodejsManagerEnabled ? <NodejsManagerPage request={request} websites={roleScopedWebsites} openWebsiteFileManager={openWebsiteFileManager} navigateToPage={navigateToPage} /> : renderAddonMissing('application'));
     if (page === 'laravel_manager') return <LaravelManagerPage request={request} websites={roleScopedWebsites} phpVersions={phpVersions} openWebsiteFileManager={openWebsiteFileManager} openWebsiteTerminal={openWebsiteTerminal} navigateToPage={navigateToPage} />;
-    if (page === 'docker_manager' || page === 'applications') return appsFeatureEnabled ? <ApplicationsPage request={request} API={API} setPage={setPage} isReseller={isReseller} fileAppId={fileAppId} setFileAppId={setFileAppId} setFileListPath={setFileListPath} EMPTY_SITE_APP_DRAFT={EMPTY_SITE_APP_DRAFT} loadSiteApps={loadSiteApps} /> : renderAddonMissing('application');
+    if (page === 'docker_manager' || page === 'applications') return siteAppsLoading ? <div className="loading sp-chunk-loading"><span></span>{t('Loading...')}</div> : (appsFeatureEnabled ? <ApplicationsPage request={request} API={API} setPage={setPage} isReseller={isReseller} fileAppId={fileAppId} setFileAppId={setFileAppId} setFileListPath={setFileListPath} EMPTY_SITE_APP_DRAFT={EMPTY_SITE_APP_DRAFT} loadSiteApps={loadSiteApps} /> : renderAddonMissing('application'));
     if (page === 'ssl') return <SslPage request={request} loadCfZone={loadCfZone} refreshAll={refreshAll} enableSsl={enableSsl} />;
     if (page === 'databases') return <DatabasesPage request={request} API={API} navigateToPage={navigateToPage} refreshAll={refreshAll} />;
     if (page === 'sftp') return <SftpPage request={request} currentUser={currentUser} appVersion={appVersion} />;
@@ -4940,9 +4965,15 @@ function AppContent() {
         hostname={currentPanelHost()}
         panelPort={currentPanelPort()}
         theme={theme}
-        onToggleTheme={toggleTheme}
+        onToggleTheme={() => {
+          loginPrefTouchedRef.current.theme = true;
+          toggleTheme();
+        }}
         language={language}
-        onChangeLanguage={changeLanguage}
+        onChangeLanguage={nextLang => {
+          loginPrefTouchedRef.current.lang = true;
+          changeLanguage(nextLang);
+        }}
         username={username}
         onUsernameChange={setUsername}
         password={password}
@@ -4975,7 +5006,7 @@ function AppContent() {
           setViewLevel(null);
           login('', { username: account.username, password: account.password });
         }}
-        notificationsNode={renderNotifications()}
+        notificationsNode={renderNotifications({ suppressError: true })}
       />
     );
   }

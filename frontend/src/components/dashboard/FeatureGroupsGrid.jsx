@@ -155,6 +155,7 @@ export function FeatureGroupsGrid({
                         className={`sp2-feature-card${isUnimplemented ? ' is-disabled' : ''}`}
                         onClick={() => onSelectNav(key)}
                         onKeyDown={e => {
+                          if (e.target !== e.currentTarget) return;
                           if (e.key === 'Enter' || e.key === ' ') {
                             e.preventDefault();
                             onSelectNav(key);

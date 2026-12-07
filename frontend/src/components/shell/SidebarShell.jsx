@@ -41,6 +41,7 @@ export function SidebarShell({
   unimplementedKeys = [],
 }) {
   const filterQuery = (sidebarFilter || '').trim().toLowerCase();
+  const effectivelyCollapsed = Boolean(sidebarCollapsed) && !drawerOpen;
   const hasCustomLogo = !!(panelSettings?.logo_url);
   const appName = panelSettings?.app_name || 'SPanel';
   const ticketUrl = (panelSettings?.ticket_url || '').trim();
@@ -90,7 +91,7 @@ export function SidebarShell({
       )}
 
       <aside
-        className={`sp2-sidebar${sidebarCollapsed ? ' is-collapsed' : ''}${drawerOpen ? ' is-drawer-open' : ''}`}
+        className={`sp2-sidebar${effectivelyCollapsed ? ' is-collapsed' : ''}${drawerOpen ? ' is-drawer-open' : ''}`}
         role="navigation"
         aria-label={t('Main navigation')}
       >
@@ -210,7 +211,7 @@ export function SidebarShell({
                 effectivePage !== 'dashboard' &&
                 section.items.some(([key]) => navPage === key);
               const isExpanded =
-                !sidebarCollapsed &&
+                !effectivelyCollapsed &&
                 (!!filterQuery || showPinnedOnly || !!expandedGroups[section.key]);
 
               return (
@@ -220,7 +221,7 @@ export function SidebarShell({
                       type="button"
                       className={`sp2-nav-group-btn${isExpanded ? ' is-expanded' : ''}${hasActiveChild ? ' has-active' : ''}`}
                       onClick={() => {
-                        if (sidebarCollapsed) {
+                        if (effectivelyCollapsed) {
                           onToggleCollapse();
                           if (onExpandGroup) onExpandGroup(section.key);
                           else onToggleGroup(section.key);

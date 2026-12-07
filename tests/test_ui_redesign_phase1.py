@@ -110,17 +110,20 @@ def test_vi_locale_covers_redesign_strings_without_new_duplicates():
     kept_block = vi_src.split("export const keptInEnglish", 1)[1]
     kept_keys = set(re.findall(r'"((?:[^"\\]|\\.)*)"', kept_block))
 
-    # Every key in the Phase 1 section must appear exactly once across the entire file
-    phase1_section = vi_body.split("// --- UI Redesign Phase 1:", 1)[1]
-    phase1_keys = [
-        k.replace('\\"', '"')
-        for k in re.findall(r'^\s*"((?:[^"\\]|\\.)*)"\s*:', phase1_section, re.M)
-    ]
-    assert len(phase1_keys) >= 140
-    new_dups = [k for k in phase1_keys if counts[k] != 1]
-    assert not new_dups, f"Phase 1 keys duplicated in locales/vi.js: {new_dups}"
+    # Every key in locales/vi.js must appear exactly once, and the Redesign v2
+    # translation source (tools/i18n/vi_part18.py) must stay synced into vi.js.
+    import runpy
+
+    part18_path = ROOT / "tools" / "i18n" / "vi_part18.py"
+    assert part18_path.is_file(), "Missing tools/i18n/vi_part18.py"
+    part18 = runpy.run_path(str(part18_path))["PART18"]
+    assert len(part18) >= 140
+    all_dups = [k for k, c in counts.items() if c != 1]
+    assert not all_dups, f"Duplicate keys in locales/vi.js: {all_dups[:20]}"
 
     covered = set(counts.keys()) | kept_keys
+    missing_part18 = sorted(set(part18.keys()) - covered)
+    assert not missing_part18, f"vi_part18 keys missing from locales/vi.js: {missing_part18[:20]}"
     meta_src = NAV_META_JS.read_text(encoding="utf-8")
     meta_descs = re.findall(r"desc:\s*'([^']+)'", meta_src)
     meta_headers = re.findall(r"(?:title|subtitle|sideTitle):\s*'([^']+)'", meta_src)

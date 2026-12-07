@@ -124,8 +124,8 @@ def test_t1_patch_owner_id_transfers_all_site_records_and_deleting_old_owner_pre
             owner_id=alice.id,
             website_id=site.id,
             label="deploy",
-            linux_user="sftp_t1",
-            chroot_path="/home/t1alice/t1.example.com",
+            linux_user="sftp_t1_deploy",
+            chroot_path=sftp_accounts.chroot_path_for("sftp_t1_deploy"),
         )
         node_row = NodejsInstance(website_id=site.id, owner_id=alice.id, port=3202)
         zone = DnsZone(owner_id=alice.id, name="t1.example.com")
@@ -158,7 +158,7 @@ def test_t1_patch_owner_id_transfers_all_site_records_and_deleting_old_owner_pre
 
         def _fake_ensure_sftp(panel_user: str, sftp_user: str, root_path: str) -> str:
             sftp_ensured.append((panel_user, sftp_user, root_path))
-            return root_path
+            return sftp_accounts.chroot_path_for(sftp_user)
 
         with patch.object(websites_api.storage_quota, "enforce_user_storage_quota"), \
              patch.object(websites_api.storage_quota, "website_storage_used_bytes", return_value=0), \
@@ -177,7 +177,7 @@ def test_t1_patch_owner_id_transfers_all_site_records_and_deleting_old_owner_pre
     assert moved_maildirs == [("t1alice", "t1bob", "t1.example.com")]
     assert len(sftp_ensured) == 1
     assert sftp_ensured[0][0] == "t1bob"
-    assert sftp_ensured[0][1] == "sftp_t1"
+    assert sftp_ensured[0][1] == "sftp_t1_deploy"
     assert sftp_ensured[0][2].replace("\\", "/").endswith("/t1bob/t1.example.com")
 
     # Verify EVERY related record from a brand-new DB session
@@ -186,7 +186,7 @@ def test_t1_patch_owner_id_transfers_all_site_records_and_deleting_old_owner_pre
         assert verify_db.query(DatabaseAccount).filter(DatabaseAccount.id == site_db_id).first().owner_id == bob_id
         sftp_v = verify_db.query(SftpAccount).filter(SftpAccount.id == sftp_id).first()
         assert sftp_v.owner_id == bob_id
-        assert sftp_v.chroot_path.replace("\\", "/").endswith("/t1bob/t1.example.com")
+        assert sftp_v.chroot_path == sftp_accounts.chroot_path_for("sftp_t1_deploy")
         assert verify_db.query(NodejsInstance).filter(NodejsInstance.website_id == site_id).first().owner_id == bob_id
         assert verify_db.query(SiteApp).filter(SiteApp.id == app_id).first().owner_id == bob_id
         assert verify_db.query(DnsZone).filter(DnsZone.name == "t1.example.com").first().owner_id == bob_id
@@ -283,7 +283,7 @@ def test_t2_failed_reverse_move_rewrites_vhost_resyncs_workers_and_transfers_all
         db.commit()
         db.refresh(site1)
         db1 = DatabaseAccount(owner_id=alice.id, website_id=site1.id, db_name="t2_db1", db_user="t2_u1", db_password="x")
-        sftp1 = SftpAccount(owner_id=alice.id, website_id=site1.id, label="dev1", linux_user="t2_sftp1", chroot_path=site1.root_path)
+        sftp1 = SftpAccount(owner_id=alice.id, website_id=site1.id, label="dev1", linux_user="sftp_t2_dev1", chroot_path=sftp_accounts.chroot_path_for("sftp_t2_dev1"))
         dns1 = DnsZone(owner_id=alice.id, name="t2-waf.example.com")
         md1 = MailDomain(owner_id=alice.id, domain="t2-waf.example.com")
         db.add_all([db1, sftp1, dns1, md1])
@@ -321,7 +321,7 @@ def test_t2_failed_reverse_move_rewrites_vhost_resyncs_workers_and_transfers_all
                  "_resync_site_workers",
                  side_effect=lambda sdb, w: workers_resynced.append((w.root_path, w.linux_user)) or [],
              ), \
-             patch.object(sftp_accounts, "ensure_account", side_effect=lambda pu, su, rp: rp), \
+             patch.object(sftp_accounts, "ensure_account", side_effect=lambda pu, su, rp: sftp_accounts.chroot_path_for(su)), \
              patch.object(mail_service, "move_domain_maildirs"), \
              patch.object(mail_service, "sync_quietly"):
             with pytest.raises(HTTPException) as exc1:
@@ -465,8 +465,8 @@ def test_t1_reconcile_site_owned_records_repairs_drifted_data_and_is_idempotent(
             owner_id=alice.id,
             website_id=site.id,
             label="deploy",
-            linux_user="sftp_dr",
-            chroot_path="/home/dr_alice/drifted.example.com",
+            linux_user="sftp_dr_deploy",
+            chroot_path=sftp_accounts.chroot_path_for("sftp_dr_deploy"),
         )
         node_row = NodejsInstance(website_id=site.id, owner_id=alice.id, port=3211)
         zone = DnsZone(owner_id=alice.id, name="drifted.example.com")
@@ -478,7 +478,7 @@ def test_t1_reconcile_site_owned_records_repairs_drifted_data_and_is_idempotent(
 
         moved_dirs: list[tuple[str, str, str]] = []
         synced_mail = {"n": 0}
-        with patch.object(sftp_accounts, "ensure_account", side_effect=lambda pu, su, rp: rp), \
+        with patch.object(sftp_accounts, "ensure_account", side_effect=lambda pu, su, rp: sftp_accounts.chroot_path_for(su)), \
              patch.object(mail_service, "move_domain_maildirs", side_effect=lambda o, n, d: moved_dirs.append((o, n, d))), \
              patch.object(mail_service, "sync_quietly", side_effect=lambda sdb: synced_mail.__setitem__("n", synced_mail["n"] + 1)):
             counts = teardown.reconcile_site_owned_records(db)
@@ -501,7 +501,7 @@ def test_t1_reconcile_site_owned_records_repairs_drifted_data_and_is_idempotent(
     with SessionLocal() as verify_db:
         assert verify_db.query(DatabaseAccount).filter(DatabaseAccount.website_id == site_id).first().owner_id == bob_id
         sftp_v = verify_db.query(SftpAccount).filter(SftpAccount.website_id == site_id).first()
-        assert sftp_v.owner_id == bob_id and sftp_v.chroot_path == "/home/dr_bob/drifted.example.com"
+        assert sftp_v.owner_id == bob_id and sftp_v.chroot_path == sftp_accounts.chroot_path_for("sftp_dr_deploy")
         assert verify_db.query(NodejsInstance).filter(NodejsInstance.website_id == site_id).first().owner_id == bob_id
         assert verify_db.query(SiteApp).filter(SiteApp.name == "drifted-app").first().owner_id == bob_id
         assert verify_db.query(DnsZone).filter(DnsZone.name == "drifted.example.com").first().owner_id == bob_id
