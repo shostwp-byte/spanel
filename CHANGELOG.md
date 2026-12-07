@@ -4,6 +4,23 @@ Mọi thay đổi, bản vá bảo mật, tối ưu hiệu năng và tính năng
 
 ---
 
+## [v1.0.16] — 2026-12-07
+
+Bản vá tổng thể xử lý 100% các phát hiện của **Thẩm định Độc lập Lần 23** ([PR #45](https://github.com/shostwp-byte/spanel/pull/45), cắt tag chuẩn trên `main` sau khi merge):
+
+### 🛠️ Sửa lỗi P2 & Ổn định Nghiệp vụ
+- **Lọc tài khoản tạm ngưng (`F1`):** Sửa bộ lọc `Suspended Only` / `/suspend` và `Active Only` trong `Users.jsx` kiểm tra đúng trường `u.is_active` (`false`/`true`) khớp schema `UserOut`.
+- **Chống chuyển hướng sớm khi reload trang Ứng dụng (`F2`):** Bổ sung cờ `siteApps.loaded` vào `AppContext` để End User reload `/nodejs-manager`, `/docker-manager`, `/applications` không bị đẩy về Dashboard trước khi `loadSiteApps()` tải xong.
+
+### 🔒 Sửa lỗi P3 Backend & Giao diện
+- **Tối ưu đồng bộ SFTP khi cập nhật (`U1`):** `reconcile_site_owned_records` so sánh `sftp_acc.chroot_path` với `sftp_accounts.chroot_path_for(sftp_acc.linux_user)` thay vì `site.root_path`, loại bỏ việc gọi thừa `sftp-account-ensure` và `systemctl daemon-reload` trên các tài khoản SFTP khoẻ mạnh; đồng bộ fake test Round 22 theo đường dẫn chroot thực tế.
+- **Tách bạch & ghi audit `PATCH /websites/{id}` đổi chủ (`U2`):** Từ chối yêu cầu `PATCH` trộn `owner_id` với trường khác (HTTP 400 trước khi mutate) và bật `emit_audit=True` để ghi nhận đầy đủ `transfer_website_owner` kèm `new_owner=<username>`.
+- **Cô lập tuỳ chọn khi Impersonate & bảo toàn lựa chọn ở trang đăng nhập (`F3`):** Bỏ `GET/PATCH /users/me/preferences` khi `currentUser.impersonated` là `true`; giữ nguyên `theme`/`lang` người dùng vừa đổi trên `LoginView` khi đăng nhập.
+- **Drawer di động bỏ qua trạng thái thu gọn Desktop (`F4`):** `SidebarShell` bỏ qua `sidebarCollapsed` khi `drawerOpen` đang bật, đảm bảo nhóm menu xổ bình thường và không ghi đè tuỳ chọn thu gọn Desktop.
+- **Hoàn thiện 2FA OTP, Toast đăng nhập, Bàn phím Ghim, i18n & Menu Reseller (`F5`–`F9`):** Ô OTP 2FA dùng `maxLength={1}` và mảng cố định 6 vị trí `otpSlots`; tắt error toast trùng lặp trên `LoginView`; sửa `onKeyDown` thẻ chức năng bỏ qua nút Ghim con; đưa toàn bộ chuỗi tiếng Việt thêm tay vào `tools/i18n/vi_part17.py` + `vi_part18.py` và tái sinh `frontend/src/locales/vi.js` qua `gen_vi.py`; khôi phục lối vào `Suspend / Unsuspend` cho Reseller.
+
+---
+
 ## [v1.0.15] — 2026-12-06
 
 Bản cập nhật tinh chỉnh UX & tối ưu kiến trúc điều hướng `v1.0.15` (cắt từ nhánh `release/1.0.14`, [PR #44](https://github.com/shostwp-byte/spanel/pull/44)):
