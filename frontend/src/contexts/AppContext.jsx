@@ -162,7 +162,7 @@ export const AppProvider = ({ children }) => {
   const [filePath, setFilePath] = useState('public_html/index.html');
   const [fileListPath, setFileListPath] = useState('public_html');
   const [websites, setWebsites] = useState([]);
-  const [siteApps, setSiteApps] = useState({ items: [], limit: 0, used: 0, memory_ceiling_mb: 512, port_range: [21000, 21999] });
+  const [siteApps, setSiteApps] = useState({ items: [], limit: 0, used: 0, memory_ceiling_mb: 512, port_range: [21000, 21999], nodejs_manager_enabled: false, loaded: false });
   const [selectedWebsiteId, setSelectedWebsiteId] = useState('');
   const [copiedField, setCopiedField] = useState(null);
   const [cronRuntime, setCronRuntime] = useState(null);

@@ -1853,6 +1853,7 @@ function AppContent() {
     }
     setWebsites([]);
     setDatabases([]);
+    setSiteApps({ items: [], limit: 0, used: 0, memory_ceiling_mb: 512, port_range: [21000, 21999], nodejs_manager_enabled: false, loaded: false });
     setUsers([]);
     setPackages([]);
     setUserTab('list');
@@ -2224,7 +2225,10 @@ function AppContent() {
         occupied_websites_count: data.occupied_websites_count,
         website_quota_reached: !!data.website_quota_reached,
         nodejs_manager_enabled: !!data.nodejs_manager_enabled,
+        loaded: true,
       });
+    } else {
+      setSiteApps(prev => (prev.loaded ? prev : { ...prev, loaded: true }));
     }
   }
 
@@ -3503,11 +3507,12 @@ function AppContent() {
     const isMailPage = ['mail', 'mail_forwarders', 'mail_auto', 'mail_spam'].includes(page);
     const isMalwarePage = page === 'malware' || page === 'malware-scan';
     const isAppsPage = ['applications', 'docker_manager'].includes(page);
+    const siteAppsReady = !applicationAddonInstalled || Boolean(siteApps?.loaded);
     if (
       (page === 'dns' && !dnsAddonInstalled) ||
       (isMailPage && !mailAddonInstalled) ||
-      (isAppsPage && !appsFeatureEnabled) ||
-      (page === 'nodejs_manager' && !nodejsManagerEnabled) ||
+      (siteAppsReady && isAppsPage && !appsFeatureEnabled) ||
+      (siteAppsReady && page === 'nodejs_manager' && !nodejsManagerEnabled) ||
       (page === 'mcp' && !mcpAddonInstalled) ||
       (isMalwarePage && !malwareAddonInstalled) ||
       (page === 'notifications')
@@ -3518,6 +3523,8 @@ function AppContent() {
     addons.loaded,
     isAdmin,
     page,
+    applicationAddonInstalled,
+    siteApps?.loaded,
     dnsAddonInstalled,
     mailAddonInstalled,
     appsFeatureEnabled,
@@ -4868,9 +4875,10 @@ function AppContent() {
     // Reachable by URL after the addon is removed, so it answers for itself
     // rather than rendering a page whose every request would be refused.
     if (page === 'wordpress_manager') return <WordPressManagerPage request={request} websites={roleScopedWebsites} openWebsiteFileManager={openWebsiteFileManager} navigateToPage={navigateToPage} />;
-    if (page === 'nodejs_manager') return nodejsManagerEnabled ? <NodejsManagerPage request={request} websites={roleScopedWebsites} openWebsiteFileManager={openWebsiteFileManager} navigateToPage={navigateToPage} /> : renderAddonMissing('application');
+    const siteAppsLoading = applicationAddonInstalled && !siteApps?.loaded && !isAdmin;
+    if (page === 'nodejs_manager') return siteAppsLoading ? <div className="loading sp-chunk-loading"><span></span>{t('Loading...')}</div> : (nodejsManagerEnabled ? <NodejsManagerPage request={request} websites={roleScopedWebsites} openWebsiteFileManager={openWebsiteFileManager} navigateToPage={navigateToPage} /> : renderAddonMissing('application'));
     if (page === 'laravel_manager') return <LaravelManagerPage request={request} websites={roleScopedWebsites} phpVersions={phpVersions} openWebsiteFileManager={openWebsiteFileManager} openWebsiteTerminal={openWebsiteTerminal} navigateToPage={navigateToPage} />;
-    if (page === 'docker_manager' || page === 'applications') return appsFeatureEnabled ? <ApplicationsPage request={request} API={API} setPage={setPage} isReseller={isReseller} fileAppId={fileAppId} setFileAppId={setFileAppId} setFileListPath={setFileListPath} EMPTY_SITE_APP_DRAFT={EMPTY_SITE_APP_DRAFT} loadSiteApps={loadSiteApps} /> : renderAddonMissing('application');
+    if (page === 'docker_manager' || page === 'applications') return siteAppsLoading ? <div className="loading sp-chunk-loading"><span></span>{t('Loading...')}</div> : (appsFeatureEnabled ? <ApplicationsPage request={request} API={API} setPage={setPage} isReseller={isReseller} fileAppId={fileAppId} setFileAppId={setFileAppId} setFileListPath={setFileListPath} EMPTY_SITE_APP_DRAFT={EMPTY_SITE_APP_DRAFT} loadSiteApps={loadSiteApps} /> : renderAddonMissing('application'));
     if (page === 'ssl') return <SslPage request={request} loadCfZone={loadCfZone} refreshAll={refreshAll} enableSsl={enableSsl} />;
     if (page === 'databases') return <DatabasesPage request={request} API={API} navigateToPage={navigateToPage} refreshAll={refreshAll} />;
     if (page === 'sftp') return <SftpPage request={request} currentUser={currentUser} appVersion={appVersion} />;

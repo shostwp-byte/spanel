@@ -133,8 +133,8 @@ export function UsersPage({
       if (ownerFilter.startsWith('mgr:') && Number(creator.id) !== Number(ownerFilter.slice(4))) return false;
     }
 
-    if (statusFilter === 'suspended' && !u.is_suspended && u.status !== 'suspended') return false;
-    if (statusFilter === 'active' && (u.is_suspended || u.status === 'suspended')) return false;
+    if (statusFilter === 'suspended' && u.is_active !== false) return false;
+    if (statusFilter === 'active' && u.is_active === false) return false;
 
     if (searchQuery.trim()) {
       const q = searchQuery.trim().toLowerCase();
