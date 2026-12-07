@@ -294,7 +294,13 @@ def reconcile_site_owned_records(
 
         for sftp_acc in db.query(SftpAccount).filter(SftpAccount.website_id == site.id).all():
             needs_owner = sftp_acc.owner_id != owner.id
-            needs_chroot = bool(site.root_path and sftp_acc.chroot_path != site.root_path)
+            expected_chroot = None
+            if sftp_acc.linux_user:
+                try:
+                    expected_chroot = sftp_accounts.chroot_path_for(sftp_acc.linux_user)
+                except ValueError:
+                    expected_chroot = None
+            needs_chroot = bool(expected_chroot and sftp_acc.chroot_path != expected_chroot)
             if needs_owner or needs_chroot:
                 sftp_acc.owner_id = owner.id
                 if new_linux_user and site.root_path:

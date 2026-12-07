@@ -71,3 +71,68 @@ def test_f2_nodejs_and_apps_redirect_waits_for_site_apps_loaded():
     assert "(siteAppsReady && isAppsPage && !appsFeatureEnabled)" in app_src
     assert "(siteAppsReady && page === 'nodejs_manager' && !nodejsManagerEnabled)" in app_src
     assert "const siteAppsLoading = applicationAddonInstalled && !siteApps?.loaded && !isAdmin;" in app_src
+
+
+# --------------------------------------------------------------------------- U1
+
+
+def test_u1_reconcile_skips_healthy_sftp_accounts_with_real_chroot_path():
+    """Round 23 U1 (P3):
+    A healthy SFTP sub-account has `chroot_path == sftp_accounts.chroot_path_for(linux_user)`
+    (under `/var/lib/spanel-sftp/`), NOT `site.root_path`.
+    `reconcile_site_owned_records` MUST treat it as already converged and NEVER
+    invoke `sftp_accounts.ensure_account` on healthy accounts.
+    """
+    from unittest.mock import patch
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import sessionmaker
+    from sqlalchemy.pool import StaticPool
+    from app.core.database import Base
+    from app.core.permissions import Role
+    from app.models.entities import SftpAccount, User, Website
+    from app.services import sftp_accounts, teardown
+
+    eng = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
+    Base.metadata.create_all(bind=eng)
+    SessionLocal = sessionmaker(bind=eng, autoflush=False, autocommit=False, expire_on_commit=False)
+
+    with SessionLocal() as db:
+        owner = User(username="u1owner", email="u1@example.com", hashed_password="x", role=Role.end_user)
+        db.add(owner)
+        db.commit()
+        db.refresh(owner)
+
+        site = Website(
+            domain="u1.example.com",
+            root_path="/home/u1owner/u1.example.com",
+            linux_user="u1owner",
+            owner_id=owner.id,
+            app_type="php",
+            php_version="8.4",
+        )
+        db.add(site)
+        db.commit()
+        db.refresh(site)
+
+        expected_chroot = sftp_accounts.chroot_path_for("sftp_u1_ok")
+        sftp_acc = SftpAccount(
+            owner_id=owner.id,
+            website_id=site.id,
+            label="deploy",
+            linux_user="sftp_u1_ok",
+            chroot_path=expected_chroot,
+        )
+        db.add(sftp_acc)
+        db.commit()
+
+        ensure_calls = []
+        with patch.object(
+            sftp_accounts,
+            "ensure_account",
+            side_effect=lambda pu, su, rp: (ensure_calls.append((pu, su, rp)) or sftp_accounts.chroot_path_for(su)),
+        ):
+            counts = teardown.reconcile_site_owned_records(db)
+
+        assert counts["sftp_accounts"] == 0, counts
+        assert ensure_calls == [], f"Healthy SFTP account should not trigger ensure_account: {ensure_calls}"
+
