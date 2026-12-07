@@ -1506,6 +1506,7 @@ function AppContent() {
   const userMenuRef = useRef(null);
   const mainScrollRef = useRef(null);
   const syncedPrefsUserIdRef = useRef(null);
+  const loginPrefTouchedRef = useRef({ theme: false, lang: false });
   const {
     pinnedKeys,
     setPinnedKeys,
@@ -1861,6 +1862,7 @@ function AppContent() {
     setResourceUsage(null);
     setTelemetryHistory([]);
     syncedPrefsUserIdRef.current = null;
+    loginPrefTouchedRef.current = { theme: false, lang: false };
     setServiceStates({});
     setBackupTab('website');
     setBackupJobs([]);
@@ -4035,7 +4037,7 @@ function AppContent() {
   }
 
   async function persistUiPreferences(patch) {
-    if (!isAuthenticated || !currentUser || currentUser.demo || !patch) return;
+    if (!isAuthenticated || !currentUser || currentUser.demo || currentUser.impersonated || !patch) return;
     try {
       await request('/users/me/preferences', {
         method: 'PATCH',
@@ -4049,8 +4051,10 @@ function AppContent() {
 
   useEffect(() => {
     const uid = currentUser?.id;
-    if (!isAuthenticated || !uid || syncedPrefsUserIdRef.current === uid) return undefined;
+    if (!isAuthenticated || !uid || currentUser?.impersonated || syncedPrefsUserIdRef.current === uid) return undefined;
     syncedPrefsUserIdRef.current = uid;
+    const touched = { ...loginPrefTouchedRef.current };
+    loginPrefTouchedRef.current = { theme: false, lang: false };
     let cancelled = false;
     (async () => {
       try {
@@ -4058,14 +4062,26 @@ function AppContent() {
         if (cancelled || !prefs || typeof prefs !== 'object') return;
         if (Array.isArray(prefs.pinned)) setPinnedKeys(prefs.pinned);
         if (typeof prefs.sidebar_collapsed === 'boolean') setSidebarCollapsed(prefs.sidebar_collapsed);
-        if (prefs.theme === 'dark' || prefs.theme === 'light') setThemeExplicit(prefs.theme);
-        if (prefs.lang === 'vi' || prefs.lang === 'en') changeLanguage(prefs.lang);
+        const patchFromLogin = {};
+        if (touched.theme) {
+          if (prefs.theme !== theme) patchFromLogin.theme = theme;
+        } else if (prefs.theme === 'dark' || prefs.theme === 'light') {
+          setThemeExplicit(prefs.theme);
+        }
+        if (touched.lang) {
+          if (prefs.lang !== language) patchFromLogin.lang = language;
+        } else if (prefs.lang === 'vi' || prefs.lang === 'en') {
+          changeLanguage(prefs.lang);
+        }
+        if (Object.keys(patchFromLogin).length > 0 && !currentUser?.demo) {
+          await persistUiPreferences(patchFromLogin);
+        }
       } catch {
         // Fallback silently to localStorage preferences.
       }
     })();
     return () => { cancelled = true; };
-  }, [isAuthenticated, currentUser?.id]);
+  }, [isAuthenticated, currentUser?.id, currentUser?.impersonated]);
 
   function renderDashboard() {
     const handleTogglePin = (key, displayName) => {
@@ -4948,9 +4964,15 @@ function AppContent() {
         hostname={currentPanelHost()}
         panelPort={currentPanelPort()}
         theme={theme}
-        onToggleTheme={toggleTheme}
+        onToggleTheme={() => {
+          loginPrefTouchedRef.current.theme = true;
+          toggleTheme();
+        }}
         language={language}
-        onChangeLanguage={changeLanguage}
+        onChangeLanguage={nextLang => {
+          loginPrefTouchedRef.current.lang = true;
+          changeLanguage(nextLang);
+        }}
         username={username}
         onUsernameChange={setUsername}
         password={password}

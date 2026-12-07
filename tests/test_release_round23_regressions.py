@@ -136,3 +136,43 @@ def test_u1_reconcile_skips_healthy_sftp_accounts_with_real_chroot_path():
         assert counts["sftp_accounts"] == 0, counts
         assert ensure_calls == [], f"Healthy SFTP account should not trigger ensure_account: {ensure_calls}"
 
+
+# --------------------------------------------------------------------------- F3
+
+
+def test_f3_impersonation_skips_prefs_sync_and_login_choices_are_preserved():
+    """Round 23 F3 (P3):
+    1. When impersonating (`currentUser.impersonated`), UI preferences MUST NOT be
+       fetched from or PATCHed to the target customer's account.
+    2. Theme/language toggled on LoginView before signing in MUST NOT be clobbered
+       by stale server preferences right after login.
+    """
+    app_src = (SRC / "App.jsx").read_text(encoding="utf-8")
+
+    assert "currentUser.impersonated" in app_src
+    assert "currentUser?.impersonated" in app_src
+    assert "if (!isAuthenticated || !currentUser || currentUser.demo || currentUser.impersonated || !patch) return;" in app_src
+    assert "if (!isAuthenticated || !uid || currentUser?.impersonated || syncedPrefsUserIdRef.current === uid) return undefined;" in app_src
+    assert "loginPrefTouchedRef.current.theme = true;" in app_src
+    assert "loginPrefTouchedRef.current.lang = true;" in app_src
+    assert "if (touched.theme)" in app_src
+    assert "if (touched.lang)" in app_src
+
+
+# --------------------------------------------------------------------------- F4
+
+
+def test_f4_mobile_drawer_ignores_desktop_sidebar_collapsed():
+    """Round 23 F4 (P3):
+    When `drawerOpen` is true on mobile/tablet, `SidebarShell` MUST ignore desktop
+    `sidebarCollapsed` so groups expand normally and clicking a group header does
+    not call `onToggleCollapse()` (which would PATCH `sidebar_collapsed: false`).
+    """
+    src = (SRC / "components" / "shell" / "SidebarShell.jsx").read_text(encoding="utf-8")
+
+    assert "const effectivelyCollapsed = Boolean(sidebarCollapsed) && !drawerOpen;" in src
+    assert "${effectivelyCollapsed ? ' is-collapsed' : ''}" in src
+    assert "!effectivelyCollapsed &&" in src
+    assert "if (effectivelyCollapsed)" in src
+
+
