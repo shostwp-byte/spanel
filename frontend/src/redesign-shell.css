@@ -2812,7 +2812,7 @@ button.sp2-feature-card:hover:not(:disabled):not(.is-disabled) {
 .sp2-login-brand-foot {
   display: flex;
   align-items: center;
-  justify-content: space-between;
+  justify-content: flex-end;
   gap: 12px;
   padding-top: 16px;
   border-top: 1px solid rgba(255, 255, 255, 0.12);
@@ -2838,7 +2838,7 @@ button.sp2-feature-card:hover:not(:disabled):not(.is-disabled) {
 .sp2-login-desktop-util {
   display: flex;
   align-items: center;
-  justify-content: space-between;
+  justify-content: flex-end;
   gap: 12px;
   flex: 0 0 auto;
 }

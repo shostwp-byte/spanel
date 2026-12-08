@@ -9,7 +9,6 @@ import {
   EyeOff,
   Fingerprint,
   KeyRound,
-  Lock,
   LogIn,
   Moon,
   ShieldCheck,
@@ -63,7 +62,6 @@ export function LoginView({
   const hasCustomLogo = !!(panelSettings?.logo_url);
   const loginBgUrl = (panelSettings?.login_background_url || '').trim();
   const displayHost = hostname || (typeof window !== 'undefined' ? window.location.hostname : '') || 'spanel';
-  const isHttps = typeof window !== 'undefined' && window.location.protocol === 'https:';
   const isDark = theme === 'dark';
   const nextLang = language === 'vi' ? 'en' : 'vi';
   const langLabel = nextLang === 'vi' ? 'Chuyển sang Tiếng Việt' : 'Switch to English';
@@ -218,13 +216,6 @@ export function LoginView({
           </div>
 
           <div className="sp2-login-hero">
-            <div className="sp2-login-tls-pill">
-              <Lock size={13} className="sp2-login-tls-icon" />
-              <span>
-                {displayHost}:{panelPort} • {isHttps ? 'TLS / HTTPS' : 'HTTP'}
-              </span>
-            </div>
-
             <h1 className="sp2-login-hero-title">
               {t('Modern server management, fast and secure by default.')}
             </h1>
@@ -262,7 +253,6 @@ export function LoginView({
           </div>
 
           <div className="sp2-login-brand-foot">
-            <span className="sp2-login-mono">{displayHost}:{panelPort}</span>
             <span>© {currentYear} {appName}</span>
           </div>
         </aside>
@@ -271,11 +261,6 @@ export function LoginView({
         <main className="sp2-login-auth-panel sp2-thin-scroll">
           {/* Desktop Top Utility Bar */}
           <div className="sp2-login-desktop-util">
-            <div className="sp2-login-conn-status">
-              <span className={`sp2-login-conn-dot${isHttps ? '' : ' is-warn'}`} />
-              <span>{isHttps ? t('SSL Encrypted Connection') : t('Local Network Connection')}</span>
-            </div>
-
             <div className="sp2-login-util-actions">
               <button
                 type="button"
@@ -566,18 +551,6 @@ export function LoginView({
               )}
             </section>
           </div>
-
-          {/* Bottom Footer */}
-          <footer className="sp2-login-footer">
-            <span className="sp2-login-mono">
-              {appName}{appVersion ? ` v${appVersion}` : ''}
-            </span>
-            <div className="sp2-login-footer-right">
-              <span>{isHttps ? 'HTTPS' : 'HTTP'}</span>
-              <span>•</span>
-              <span>Port {panelPort}</span>
-            </div>
-          </footer>
         </main>
       </div>
 
