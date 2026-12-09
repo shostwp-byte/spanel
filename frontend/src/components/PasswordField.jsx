@@ -218,7 +218,7 @@ export function PasswordField({
         minLength={minLength}
         maxLength={maxLength}
         aria-label={ariaLabel || rest['aria-label']}
-        autoComplete="new-password"
+        autoComplete={rest.autoComplete || 'new-password'}
         spellCheck={false}
         data-lpignore="true"
         data-1p-ignore="true"

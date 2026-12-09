@@ -770,6 +770,7 @@ button svg,.button-link svg,.upload-button svg{flex:none}
 .row-actions,
 .site-app-form-actions,
 .modal-footer,
+.modal-actions,
 .hero-quick-actions {
   display: flex;
   flex-wrap: wrap;
@@ -1541,7 +1542,8 @@ table.table {
   }
   .modal-header,
   .modal-body,
-  .modal-footer {
+  .modal-footer,
+  .modal-actions {
     padding-left: 1rem !important;
     padding-right: 1rem !important;
   }
@@ -2749,7 +2751,8 @@ table.table {
     overflow-y: auto !important;
     max-height: calc(100dvh - 150px) !important;
   }
-  .modal-footer {
+  .modal-footer,
+  .modal-actions {
     padding: 12px 16px !important;
     flex-wrap: wrap !important;
   }
@@ -3356,8 +3359,14 @@ input[type="checkbox"].sp-switch-input:disabled,
   max-width: 560px;
   max-height: 90vh;
   overflow-y: auto;
+  overflow-x: hidden;
   box-shadow: 0 24px 48px -12px rgba(15, 23, 42, 0.35), 0 0 0 1px rgba(15, 23, 42, 0.08) !important;
   border: 1px solid var(--border-strong, #cbd5e1) !important;
+}
+
+.modal-card.modal-sm,
+.modal.modal-sm {
+  max-width: 480px;
 }
 
 .modal-header {
@@ -3375,6 +3384,28 @@ input[type="checkbox"].sp-switch-input:disabled,
   font-size: 16px;
   font-weight: 700;
   color: var(--text, #0f172a);
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
+}
+
+.modal-header h3 .modal-title-icon {
+  color: var(--primary, #4f46e5);
+  flex: 0 0 auto;
+}
+
+.modal-header h3 code {
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  font-weight: 600;
+  padding: 2px 8px;
+  border-radius: 6px;
+  background: var(--surface, #eef2ff);
+  color: var(--primary, #4f46e5);
+  border: 1px solid var(--border, #e2e8f0);
+  line-height: 1.4;
 }
 
 .modal-header .icon-button {
@@ -3466,7 +3497,17 @@ input[type="checkbox"].sp-switch-input:disabled,
   box-shadow: 0 0 0 3px var(--ring, rgba(79, 70, 229, 0.2));
 }
 
-.modal-footer {
+.modal-body .modal-field-hint,
+.modal-body .hint {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 1.45;
+  color: var(--text-muted, #64748b);
+}
+
+.modal-footer,
+.modal-actions {
   padding: 14px 22px;
   background: var(--surface-alt, #f8fafc);
   border-top: 1px solid var(--border, #e2e8f0);
@@ -3474,6 +3515,16 @@ input[type="checkbox"].sp-switch-input:disabled,
   justify-content: flex-end;
   align-items: center;
   gap: 10px;
+}
+
+.modal-footer button,
+.modal-actions button {
+  min-height: 36px;
+  padding: 0 16px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
 }
 
 :root[data-theme="dark"] .modal-overlay,
@@ -3490,9 +3541,16 @@ input[type="checkbox"].sp-switch-input:disabled,
 }
 
 :root[data-theme="dark"] .modal-header,
-:root[data-theme="dark"] .modal-footer {
+:root[data-theme="dark"] .modal-footer,
+:root[data-theme="dark"] .modal-actions {
   background: var(--surface-sunken, #0f172a);
   border-color: var(--border, #334155);
+}
+
+:root[data-theme="dark"] .modal-header h3 code {
+  background: rgba(79, 70, 229, 0.16);
+  color: #a5b4fc;
+  border-color: rgba(129, 140, 248, 0.3);
 }
 
 :root[data-theme="dark"] .modal-body {
