@@ -693,7 +693,6 @@ button:disabled,.upload-button.disabled{background:var(--disabled-bg);color:var(
 .modal-header h3{margin:0;font-size:16px;overflow-wrap:anywhere}
 .modal-body{display:grid;gap:12px;padding:20px}
 .modal-body .hint{margin:0}
-.modal-card > .modal-actions{display:flex;justify-content:flex-end;gap:8px;padding:0 20px 18px}
 @media (max-width:760px){
   .dns-editor-row,.dns-editor-row.with-priority{grid-template-columns:1fr 1fr}
   .dns-editor-row .dns-editor-value{grid-column:1 / -1}
