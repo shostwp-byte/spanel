@@ -203,7 +203,9 @@ def test_panel_cors_gzip_app_installer_and_login_role_ordering(monkeypatch):
     assert "['docker_manager', 'Docker', Boxes]" in app_group_block
     assert "['nodejs_manager', 'Node.js', NodejsIcon]" in app_group_block
     assert "['laravel_manager', 'Laravel', LaravelIcon]" in app_src
-    assert "const isAppsPage = ['applications', 'docker_manager'].includes(page);" in app_src
+    guards_src = (ROOT / "frontend" / "src" / "utils" / "uiGuards.js").read_text(encoding="utf-8")
+    assert "shouldRedirectRestrictedPage" in app_src
+    assert "const isAppsPage = ['applications', 'docker_manager'].includes(page);" in guards_src
     assert "if (isAuthenticated && currentUser)" in app_src
     assert "if (activeUser && activeRole && !headers['X-Access-Role'])" in app_src
     assert "isChunkError: isChunkLoadError(error)" in app_src
