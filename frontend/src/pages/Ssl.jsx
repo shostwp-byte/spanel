@@ -103,13 +103,17 @@ export function SslPage({ request, loadCfZone, refreshAll, enableSsl }) {
           : site.ssl_mode === 'cloudflare' ? t('Wildcard') : 'SSL OK';
     return <>
     <div className="section" id="ssl-manage">
-      <h2>{t('SSL Certificate')}</h2>
-      <WebsiteSelect />
-      {currentSite && <div className="info-box" style={{marginTop:8}}>
-        <strong>{currentSite.domain}</strong>
-        <span className={currentSite.ssl_enabled ? 'badge ok' : 'badge'} style={{justifySelf:'start'}}>{t(sslLabel)}</span>
+      <div className="ssl-manage-head">
+        <h2>{t('SSL Certificate')}</h2>
+        <WebsiteSelect />
+      </div>
+      {currentSite && <div className="ssl-status-strip">
+        <div className="ssl-status-main">
+          <strong>{currentSite.domain}</strong>
+          <span className={currentSite.ssl_enabled ? 'badge ok' : 'badge'}>{t(sslLabel)}</span>
+          {currentSite.ssl_mode === 'manual' && currentSite.ssl_has_ca && <span className="badge ok">{t('CA Bundle')}</span>}
+        </div>
         {sslUpdated && <span className="hint">{t('Updated')} {sslUpdated}</span>}
-        {currentSite.ssl_mode === 'manual' && currentSite.ssl_has_ca && <span className="badge ok" style={{justifySelf:'start'}}>{t('CA Bundle')}</span>}
       </div>}
       <div className="segmented ssl-mode-tabs">
         <button className={sslMode === 'letsencrypt' ? 'active' : ''} onClick={() => setSslMode('letsencrypt')}><Lock size={14}/> Let's Encrypt</button>

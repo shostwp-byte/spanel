@@ -121,7 +121,7 @@ button:disabled,.upload-button.disabled{background:var(--surface-muted);color:va
 /* ---------- Form controls ---------- */
 input,select,textarea{border:1px solid var(--border);border-radius:var(--radius-sm);font-size:13.5px;background:var(--surface);color:var(--text);transition:border-color 0.2s, box-shadow 0.2s}
 input,select{height:38px;min-height:38px;padding:0 12px}
-input[type="checkbox"],input[type="radio"]{height:auto;min-height:0;padding:0}
+input[type="checkbox"],input[type="radio"]{width:auto;flex:0 0 auto;height:auto;min-height:0;padding:0;accent-color:var(--primary)}
 select[multiple]{height:auto;padding:6px 8px}
 input:hover:not(:disabled):not(:focus),select:hover:not(:disabled):not(:focus){border-color:var(--border-strong)}
 input:focus,select:focus,textarea:focus{border-color:var(--primary);box-shadow:0 0 0 3px var(--ring);outline:none}
@@ -276,11 +276,54 @@ details.raw-output > pre,details.raw-output > .raw-output-body{margin:0 12px 12p
 }
 .segmented-control.backup-tabs{overflow-y:hidden}
 
-/* SSL: every site on one list, unsecured first, each a click from the form. */
-.ssl-overview{gap:6px}
-.ssl-overview-row{grid-template-columns:minmax(0,1fr) auto auto;padding:9px 12px}
-.ssl-overview-row.selected{border-color:var(--primary-soft);background:var(--surface-hover)}
-.ssl-overview-domain{display:grid;gap:1px;min-width:0}
+/* SSL: clean single-layer layout without nested borders. */
+.ssl-manage-head{
+  display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px;margin-bottom:12px;
+}
+.ssl-manage-head h2{margin:0}
+.ssl-manage-head select{flex:0 1 340px;min-width:220px;max-width:100%}
+.ssl-status-strip{
+  display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;
+  padding:10px 14px;border-radius:10px;background:var(--surface-alt);border:0;
+}
+.ssl-status-main{display:flex;align-items:center;flex-wrap:wrap;gap:8px;min-width:0}
+.ssl-status-main strong{font-size:13.5px;font-weight:700;color:var(--text)}
+.ssl-status-strip .hint{margin:0;font-size:12px}
+.segmented.ssl-mode-tabs{
+  display:flex;align-items:center;flex-wrap:wrap;gap:4px;
+  width:100%;padding:0;margin:14px 0 16px;
+  background:transparent;border:0;border-bottom:1px solid var(--border);border-radius:0;
+}
+.segmented.ssl-mode-tabs button,
+.segmented.ssl-mode-tabs button:hover:not(:disabled){
+  height:38px;min-height:38px;padding:0 14px;margin-bottom:-1px;
+  background:transparent;color:var(--text-secondary);
+  border:0;border-bottom:2px solid transparent;border-radius:0;
+  box-shadow:none;transform:none;font-weight:500;
+}
+.segmented.ssl-mode-tabs button:hover:not(:disabled){color:var(--text)}
+.segmented.ssl-mode-tabs button.active,
+.segmented.ssl-mode-tabs button.active:hover:not(:disabled){
+  background:transparent;color:var(--primary-ink);
+  border:0;border-bottom:2px solid var(--primary);border-radius:0;
+  box-shadow:none;transform:none;font-weight:600;
+}
+.ssl-overview{gap:0;border:0;background:transparent}
+.ssl-overview-row{
+  grid-template-columns:minmax(0,1fr) auto auto;
+  padding:12px 10px;gap:12px;
+  border:0 !important;border-bottom:1px solid var(--border) !important;
+  border-radius:0 !important;background:transparent !important;box-shadow:none !important;
+}
+.ssl-overview-row:last-child{border-bottom:0 !important}
+.ssl-overview-row:hover{background:var(--surface-alt) !important;border-radius:8px !important}
+.ssl-overview-row.selected{
+  background:var(--primary-light, rgba(79,70,229,0.07)) !important;
+  border-radius:8px !important;
+  box-shadow:inset 3px 0 0 var(--primary) !important;
+}
+.ssl-overview-row button.mini{box-shadow:none}
+.ssl-overview-domain{display:grid;gap:2px;min-width:0}
 .ssl-overview-domain strong{font-size:13.5px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .ssl-overview-domain small{font-size:12px;color:var(--text-muted)}
 .badge.warn{background:var(--warning-bg);color:var(--warning-text);border-color:var(--warning-border)}
