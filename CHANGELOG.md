@@ -4,6 +4,22 @@ Mọi thay đổi, bản vá bảo mật, tối ưu hiệu năng và tính năng
 
 ---
 
+## [v1.0.17] — 2026-12-14
+
+Bản phát hành xử lý toàn bộ 5 phát hiện của **Thẩm định Độc lập Lần 24 (N1–N5)** cùng đợt tinh chỉnh bố cục **Laravel Manager** và **SSL Certificates** ([PR #48](https://github.com/shostwp-byte/spanel/pull/48), cắt tag chuẩn trên `main` sau khi merge):
+
+### 🌐 Đa ngôn ngữ, Kiểm thử & Chất lượng (Audit Round 24: N1–N5)
+- **Khôi phục trọn bộ bản dịch tiếng Việt (`N1`):** Đưa lại 13 khoá bị sót ở đầu file `vi.js` (bao gồm `Add Domain`, `Domain settings`, `Search domain, alias, or path`, `File path`, `Path:`, `Root`, `Shortcut`...) vào `tools/i18n/vi_part17.py`, bổ sung 8 khoá còn thiếu ở nhóm UI Redesign/SSL vào `vi_part18.py`, và sửa `tools/i18n/gen_vi.py` sắp xếp các part theo thứ tự số.
+- **Unit Test thực thi bằng Vitest & kiểm tra độ phủ i18n (`N2`):** Tách logic thuần sang `frontend/src/utils/uiGuards.js` và `otpSlots.js`, bổ sung Vitest (`npm test`) chạy tự động trên GitHub Actions CI (8/8 test gọi mã thực + kiểm tra 100% độ phủ `t()` cho Redesign/Login/SFTP/SSL & 11 khoá N1), gỡ toàn bộ test grep chuỗi trong `tests/test_release_round23_regressions.py`.
+- **Hỗ trợ tự điền mã 2FA OTP (`N5`):** Gỡ `maxLength={1}` trên 6 ô OTP ở `LoginView.jsx` để bàn phím iOS (`one-time-code`) và trình quản lý mật khẩu tự điền đủ 6 chữ số mà vẫn sửa từng ô giữa chính xác.
+- **Đồng nhất chân hộp thoại (`N4`) & cập nhật tài liệu (`N3`):** Gỡ luật `.modal-card > .modal-actions` xung đột độ ưu tiên trong `brand.css`, chuyển các modal ở `Mail.jsx`, `Backups.jsx`, `Databases.jsx` sang `.modal-footer`, và bổ sung đầy đủ PR #46/#47 cùng ngày phát hành thực tế cho mục `v1.0.16`.
+
+### 🎨 Tinh chỉnh Giao diện Laravel Manager & SSL Certificates
+- **Laravel Manager (`LaravelManager.jsx`, `ui.css`):** Sửa lỗi toàn cục `input[type="checkbox"]` thiếu `width: auto` làm checkbox trôi giữa dòng; thiết kế lại tab **Bảo mật & Gia cố Laravel** thành danh sách thống nhất (`.lv-sec-list` / `.lv-sec-row`) với checkbox `16×16` sát lề trái, tiêu đề/mô tả trải rộng rõ ràng; làm gọn sub-tab dạng underline và lưới tổng quan 2 cột responsive.
+- **SSL Certificates (`Ssl.jsx`, `ui.css`):** Gỡ hoàn toàn các đường viền lồng nhau bằng cách gộp tiêu đề + dropdown chọn website (`.ssl-manage-head`), chuyển hộp trạng thái thành dải ngang không viền (`.ssl-status-strip`), chuyển thanh chế độ SSL sang underline tab bar phẳng, và chuyển bảng `All websites` sang danh sách phân tách bằng đường kẻ mảnh.
+
+---
+
 ## [v1.0.16] — 2026-12-09
 
 Bản vá tổng thể xử lý 100% các phát hiện của **Thẩm định Độc lập Lần 23** cùng các tinh chỉnh giao diện Đăng nhập & SFTP ([PR #45](https://github.com/shostwp-byte/spanel/pull/45), [PR #46](https://github.com/shostwp-byte/spanel/pull/46), [PR #47](https://github.com/shostwp-byte/spanel/pull/47), cắt tag chuẩn trên `main` sau khi merge):
