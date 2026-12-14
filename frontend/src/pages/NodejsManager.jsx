@@ -1,10 +1,6 @@
 import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { createPortal } from 'react-dom';
-import {
-  PERMISSIONS_UI_ITEMS,
-  parsePermissionsPolicy,
-  buildPermissionsPolicy,
-} from '../utils/permissionsPolicy.js';
+import { PermissionsPolicyPanel } from '../components/PermissionsPolicyPanel.jsx';
 import {
   RefreshCw,
   Plus,
@@ -1653,117 +1649,13 @@ export function NodejsManagerPage({
               })}
             </div>
 
-            {(() => {
-              const currentDraftPolicy =
-                permissionsDrafts[inst.id] !== undefined
-                  ? permissionsDrafts[inst.id]
-                  : inst.permissions_policy || '';
-              const parsedPP = parsePermissionsPolicy(currentDraftPolicy);
-              const ppBusy = !!busyMap[`pp_${inst.id}`] || Boolean(inst.active_operation?.active);
-              const hasExplicitPP = Boolean((inst.permissions_policy || '').trim());
-              return (
-                <div
-                  style={{
-                    padding: '14px 16px',
-                    borderRadius: '10px',
-                    background: 'var(--surface-alt)',
-                    border: '1px solid var(--border)',
-                    display: 'grid',
-                    gap: '12px',
-                  }}
-                >
-                  <div
-                    style={{
-                      display: 'flex',
-                      flexWrap: 'wrap',
-                      alignItems: 'center',
-                      justifyContent: 'space-between',
-                      gap: '10px',
-                    }}
-                  >
-                    <div>
-                      <div style={{ fontWeight: 700, fontSize: '13.5px' }}>
-                        Quyền trình duyệt (HTTP Permissions-Policy — Microphone / Camera / Geolocation)
-                      </div>
-                      <div className="hint" style={{ fontSize: '12px', marginTop: '2px' }}>
-                        {hasExplicitPP
-                          ? 'Đang áp dụng cấu hình cố định từ SPanel trên Nginx (giữ nguyên các chính sách bảo mật còn lại và chỉ xuất 1 header duy nhất).'
-                          : 'Mặc định thông minh: Nginx tự động gộp Permissions-Policy do Next.js / Node.js trả về (ví dụ microphone=(self)) với chính sách bảo mật mặc định (), không gửi 2 header xung đột.'}
-                      </div>
-                    </div>
-                    <span className={`badge ${hasExplicitPP ? 'info' : 'ok'}`} style={{ fontSize: '11px' }}>
-                      {hasExplicitPP ? 'Ghi đè thủ công' : 'Tự động gộp từ App'}
-                    </span>
-                  </div>
-
-                  <div
-                    style={{
-                      display: 'grid',
-                      gridTemplateColumns: 'repeat(auto-fit, minmax(190px, 1fr))',
-                      gap: '10px',
-                    }}
-                  >
-                    {PERMISSIONS_UI_ITEMS.slice(0, 4).map(item => {
-                      const curVal = parsedPP[item.key] || '()';
-                      const opts = ['()', '(self)', '*'];
-                      if (!opts.includes(curVal)) opts.push(curVal);
-                      return (
-                        <label key={item.key} style={{ display: 'grid', gap: '4px', fontSize: '12px' }}>
-                          <span style={{ fontWeight: 600 }}>{item.label}</span>
-                          <select
-                            value={curVal}
-                            disabled={ppBusy}
-                            onChange={e => {
-                              const nextMap = { ...parsedPP, [item.key]: e.target.value };
-                              setPermissionsDrafts(prev => ({
-                                ...prev,
-                                [inst.id]: buildPermissionsPolicy(nextMap),
-                              }));
-                            }}
-                          >
-                            {opts.map(opt => (
-                              <option key={opt} value={opt}>
-                                {opt === '()'
-                                  ? 'Chặn hoàn toàn ()'
-                                  : opt === '(self)'
-                                    ? 'Cho phép cùng nguồn (self)'
-                                    : opt === '*'
-                                      ? 'Cho phép mọi nguồn (*)'
-                                      : opt}
-                              </option>
-                            ))}
-                          </select>
-                          <span className="hint" style={{ fontSize: '11px' }}>
-                            {item.hint}
-                          </span>
-                        </label>
-                      );
-                    })}
-                  </div>
-
-                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', alignItems: 'center' }}>
-                    <button
-                      type="button"
-                      className="mini"
-                      disabled={ppBusy}
-                      onClick={() => handlePermissionsPolicySave(inst)}
-                    >
-                      <ShieldCheck size={13} />
-                      <span>{ppBusy ? 'Đang áp dụng...' : 'Lưu quyền trình duyệt'}</span>
-                    </button>
-                    <button
-                      type="button"
-                      className="secondary-light mini"
-                      disabled={ppBusy || (!hasExplicitPP && !currentDraftPolicy)}
-                      onClick={() => handlePermissionsPolicySave(inst, '')}
-                    >
-                      <RotateCcw size={13} />
-                      <span>Mặc định (Tự động theo App)</span>
-                    </button>
-                  </div>
-                </div>
-              );
-            })()}
+            <PermissionsPolicyPanel
+              value={inst.permissions_policy || ''}
+              domain={inst.domain}
+              appKindLabel="Node.js / Next.js"
+              busy={!!busyMap[`pp_${inst.id}`] || Boolean(inst.active_operation?.active)}
+              onSave={nextPolicy => handlePermissionsPolicySave(inst, nextPolicy)}
+            />
           </div>
         )}
 

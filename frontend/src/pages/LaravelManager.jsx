@@ -51,6 +51,7 @@ import {
 } from 'lucide-react';
 import { useAppContext } from '../contexts/AppContext.jsx';
 import { PasswordField, CopyPasswordButton } from '../components/PasswordField.jsx';
+import { PermissionsPolicyPanel } from '../components/PermissionsPolicyPanel.jsx';
 import { t } from '../i18n.js';
 
 function LaravelBrandIcon({ size = 18 }) {
@@ -758,6 +759,35 @@ export function LaravelManagerPage({
       if (res) {
         setNotice(res.message || 'Đã cập nhật bảo mật Laravel.');
         if (res.instance) updateSingleInstance(res.instance);
+      }
+    } finally {
+      markBusy(key, false);
+    }
+  }
+
+  async function handlePermissionsPolicySave(inst, nextPolicy) {
+    const key = `pp-${inst.id}`;
+    const targetSiteId = inst.website_id || inst.id;
+    markBusy(key, true);
+    try {
+      const res = await request(
+        `/websites/${targetSiteId}/permissions-policy`,
+        {
+          method: 'PATCH',
+          body: JSON.stringify({ permissions_policy: String(nextPolicy || '').trim() }),
+        },
+        t('Updating Permissions-Policy and reloading Nginx...')
+      );
+      if (res) {
+        updateSingleInstance({
+          ...inst,
+          permissions_policy: res.permissions_policy || '',
+        });
+        setNotice(
+          res.permissions_policy
+            ? `Đã cập nhật HTTP Permissions-Policy trên Nginx cho ${inst.domain}.`
+            : `Đã khôi phục Permissions-Policy mặc định (tự động gộp theo Laravel) cho ${inst.domain}.`
+        );
       }
     } finally {
       markBusy(key, false);
@@ -2411,6 +2441,14 @@ export function LaravelManagerPage({
                     </label>
                   ))}
                 </div>
+
+                <PermissionsPolicyPanel
+                  value={inst.permissions_policy || ''}
+                  domain={inst.domain}
+                  appKindLabel="Laravel"
+                  busy={isBusy(`pp-${inst.id}`)}
+                  onSave={nextPolicy => handlePermissionsPolicySave(inst, nextPolicy)}
+                />
               </div>
             )}
           </div>
