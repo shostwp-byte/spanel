@@ -4,9 +4,9 @@ Mọi thay đổi, bản vá bảo mật, tối ưu hiệu năng và tính năng
 
 ---
 
-## [v1.0.16] — 2026-12-07
+## [v1.0.16] — 2026-12-09
 
-Bản vá tổng thể xử lý 100% các phát hiện của **Thẩm định Độc lập Lần 23** ([PR #45](https://github.com/shostwp-byte/spanel/pull/45), cắt tag chuẩn trên `main` sau khi merge):
+Bản vá tổng thể xử lý 100% các phát hiện của **Thẩm định Độc lập Lần 23** cùng các tinh chỉnh giao diện Đăng nhập & SFTP ([PR #45](https://github.com/shostwp-byte/spanel/pull/45), [PR #46](https://github.com/shostwp-byte/spanel/pull/46), [PR #47](https://github.com/shostwp-byte/spanel/pull/47), cắt tag chuẩn trên `main` sau khi merge):
 
 ### 🛠️ Sửa lỗi P2 & Ổn định Nghiệp vụ
 - **Lọc tài khoản tạm ngưng (`F1`):** Sửa bộ lọc `Suspended Only` / `/suspend` và `Active Only` trong `Users.jsx` kiểm tra đúng trường `u.is_active` (`false`/`true`) khớp schema `UserOut`.
@@ -17,7 +17,9 @@ Bản vá tổng thể xử lý 100% các phát hiện của **Thẩm định Đ
 - **Tách bạch & ghi audit `PATCH /websites/{id}` đổi chủ (`U2`):** Từ chối yêu cầu `PATCH` trộn `owner_id` với trường khác (HTTP 400 trước khi mutate) và bật `emit_audit=True` để ghi nhận đầy đủ `transfer_website_owner` kèm `new_owner=<username>`.
 - **Cô lập tuỳ chọn khi Impersonate & bảo toàn lựa chọn ở trang đăng nhập (`F3`):** Bỏ `GET/PATCH /users/me/preferences` khi `currentUser.impersonated` là `true`; giữ nguyên `theme`/`lang` người dùng vừa đổi trên `LoginView` khi đăng nhập.
 - **Drawer di động bỏ qua trạng thái thu gọn Desktop (`F4`):** `SidebarShell` bỏ qua `sidebarCollapsed` khi `drawerOpen` đang bật, đảm bảo nhóm menu xổ bình thường và không ghi đè tuỳ chọn thu gọn Desktop.
-- **Hoàn thiện 2FA OTP, Toast đăng nhập, Bàn phím Ghim, i18n & Menu Reseller (`F5`–`F9`):** Ô OTP 2FA dùng `maxLength={1}` và mảng cố định 6 vị trí `otpSlots`; tắt error toast trùng lặp trên `LoginView`; sửa `onKeyDown` thẻ chức năng bỏ qua nút Ghim con; đưa toàn bộ chuỗi tiếng Việt thêm tay vào `tools/i18n/vi_part17.py` + `vi_part18.py` và tái sinh `frontend/src/locales/vi.js` qua `gen_vi.py`; khôi phục lối vào `Suspend / Unsuspend` cho Reseller.
+- **Hoàn thiện 2FA OTP, Toast đăng nhập, Bàn phím Ghim, i18n & Menu Reseller (`F5`–`F9`):** Ô OTP 2FA dùng mảng cố định 6 vị trí `otpSlots`; tắt error toast trùng lặp trên `LoginView`; sửa `onKeyDown` thẻ chức năng bỏ qua nút Ghim con; đưa toàn bộ chuỗi tiếng Việt thêm tay vào `tools/i18n/vi_part17.py` + `vi_part18.py` và tái sinh `frontend/src/locales/vi.js` qua `gen_vi.py`; khôi phục lối vào `Suspend / Unsuspend` cho Reseller.
+- **Tối giản Trang Đăng nhập ([PR #46](https://github.com/shostwp-byte/spanel/pull/46)):** Gỡ bỏ nhãn `hostname:port • TLS / HTTPS`, chuỗi `hostname:port` góc dưới trái cột Brand, nhãn `SSL Encrypted Connection` và thanh footer trùng lặp dưới cột Form.
+- **Hoàn thiện hộp thoại đặt mật khẩu SFTP ([PR #47](https://github.com/shostwp-byte/spanel/pull/47)):** Chuẩn hóa modal `Set SFTP password` / `Reset SFTP password` sang `.modal-card.modal-sm`, `.modal-footer`, nút đóng `.icon-button`, hỗ trợ bật/tắt ẩn mật khẩu cho `Current password` & đóng nhanh bằng `Escape`, đồng thời mở rộng quy tắc `.modal-actions` / `.modal-header h3` toàn cục trong `ui.css`.
 
 ---
 
