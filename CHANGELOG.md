@@ -4,6 +4,17 @@ Mọi thay đổi, bản vá bảo mật, tối ưu hiệu năng và tính năng
 
 ---
 
+## [v1.0.19] — 2026-12-14
+
+Bản phát hành áp dụng tổng thể chính sách bảo mật trình duyệt **HTTP `Permissions-Policy`** cho mọi loại hình ứng dụng (**WordPress, Laravel, Node.js, Docker**) ([PR #50](https://github.com/shostwp-byte/spanel/pull/50), cắt tag chuẩn trên `main` sau khi merge):
+
+### 🛡️ Đồng bộ `Permissions-Policy` toàn hệ thống (WordPress · Laravel · Node.js · Docker)
+- **Tầng Nginx upstream-aware cho cả FastCGI & Proxy (`wordpress.conf.j2`, `php.conf.j2`, `nginx.py`, `installer/update.sh`):** Mở rộng cơ chế tự động gộp `$spanel_pp_camera, $spanel_pp_microphone, $spanel_pp_geolocation, ...` sang toàn bộ website **WordPress** và **Laravel/PHP** (tương đương Node.js/Docker), tự động gộp header ứng dụng/plugin trả về mà không sinh 2 header xung đột, và tự nâng cấp các vhost FastCGI hiện có khi chạy `update.sh`.
+- **Bảo toàn qua Backup Restore & API (`backup.py`, `wordpress_manager.py`, `laravel_manager.py`):** Giữ nguyên `permissions_policy` khi khôi phục sao lưu và trả đầy đủ cấu hình trên API của WordPress Manager / Laravel Manager.
+- **Giao diện quản trị dùng chung (`PermissionsPolicyPanel.jsx`):** Tích hợp trực tiếp bảng cấu hình quyền trình duyệt (`Camera`, `Microphone`, `Geolocation`, `Payment`, `Display Capture`, `Fullscreen`, cùng nhóm mở rộng `Autoplay`, `USB`, `Bluetooth` + xem trước header thực tế) vào **WordPress Manager**, **Laravel Manager**, **Node.js Manager** và **Docker / Applications**.
+
+---
+
 ## [v1.0.18] — 2026-12-14
 
 Bản phát hành tái cấu trúc toàn diện trang **SSL Certificates** theo chuẩn giao diện phẳng của trang **Domains** ([PR #49](https://github.com/shostwp-byte/spanel/pull/49), cắt tag chuẩn trên `main` sau khi merge):
