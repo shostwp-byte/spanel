@@ -48,7 +48,11 @@ server {
     add_header X-XSS-Protection "1; mode=block" always;
     add_header Strict-Transport-Security "max-age=31536000; includeSubDomains" always;
 {% if not custom_sets_permissions_policy %}
-    add_header Permissions-Policy '{{ permissions_policy if permissions_policy else "camera=(), microphone=(), geolocation=(), payment=(), usb=(), bluetooth=(), magnetometer=(), gyroscope=(), accelerometer=()" }}' always;
+{% if permissions_policy %}
+    add_header Permissions-Policy '{{ permissions_policy }}' always;
+{% else %}
+    add_header Permissions-Policy "$spanel_pp_camera, $spanel_pp_microphone, $spanel_pp_geolocation, $spanel_pp_payment, $spanel_pp_usb, $spanel_pp_bluetooth, $spanel_pp_magnetometer, $spanel_pp_gyroscope, $spanel_pp_accelerometer" always;
+{% endif %}
 {% endif %}
 
     autoindex off;

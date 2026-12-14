@@ -1728,6 +1728,7 @@ def restore_user_backup(
                         document_root=document_root,
                         rewrite_mode=nginx_rewrite_mode,
                         aliases=backup_aliases,
+                        permissions_policy=getattr(website, "permissions_policy", None) or "",
                     )
                     if not website.http_flood_enabled:
                         result = nginx.sync_http_flood_zones(db.query(Website).all())

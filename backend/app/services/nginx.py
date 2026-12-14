@@ -1910,7 +1910,7 @@ def _sync_server_permissions_policy_header(
     safe_pp = normalize_permissions_policy(permissions_policy)
     if safe_pp:
         header_line = f"    add_header Permissions-Policy '{safe_pp}' always;\n"
-    elif "# SPANEL PROXY BEGIN" in content:
+    elif "# SPANEL PROXY BEGIN" in content or "fastcgi_pass " in content:
         header_line = f'    add_header Permissions-Policy "{PROXY_DYNAMIC_PERMISSIONS_POLICY}" always;\n'
     else:
         header_line = f'    add_header Permissions-Policy "{DEFAULT_PERMISSIONS_POLICY}" always;\n'
