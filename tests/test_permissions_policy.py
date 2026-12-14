@@ -369,3 +369,150 @@ def test_api_permissions_policy_persistence_and_tenant_isolation(tmp_path, monke
         assert r_reset.status_code == 200, r_reset.text
         assert r_reset.json()["permissions_policy"] == ""
         assert written_vhosts[-1][1]["permissions_policy"] == ""
+
+
+def test_universal_permissions_policy_for_wordpress_laravel_and_docker(tmp_path):
+    """WordPress, Laravel (PHP), Node.js and Docker (application) vhosts MUST all:
+    1. Emit dynamic upstream-aware `$spanel_pp_*` headers by default (so app-declared
+       headers from WP plugins, Laravel middleware, Node.js, or Docker containers
+       merge cleanly without duplicates).
+    2. Hide raw upstream Permissions-Policy via `fastcgi_hide_header` or `proxy_hide_header`.
+    3. Emit a single explicit merged header when overridden via SPanel UI/API.
+    4. Restore the dynamic header when a custom server-scope Permissions-Policy is removed.
+    """
+    site_root = tmp_path / "universal.example.com"
+    site_root.mkdir(parents=True)
+
+    with patch.object(nginx.site_users, "is_site_root_for_domain", return_value=True):
+        # WordPress default -> dynamic $spanel_pp_* + fastcgi_hide_header
+        wp_default = nginx.render_vhost(
+            domain="wp.example.com",
+            root_path=str(site_root),
+            app_type="wordpress",
+            php_version="8.4",
+        )
+        assert "fastcgi_hide_header Permissions-Policy;" in wp_default
+        assert wp_default.count("add_header Permissions-Policy ") == 1
+        for feat in nginx.DEFAULT_PERMISSIONS_POLICY_FEATURES:
+            assert f"$spanel_pp_{feat}" in wp_default
+
+        # Laravel (PHP + laravel rewrite_mode) default -> dynamic $spanel_pp_* + fastcgi_hide_header
+        laravel_default = nginx.render_vhost(
+            domain="laravel.example.com",
+            root_path=str(site_root),
+            app_type="php",
+            php_version="8.4",
+            document_root="public_html/public",
+            rewrite_mode="laravel",
+        )
+        assert "fastcgi_hide_header Permissions-Policy;" in laravel_default
+        assert laravel_default.count("add_header Permissions-Policy ") == 1
+        for feat in nginx.DEFAULT_PERMISSIONS_POLICY_FEATURES:
+            assert f"$spanel_pp_{feat}" in laravel_default
+
+        # Docker / Application default -> dynamic $spanel_pp_* + proxy_hide_header
+        docker_default = nginx.render_vhost(
+            domain="docker.example.com",
+            root_path=str(site_root),
+            app_type="application",
+            app_port=21500,
+        )
+        assert "proxy_hide_header Permissions-Policy;" in docker_default
+        assert docker_default.count("add_header Permissions-Policy ") == 1
+        for feat in nginx.DEFAULT_PERMISSIONS_POLICY_FEATURES:
+            assert f"$spanel_pp_{feat}" in docker_default
+
+        # Explicit override on WordPress, Laravel, and Docker emits one merged header
+        for app_t, extra in (
+            ("wordpress", {"php_version": "8.4"}),
+            ("php", {"php_version": "8.4", "document_root": "public_html/public", "rewrite_mode": "laravel"}),
+            ("application", {"app_port": 21500}),
+        ):
+            overridden = nginx.render_vhost(
+                domain="override.example.com",
+                root_path=str(site_root),
+                app_type=app_t,
+                permissions_policy="camera=(self), microphone=(self), geolocation=(self)",
+                **extra,
+            )
+            assert overridden.count("add_header Permissions-Policy ") == 1
+            assert "camera=(self), microphone=(self), geolocation=(self)" in overridden
+            assert "$spanel_pp_camera" not in overridden
+
+        # _sync_server_permissions_policy_header restores dynamic $spanel_pp_* for FastCGI vhosts too
+        stripped = nginx._sync_server_permissions_policy_header(wp_default, custom_sets_pp=True)
+        assert "add_header Permissions-Policy " not in stripped
+        restored = nginx._sync_server_permissions_policy_header(stripped, custom_sets_pp=False, permissions_policy="")
+        assert "$spanel_pp_camera" in restored
+        assert "$spanel_pp_microphone" in restored
+        assert "$spanel_pp_geolocation" in restored
+
+
+def test_patch_permissions_policy_api_persists_across_wordpress_laravel_and_docker(tmp_path):
+    """PATCH /api/websites/{id}/permissions-policy updates & resets WordPress, Laravel, and Docker sites."""
+    engine = create_engine(
+        "sqlite://",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+    Base.metadata.create_all(bind=engine)
+    SessionLocal = sessionmaker(autocommit=False, autoflush=False, expire_on_commit=False, bind=engine)
+
+    with SessionLocal() as db:
+        owner = User(username="polyuser", email="poly@example.com", hashed_password="x", role="end_user")
+        db.add(owner)
+        db.commit()
+        db.refresh(owner)
+
+        sites = []
+        for dom, app_t, doc_root, rw in (
+            ("wp-app.example.com", "wordpress", "public_html", "front_controller"),
+            ("laravel-app.example.com", "php", "public_html/public", "laravel"),
+            ("docker-app.example.com", "application", "public_html", "none"),
+        ):
+            root = tmp_path / dom
+            root.mkdir(parents=True)
+            s = Website(
+                domain=dom,
+                root_path=str(root),
+                linux_user="polyuser",
+                owner_id=owner.id,
+                app_type=app_t,
+                php_version="8.4",
+                document_root=doc_root,
+                nginx_rewrite_mode=rw,
+            )
+            db.add(s)
+            sites.append(s)
+        db.commit()
+        for s in sites:
+            db.refresh(s)
+        site_ids = [(s.id, s.domain) for s in sites]
+        owner_ref = owner
+
+    client = _build_client(SessionLocal, {"user": owner_ref})
+    rewrites = []
+
+    with patch.object(nginx, "rewrite_vhost", side_effect=lambda d, r, **kw: (rewrites.append((d, kw)) or f"/etc/nginx/{d}.conf")):
+        for sid, dom in site_ids:
+            r = client.patch(
+                f"/api/websites/{sid}/permissions-policy",
+                json={"permissions_policy": "camera=(self), microphone=(self), geolocation=(self)"},
+            )
+            assert r.status_code == 200, r.text
+            pp = r.json()["permissions_policy"]
+            assert "camera=(self)" in pp
+            assert "microphone=(self)" in pp
+            assert "geolocation=(self)" in pp
+            assert "payment=()" in pp
+            assert rewrites[-1][0] == dom
+            assert rewrites[-1][1]["permissions_policy"] == pp
+
+            r_reset = client.patch(
+                f"/api/websites/{sid}/permissions-policy",
+                json={"permissions_policy": ""},
+            )
+            assert r_reset.status_code == 200, r_reset.text
+            assert r_reset.json()["permissions_policy"] == ""
+            assert rewrites[-1][1]["permissions_policy"] == ""
+
