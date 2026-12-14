@@ -4,6 +4,16 @@ Mọi thay đổi, bản vá bảo mật, tối ưu hiệu năng và tính năng
 
 ---
 
+## [v1.0.18] — 2026-12-14
+
+Bản phát hành tái cấu trúc toàn diện trang **SSL Certificates** theo chuẩn giao diện phẳng của trang **Domains** ([PR #49](https://github.com/shostwp-byte/spanel/pull/49), cắt tag chuẩn trên `main` sau khi merge):
+
+### 🎨 Giao diện SSL Certificates đồng bộ trang Domains
+- **Gỡ hoàn toàn khung lồng nhau (`Ssl.jsx`, `ui.css`):** Thay 2 thẻ `.section` chồng nhau và hộp `.table` lồng viền bằng bố cục 3 phần chuẩn của trang `Domains`: thanh Breadcrumb + pill chọn tên miền trên cùng (`.ssl-top-bar`), tiêu đề + nút `Install / Renew SSL` đặt trực tiếp trên canvas (`.ssl-page-header`), và một thẻ thống nhất duy nhất (`.ssl-unified-card`).
+- **Thanh tìm kiếm, chế độ SSL phẳng & bảng HTML gọn nhẹ:** Gộp thông tin tên miền đang chọn + tỷ lệ bảo mật + tìm kiếm/làm mới vào một toolbar đầu thẻ, giữ underline tab bar cho 4 chế độ (`Let's Encrypt`, `Manual`, `Wildcard (Cloudflare)`, `Use existing`), và hiển thị danh sách website bằng bảng HTML phẳng (`.ssl-domains-table`) phân tách bằng đường kẻ mảnh.
+
+---
+
 ## [v1.0.17] — 2026-12-14
 
 Bản phát hành xử lý toàn bộ 5 phát hiện của **Thẩm định Độc lập Lần 24 (N1–N5)** cùng đợt tinh chỉnh bố cục **Laravel Manager** và **SSL Certificates** ([PR #48](https://github.com/shostwp-byte/spanel/pull/48), cắt tag chuẩn trên `main` sau khi merge):
