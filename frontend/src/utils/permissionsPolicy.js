@@ -10,13 +10,29 @@ export const CORE_PERMISSIONS_FEATURES = [
   'accelerometer',
 ];
 
+export const DEFAULT_PERMISSIONS_POLICY_STRING = CORE_PERMISSIONS_FEATURES.map(
+  feat => `${feat}=()`
+).join(', ');
+
 export const PERMISSIONS_UI_ITEMS = [
+  { key: 'camera', label: 'Camera', hint: 'Video Call / Quét QR / Chụp ảnh' },
   { key: 'microphone', label: 'Microphone', hint: 'WebRTC / Voice / Ghi âm' },
-  { key: 'camera', label: 'Camera', hint: 'Video Call / Quét QR' },
   { key: 'geolocation', label: 'Geolocation', hint: 'Định vị vị trí trình duyệt' },
+  { key: 'payment', label: 'Payment', hint: 'API Thanh toán trình duyệt' },
   { key: 'display-capture', label: 'Display Capture', hint: 'Chia sẻ màn hình (Screen Share)' },
-  { key: 'autoplay', label: 'Autoplay', hint: 'Tự động phát Media' },
-  { key: 'fullscreen', label: 'Fullscreen', hint: 'Toàn màn hình' },
+  { key: 'fullscreen', label: 'Fullscreen', hint: 'Toàn màn hình (Video / Embed)' },
+  { key: 'autoplay', label: 'Autoplay', hint: 'Tự động phát Audio / Video' },
+  { key: 'usb', label: 'USB', hint: 'Thiết bị ngoại vi WebUSB' },
+  { key: 'bluetooth', label: 'Bluetooth', hint: 'Thiết bị Web Bluetooth' },
+];
+
+export const PRIMARY_PERMISSIONS_KEYS = [
+  'camera',
+  'microphone',
+  'geolocation',
+  'payment',
+  'display-capture',
+  'fullscreen',
 ];
 
 export function parsePermissionsPolicy(policyStr = '') {
@@ -57,4 +73,15 @@ export function buildPermissionsPolicy(directivesMap = {}) {
   return [...CORE_PERMISSIONS_FEATURES, ...extras]
     .map(k => `${k}=${merged[k]}`)
     .join(', ');
+}
+
+export function isDefaultPermissionsPolicy(policyStr = '') {
+  const text = String(policyStr || '').trim();
+  if (!text) return true;
+  return buildPermissionsPolicy(parsePermissionsPolicy(text)) === DEFAULT_PERMISSIONS_POLICY_STRING;
+}
+
+export function countAllowedPermissions(policyStr = '') {
+  const parsed = parsePermissionsPolicy(policyStr);
+  return Object.values(parsed).filter(val => val && val !== '()').length;
 }

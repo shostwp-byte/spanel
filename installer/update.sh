@@ -733,7 +733,7 @@ from pathlib import Path
 
 roots = [Path("/etc/nginx/sites-available"), Path("/etc/nginx/sites-enabled")]
 default_line_re = re.compile(
-    r'([ \t]*)add_header\s+Permissions-Policy\s+"camera=\(\),\s*microphone=\(\),\s*geolocation=\(\),\s*payment=\(\),\s*usb=\(\),\s*bluetooth=\(\),\s*magnetometer=\(\),\s*gyroscope=\(\),\s*accelerometer=\(\)"\s+always;'
+    r'''([ \t]*)add_header\s+Permissions-Policy\s+["']camera=\(\),\s*microphone=\(\),\s*geolocation=\(\),\s*payment=\(\),\s*usb=\(\),\s*bluetooth=\(\),\s*magnetometer=\(\),\s*gyroscope=\(\),\s*accelerometer=\(\)["']\s+always;'''
 )
 dynamic_val = (
     "$spanel_pp_camera, $spanel_pp_microphone, $spanel_pp_geolocation, "
@@ -765,12 +765,18 @@ for root in roots:
                     rf'\1add_header Permissions-Policy "{dynamic_val}" always;',
                     new_text,
                 )
-        elif "fastcgi_pass unix:" in new_text and "fastcgi_hide_header Permissions-Policy;" not in new_text:
-            new_text = new_text.replace(
-                '        fastcgi_param HTTP_PROXY "";',
-                '        fastcgi_param HTTP_PROXY "";\n        fastcgi_hide_header Permissions-Policy;',
-                1,
-            )
+        elif "fastcgi_pass unix:" in new_text:
+            if "fastcgi_hide_header Permissions-Policy;" not in new_text:
+                new_text = new_text.replace(
+                    '        fastcgi_param HTTP_PROXY "";',
+                    '        fastcgi_param HTTP_PROXY "";\n        fastcgi_hide_header Permissions-Policy;',
+                    1,
+                )
+            if "$spanel_pp_microphone" not in new_text:
+                new_text = default_line_re.sub(
+                    rf'\1add_header Permissions-Policy "{dynamic_val}" always;',
+                    new_text,
+                )
 
         if new_text != text:
             path.write_text(new_text, encoding="utf-8")

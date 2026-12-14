@@ -1809,6 +1809,7 @@ def _build_instance_summary(
         "security_passed": passed_count,
         "security_total": len(sec_checks),
         "security_checks": sec_checks,
+        "permissions_policy": getattr(site, "permissions_policy", None) or "",
         "installed_at": saved.get("installed_at")
         or (site.created_at.isoformat() if getattr(site, "created_at", None) else None),
     }

@@ -1,13 +1,14 @@
 import React, { useState, useEffect } from 'react';
 import { Archive, ArchiveRestore, ArrowLeft, Ban, Bot, Boxes, Check, ChevronDown, Clock, Code2, Copy, Cpu, Database, Dices, ExternalLink, Eye, FileText, FolderOpen, Globe, HardDrive, Home, Image, KeyRound, Lock, LogIn, LogOut, MemoryStick, Menu, Moon, MoveRight, Network, Pencil, Save, Search, Server, Settings as SettingsIcon, Shield, Sun, Trash2, TerminalIcon, Users, X, RefreshCw, Plus, Download, Upload, Play, Square, RotateCcw, AlertCircle, Activity, BrickWall, Bug, LockKeyhole, PackageOpen, ScrollText, ShieldAlert, CheckCircle, Zap, Bell, Mail, Send, Cloud, Inbox, Forward, ShieldCheck } from 'lucide-react';
 import { EmptyState } from '../components/EmptyState.jsx';
+import { PermissionsPolicyPanel } from '../components/PermissionsPolicyPanel.jsx';
 import { useAppContext } from '../contexts/AppContext.jsx';
 import { t } from '../i18n.js';
 
 export function ApplicationsPage({ request, API, setPage, isReseller, fileAppId, setFileAppId, setFileListPath, EMPTY_SITE_APP_DRAFT, loadSiteApps }) {
   const {
     loading, setLoading, setError, setNotice, siteApps,
-    currentUser, packages, websites,
+    currentUser, packages, websites, refreshAll,
     isAdmin, SITE_APP_KINDS, SITE_APP_KIND_LABELS,
     siteRuntimes, loadSiteRuntimes, composePlan, setComposePlan, composeWebPorts,
     validateCompose, installDockerEngine, pruneDocker, installNodeMajor,
@@ -62,6 +63,9 @@ export function ApplicationsPage({ request, API, setPage, isReseller, fileAppId,
   const [siteAppLog, setSiteAppLog] = useState(null);
   const [siteAppEdit, setSiteAppEdit] = useState(null);
   const [siteAppEditPlan, setSiteAppEditPlan] = useState(null);
+  const [siteAppPpOpenId, setSiteAppPpOpenId] = useState(null);
+  const [siteAppPpSiteIds, setSiteAppPpSiteIds] = useState({});
+  const [siteAppPpSaving, setSiteAppPpSaving] = useState(false);
 
   useEffect(() => { loadSiteApps(); loadSiteRuntimes(); }, []);
   useEffect(() => {
@@ -221,6 +225,31 @@ export function ApplicationsPage({ request, API, setPage, isReseller, fileAppId,
     if (data) {
       setNotice(`Deleted ${app.name}.`);
       await loadSiteApps();
+    }
+  }
+
+  async function saveAppPermissionsPolicy(site, app, nextPolicy) {
+    if (!site?.id) return;
+    setSiteAppPpSaving(true);
+    try {
+      const data = await request(
+        `/websites/${site.id}/permissions-policy`,
+        {
+          method: 'PATCH',
+          body: JSON.stringify({ permissions_policy: String(nextPolicy || '').trim() }),
+        },
+        t('Updating Permissions-Policy and reloading Nginx...')
+      );
+      if (data) {
+        setNotice(
+          data.permissions_policy
+            ? `Đã cập nhật HTTP Permissions-Policy trên Nginx cho ${site.domain}.`
+            : `Đã khôi phục Permissions-Policy mặc định (tự động gộp theo ${SITE_APP_KIND_LABELS[app.kind] || app.kind}) cho ${site.domain}.`
+        );
+        if (refreshAll) await refreshAll();
+      }
+    } finally {
+      setSiteAppPpSaving(false);
     }
   }
 
@@ -502,6 +531,14 @@ export function ApplicationsPage({ request, API, setPage, isReseller, fileAppId,
               </div>
               <div className="site-app-buttons">
                 <button className="mini secondary-light" disabled={!!loading} onClick={() => openSiteAppEdit(app)}><Pencil size={13}/> {app.kind === 'compose' ? 'Compose' : 'Environment'}</button>
+                <button
+                  type="button"
+                  className={`mini ${siteAppPpOpenId === app.id ? '' : 'secondary-light'}`}
+                  disabled={!!loading}
+                  onClick={() => setSiteAppPpOpenId(prev => (prev === app.id ? null : app.id))}
+                >
+                  <ShieldCheck size={13}/> Permissions-Policy
+                </button>
                 {!isAdmin && !isReseller && <button className="mini secondary-light" disabled={!!loading} onClick={() => openAppFileManager(app)}><FolderOpen size={13}/>{t('Files')}</button>}
                 <button className="mini secondary-light" disabled={!!loading} onClick={() => copyWebhookUrl(app)} title={t('Copy GitHub/GitLab Push Webhook URL')}><Copy size={13}/>{t('Webhook')}</button>
                 <button className="mini secondary-light" disabled={!!loading} onClick={() => gitDeploySiteApp(app)} title={t('Pull latest Git commit & redeploy')}><Download size={13}/>{t('Git Deploy')}</button>
@@ -512,6 +549,49 @@ export function ApplicationsPage({ request, API, setPage, isReseller, fileAppId,
                 <button className="mini danger" disabled={!!loading} onClick={() => deleteSiteApp(app)}><Trash2 size={13}/>{t('Delete')}</button>
               </div>
             </div>
+            {siteAppPpOpenId === app.id && (() => {
+              const linkedSites = (websites || []).filter(
+                w => Number(w.app_id) === Number(app.id) || (app.websites || []).includes(w.domain)
+              );
+              const selectedSiteId = siteAppPpSiteIds[app.id] || linkedSites[0]?.id;
+              const targetSite = linkedSites.find(w => Number(w.id) === Number(selectedSiteId)) || linkedSites[0] || null;
+              return (
+                <div style={{ marginTop: '12px', display: 'grid', gap: '10px' }}>
+                  {linkedSites.length === 0 ? (
+                    <p className="hint" style={{ margin: 0 }}>
+                      Chưa có tên miền nào trỏ về ứng dụng này. Hãy gắn ứng dụng vào một website ở mục <strong>Domains</strong> (chế độ Application) để cấu hình HTTP Permissions-Policy trên Nginx.
+                    </p>
+                  ) : (
+                    <>
+                      {linkedSites.length > 1 && (
+                        <label style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '12.5px' }}>
+                          <span style={{ fontWeight: 600 }}>Tên miền áp dụng:</span>
+                          <select
+                            value={String(targetSite?.id || '')}
+                            onChange={e => setSiteAppPpSiteIds(prev => ({ ...prev, [app.id]: Number(e.target.value) }))}
+                            style={{ width: 'auto', minWidth: '220px', height: '32px', minHeight: '32px' }}
+                          >
+                            {linkedSites.map(w => (
+                              <option key={w.id} value={String(w.id)}>{w.domain}</option>
+                            ))}
+                          </select>
+                        </label>
+                      )}
+                      {targetSite && (
+                        <PermissionsPolicyPanel
+                          value={targetSite.permissions_policy || ''}
+                          domain={targetSite.domain}
+                          appKindLabel={SITE_APP_KIND_LABELS[app.kind] || 'Docker'}
+                          busy={siteAppPpSaving || !!loading}
+                          compact
+                          onSave={nextPolicy => saveAppPermissionsPolicy(targetSite, app, nextPolicy)}
+                        />
+                      )}
+                    </>
+                  )}
+                </div>
+              );
+            })()}
             {siteAppEdit?.id === app.id && <div className="site-app-editor">
               {app.kind === 'compose' ? <>
                 <label className="site-app-env"><span>docker-compose.yml</span>

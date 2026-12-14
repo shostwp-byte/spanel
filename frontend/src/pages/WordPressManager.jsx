@@ -45,6 +45,7 @@ import {
 } from 'lucide-react';
 import { useAppContext, WordPressIcon } from '../contexts/AppContext.jsx';
 import { PasswordField, PasswordResultBox, CopyPasswordButton } from '../components/PasswordField.jsx';
+import { PermissionsPolicyPanel } from '../components/PermissionsPolicyPanel.jsx';
 import { t } from '../i18n.js';
 
 const DEFAULT_MAINTENANCE_TITLE = 'Website đang được bảo trì & nâng cấp';
@@ -875,6 +876,34 @@ export function WordPressManagerPage({ request, websites = [], openWebsiteFileMa
         }
       }
       return res;
+    } finally {
+      setBusyAction('');
+    }
+  }
+
+  async function handlePermissionsPolicySave(inst, nextPolicy) {
+    const targetSiteId = inst.website_id || inst.id;
+    setBusyAction(`pp-${inst.id}`);
+    try {
+      const res = await request(
+        `/websites/${targetSiteId}/permissions-policy`,
+        {
+          method: 'PATCH',
+          body: JSON.stringify({ permissions_policy: String(nextPolicy || '').trim() }),
+        },
+        t('Updating Permissions-Policy and reloading Nginx...')
+      );
+      if (res) {
+        updateSingleInstanceState({
+          ...inst,
+          permissions_policy: res.permissions_policy || '',
+        });
+        setNotice(
+          res.permissions_policy
+            ? `Đã cập nhật HTTP Permissions-Policy trên Nginx cho ${inst.domain}.`
+            : `Đã khôi phục Permissions-Policy mặc định (tự động gộp theo WordPress) cho ${inst.domain}.`
+        );
+      }
     } finally {
       setBusyAction('');
     }
@@ -3049,6 +3078,16 @@ export function WordPressManagerPage({ request, websites = [], openWebsiteFileMa
                                     </div>
                                   );
                                 })}
+                              </div>
+
+                              <div style={{ marginTop: '14px' }}>
+                                <PermissionsPolicyPanel
+                                  value={inst.permissions_policy || ''}
+                                  domain={inst.domain}
+                                  appKindLabel="WordPress"
+                                  busy={busyAction === `pp-${inst.id}`}
+                                  onSave={nextPolicy => handlePermissionsPolicySave(inst, nextPolicy)}
+                                />
                               </div>
                             </div>
                           )}
