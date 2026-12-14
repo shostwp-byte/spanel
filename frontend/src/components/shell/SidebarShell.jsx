@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import { t } from '../../i18n.js';
 import { getNavGroupIcon, getNavItemMeta } from './navMeta.js';
+import { isSidebarEffectivelyCollapsed } from '../../utils/uiGuards.js';
 
 export function SidebarShell({
   navSections,
@@ -41,7 +42,7 @@ export function SidebarShell({
   unimplementedKeys = [],
 }) {
   const filterQuery = (sidebarFilter || '').trim().toLowerCase();
-  const effectivelyCollapsed = Boolean(sidebarCollapsed) && !drawerOpen;
+  const effectivelyCollapsed = isSidebarEffectivelyCollapsed({ sidebarCollapsed, drawerOpen });
   const hasCustomLogo = !!(panelSettings?.logo_url);
   const appName = panelSettings?.app_name || 'SPanel';
   const ticketUrl = (panelSettings?.ticket_url || '').trim();

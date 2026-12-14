@@ -1680,21 +1680,10 @@ export function LaravelManagerPage({
 
         {/* Expanded Body */}
         {isExpanded && (
-          <div style={{ padding: '18px 20px' }}>
+          <div style={{ padding: '16px 20px 20px' }}>
             {/* Sub-Tab Navigation */}
-            <div
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'space-between',
-                flexWrap: 'wrap',
-                gap: '10px',
-                paddingBottom: '14px',
-                marginBottom: '18px',
-                borderBottom: '1px solid var(--border)',
-              }}
-            >
-              <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
+            <div className="lv-subtabs-bar">
+              <div className="lv-subtabs-list">
                 {subTabs.map(tab => {
                   const Icon = tab.icon;
                   const active = activeTab === tab.id;
@@ -1702,23 +1691,10 @@ export function LaravelManagerPage({
                     <button
                       key={tab.id}
                       type="button"
+                      className={`lv-subtab-btn${active ? ' is-active' : ''}`}
                       onClick={() =>
                         setActiveSubTabs(prev => ({ ...prev, [inst.id]: tab.id }))
                       }
-                      style={{
-                        height: '34px',
-                        minHeight: '34px',
-                        padding: '0 14px',
-                        borderRadius: '8px',
-                        fontSize: '12.5px',
-                        fontWeight: active ? 700 : 600,
-                        background: active ? '#0f172a' : 'var(--surface-alt)',
-                        color: active ? '#ffffff' : 'var(--text)',
-                        border: active ? '1px solid #0f172a' : '1px solid var(--border)',
-                        display: 'inline-flex',
-                        alignItems: 'center',
-                        gap: '6px',
-                      }}
                     >
                       <Icon size={14} />
                       <span>{tab.label}</span>
@@ -1727,7 +1703,7 @@ export function LaravelManagerPage({
                 })}
               </div>
 
-              <div style={{ display: 'flex', gap: '8px' }}>
+              <div className="lv-subtabs-actions">
                 <button
                   type="button"
                   className="secondary-light mini"
@@ -1753,49 +1729,32 @@ export function LaravelManagerPage({
 
             {/* Sub-Tab 1: Overview & Artisan */}
             {activeTab === 'overview' && (
-              <div
-                style={{
-                  display: 'grid',
-                  gridTemplateColumns: 'minmax(260px, 320px) minmax(0, 1fr)',
-                  gap: '20px',
-                }}
-              >
+              <div className="lv-overview-grid">
                 {/* Left Column: Project Metadata & Quick Toggles */}
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
-                  <div
-                    style={{
-                      padding: '14px',
-                      borderRadius: '12px',
-                      background: 'var(--surface-alt)',
-                      border: '1px solid var(--border)',
-                      display: 'flex',
-                      flexDirection: 'column',
-                      gap: '8px',
-                      fontSize: '12.5px',
-                    }}
-                  >
-                    <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-                      <span style={{ color: 'var(--text-muted)' }}>Phiên bản Laravel:</span>
+                  <div className="lv-meta-card">
+                    <div className="lv-meta-row">
+                      <span>Phiên bản Laravel</span>
                       <strong>{inst.laravel_version || '11.x'}</strong>
                     </div>
-                    <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-                      <span style={{ color: 'var(--text-muted)' }}>PHP Runtime:</span>
+                    <div className="lv-meta-row">
+                      <span>PHP Runtime</span>
                       <strong>PHP {inst.php_version}-FPM</strong>
                     </div>
-                    <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-                      <span style={{ color: 'var(--text-muted)' }}>Cache / Queue / Session:</span>
+                    <div className="lv-meta-row">
+                      <span>Cache / Queue / Session</span>
                       <strong>
                         {inst.cache_driver} / {inst.queue_connection} / {inst.session_driver}
                       </strong>
                     </div>
-                    <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-                      <span style={{ color: 'var(--text-muted)' }}>Symlink Storage:</span>
+                    <div className="lv-meta-row">
+                      <span>Symlink Storage</span>
                       <strong style={{ color: inst.storage_linked ? '#059669' : '#d97706' }}>
                         {inst.storage_linked ? 'Đã kết nối (/public/storage)' : 'Chưa gắn'}
                       </strong>
                     </div>
-                    <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-                      <span style={{ color: 'var(--text-muted)' }}>Khóa mã hóa APP_KEY:</span>
+                    <div className="lv-meta-row">
+                      <span>Khóa mã hóa APP_KEY</span>
                       <strong style={{ color: inst.app_key_set ? '#059669' : '#dc2626' }}>
                         {inst.app_key_set ? 'Hợp lệ (AES-256-CBC)' : 'Chưa khởi tạo'}
                       </strong>
@@ -2383,30 +2342,22 @@ export function LaravelManagerPage({
             {/* Sub-Tab 4: Security Hardening & Logs */}
             {activeTab === 'security' && (
               <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
-                <div
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'space-between',
-                    flexWrap: 'wrap',
-                    gap: '10px',
-                  }}
-                >
-                  <div>
-                    <h4 style={{ margin: 0, fontSize: '14px', fontWeight: 700 }}>
-                      Danh mục Bảo mật & Gia cố Laravel ({inst.security_passed}/
+                <div className="lv-sec-header">
+                  <div className="lv-sec-header-copy">
+                    <h4>
+                      Danh mục Bảo mật &amp; Gia cố Laravel ({inst.security_passed}/
                       {inst.security_total} đạt chuẩn)
                     </h4>
-                    <small style={{ color: 'var(--text-muted)' }}>
-                      Kiểm tra Document Root `/public`, khóa `.env`, tắt `APP_DEBUG` và chặn thực
-                      thi PHP trong thư mục `storage`
-                    </small>
+                    <p>
+                      Kiểm tra Document Root <code>/public</code>, khóa <code>.env</code>, tắt{' '}
+                      <code>APP_DEBUG</code> và chặn thực thi PHP trong thư mục <code>storage</code>.
+                    </p>
                   </div>
-                  <div style={{ display: 'flex', gap: '8px' }}>
+                  <div className="lv-sec-header-actions">
                     <button
                       type="button"
                       onClick={() => handleSecurityAction(inst.id, 'secure')}
-                      style={{ height: '34px', padding: '0 14px', fontSize: '12px' }}
+                      style={{ height: '34px', padding: '0 14px', fontSize: '12.5px' }}
                     >
                       <ShieldCheck size={14} />
                       <span>Áp dụng Bảo mật Đã chọn</span>
@@ -2415,7 +2366,7 @@ export function LaravelManagerPage({
                       type="button"
                       className="secondary-light"
                       onClick={() => openLogsModal(inst)}
-                      style={{ height: '34px', padding: '0 14px', fontSize: '12px' }}
+                      style={{ height: '34px', padding: '0 14px', fontSize: '12.5px' }}
                     >
                       <FileText size={14} />
                       <span>Xem storage/logs/laravel.log</span>
@@ -2423,24 +2374,16 @@ export function LaravelManagerPage({
                   </div>
                 </div>
 
-                <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                <div className="lv-sec-list">
                   {(inst.security_checks || []).map(chk => (
                     <label
                       key={chk.id}
-                      style={{
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'space-between',
-                        gap: '12px',
-                        padding: '10px 14px',
-                        borderRadius: '10px',
-                        border: '1px solid var(--border)',
-                        background: chk.passed ? 'var(--surface)' : 'rgba(245, 158, 11, 0.05)',
-                      }}
+                      className={`lv-sec-row${chk.passed ? '' : ' is-warn'}`}
                     >
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                      <div className="lv-sec-left">
                         <input
                           type="checkbox"
+                          className="lv-sec-checkbox"
                           checked={!!secSel[chk.id]}
                           onChange={e =>
                             setSecurityChecksSel(prev => ({
@@ -2449,19 +2392,14 @@ export function LaravelManagerPage({
                             }))
                           }
                         />
-                        <div>
-                          <div style={{ fontWeight: 700, fontSize: '13px', color: 'var(--text)' }}>
-                            {chk.title}
-                          </div>
-                          <div style={{ fontSize: '11.5px', color: 'var(--text-muted)' }}>
-                            {chk.description}
-                          </div>
+                        <div className="lv-sec-copy">
+                          <div className="lv-sec-title">{chk.title}</div>
+                          <div className="lv-sec-desc">{chk.description}</div>
                         </div>
                       </div>
                       <span
-                        className="badge"
+                        className="badge lv-sec-badge"
                         style={{
-                          flexShrink: 0,
                           background: chk.passed
                             ? 'rgba(16, 185, 129, 0.14)'
                             : 'rgba(239, 68, 68, 0.14)',
@@ -2515,6 +2453,184 @@ export function LaravelManagerPage({
         .lv-icon-action-btn.primary-dark {
           background: #0f172a !important;
           color: #ffffff !important;
+        }
+        .lv-subtabs-bar {
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          flex-wrap: wrap;
+          gap: 10px;
+          margin-bottom: 18px;
+          border-bottom: 1px solid var(--border);
+        }
+        .lv-subtabs-list {
+          display: flex;
+          align-items: center;
+          flex-wrap: wrap;
+          gap: 4px;
+        }
+        .lv-subtabs-actions {
+          display: flex;
+          align-items: center;
+          gap: 8px;
+          padding-bottom: 8px;
+        }
+        .lv-subtab-btn {
+          height: 38px !important;
+          min-height: 38px !important;
+          padding: 0 14px !important;
+          margin-bottom: -1px;
+          border: 0 !important;
+          border-bottom: 2px solid transparent !important;
+          border-radius: 0 !important;
+          background: transparent !important;
+          color: var(--text-secondary) !important;
+          font-size: 12.5px !important;
+          font-weight: 500 !important;
+          box-shadow: none !important;
+          transform: none !important;
+          display: inline-flex;
+          align-items: center;
+          gap: 6px;
+        }
+        .lv-subtab-btn:hover:not(:disabled) {
+          color: var(--text) !important;
+          background: transparent !important;
+          box-shadow: none !important;
+          transform: none !important;
+        }
+        .lv-subtab-btn.is-active,
+        .lv-subtab-btn.is-active:hover:not(:disabled) {
+          color: var(--primary-ink, var(--primary)) !important;
+          border-bottom-color: var(--primary) !important;
+          font-weight: 600 !important;
+          background: transparent !important;
+        }
+        .lv-overview-grid {
+          display: grid;
+          grid-template-columns: minmax(270px, 330px) minmax(0, 1fr);
+          gap: 18px;
+          align-items: start;
+        }
+        .lv-meta-card {
+          padding: 4px 14px;
+          border-radius: 12px;
+          background: var(--surface-alt);
+          border: 1px solid var(--border);
+          font-size: 12.5px;
+        }
+        .lv-meta-row {
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          gap: 12px;
+          padding: 9px 0;
+          border-bottom: 1px solid var(--border);
+        }
+        .lv-meta-row:last-child {
+          border-bottom: 0;
+        }
+        .lv-meta-row > span {
+          color: var(--text-muted);
+          flex-shrink: 0;
+        }
+        .lv-meta-row > strong {
+          text-align: right;
+          word-break: break-word;
+        }
+        .lv-sec-header {
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          flex-wrap: wrap;
+          gap: 12px;
+        }
+        .lv-sec-header-copy h4 {
+          margin: 0;
+          font-size: 14.5px;
+          font-weight: 700;
+          color: var(--text);
+        }
+        .lv-sec-header-copy p {
+          margin: 3px 0 0;
+          font-size: 12.5px;
+          color: var(--text-muted);
+        }
+        .lv-sec-header-actions {
+          display: flex;
+          align-items: center;
+          flex-wrap: wrap;
+          gap: 8px;
+        }
+        .lv-sec-list {
+          border-radius: 12px;
+          border: 1px solid var(--border);
+          background: var(--surface);
+          overflow: hidden;
+        }
+        .lv-sec-row {
+          display: flex !important;
+          align-items: center;
+          justify-content: space-between;
+          gap: 16px;
+          padding: 13px 16px;
+          margin: 0 !important;
+          border-bottom: 1px solid var(--border);
+          cursor: pointer;
+          transition: background-color 0.14s ease;
+        }
+        .lv-sec-row:last-child {
+          border-bottom: 0;
+        }
+        .lv-sec-row:hover {
+          background: var(--surface-alt);
+        }
+        .lv-sec-row.is-warn {
+          background: rgba(245, 158, 11, 0.06);
+        }
+        .lv-sec-left {
+          display: flex;
+          align-items: flex-start;
+          gap: 12px;
+          flex: 1 1 auto;
+          min-width: 0;
+        }
+        .lv-sec-checkbox {
+          width: 16px !important;
+          min-width: 16px !important;
+          height: 16px !important;
+          min-height: 16px !important;
+          margin: 2px 0 0 !important;
+          padding: 0 !important;
+          flex: 0 0 16px !important;
+          cursor: pointer;
+          accent-color: var(--primary);
+        }
+        .lv-sec-copy {
+          flex: 1 1 auto;
+          min-width: 0;
+          display: flex;
+          flex-direction: column;
+          gap: 2px;
+        }
+        .lv-sec-title {
+          font-weight: 600;
+          font-size: 13.5px;
+          line-height: 1.4;
+          color: var(--text);
+        }
+        .lv-sec-desc {
+          font-size: 12px;
+          line-height: 1.45;
+          color: var(--text-muted);
+        }
+        .lv-sec-badge {
+          flex-shrink: 0;
+        }
+        @media (max-width: 960px) {
+          .lv-overview-grid {
+            grid-template-columns: 1fr;
+          }
         }
         @media (max-width: 1080px) {
           .lv-cards-drawer-layout {

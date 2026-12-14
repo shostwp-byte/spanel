@@ -25,6 +25,13 @@ import { ShellBanners } from './components/shell/ShellBanners.jsx';
 import { CommandPaletteModal } from './components/shell/CommandPaletteModal.jsx';
 import { DashboardView } from './components/dashboard/DashboardView.jsx';
 import { LoginView } from './components/auth/LoginView.jsx';
+import {
+  getNotificationMessages,
+  resolveSyncedPreferences,
+  shouldFetchPreferences,
+  shouldPersistPreferences,
+  shouldRedirectRestrictedPage,
+} from './utils/uiGuards.js';
 
 const CHUNK_RELOAD_KEY = 'spanel_chunk_reload_ts';
 
@@ -3505,19 +3512,20 @@ function AppContent() {
 
   // Redirect non-admin users away from disabled Addon routes
   useEffect(() => {
-    if (!addons.loaded || isAdmin) return;
-    const isMailPage = ['mail', 'mail_forwarders', 'mail_auto', 'mail_spam'].includes(page);
-    const isMalwarePage = page === 'malware' || page === 'malware-scan';
-    const isAppsPage = ['applications', 'docker_manager'].includes(page);
-    const siteAppsReady = !applicationAddonInstalled || Boolean(siteApps?.loaded);
     if (
-      (page === 'dns' && !dnsAddonInstalled) ||
-      (isMailPage && !mailAddonInstalled) ||
-      (siteAppsReady && isAppsPage && !appsFeatureEnabled) ||
-      (siteAppsReady && page === 'nodejs_manager' && !nodejsManagerEnabled) ||
-      (page === 'mcp' && !mcpAddonInstalled) ||
-      (isMalwarePage && !malwareAddonInstalled) ||
-      (page === 'notifications')
+      shouldRedirectRestrictedPage({
+        addonsLoaded: addons.loaded,
+        isAdmin,
+        page,
+        applicationAddonInstalled,
+        siteApps,
+        dnsAddonInstalled,
+        mailAddonInstalled,
+        appsFeatureEnabled,
+        nodejsManagerEnabled,
+        mcpAddonInstalled,
+        malwareAddonInstalled,
+      })
     ) {
       navigateToPage('dashboard', { replace: true });
     }
@@ -3873,9 +3881,12 @@ function AppContent() {
   }, [navSections, websites, databases, siteApps, users, isAdmin, isReseller, isUser, appsFeatureEnabled, cmdPaletteQuery, t]);
 
   function renderNotifications({ suppressError = false } = {}) {
-    const errorMessage = suppressError ? '' : formatApiError(error, '').trim();
-    const noticeMessage = formatApiError(notice, '').trim();
-    if (!errorMessage && !noticeMessage) return null;
+    const { errorMessage, noticeMessage, visible } = getNotificationMessages({
+      errorText: formatApiError(error, ''),
+      noticeText: formatApiError(notice, ''),
+      suppressError,
+    });
+    if (!visible) return null;
     return <div className="app-toast-stack" aria-label={t('Notifications')}>
       <NotificationToast type="error" message={errorMessage} onClose={() => setError('')} />
       <NotificationToast type="success" message={noticeMessage} onClose={() => setNotice('')} />
@@ -4038,7 +4049,7 @@ function AppContent() {
   }
 
   async function persistUiPreferences(patch) {
-    if (!isAuthenticated || !currentUser || currentUser.demo || currentUser.impersonated || !patch) return;
+    if (!shouldPersistPreferences({ isAuthenticated, currentUser, patch })) return;
     try {
       await request('/users/me/preferences', {
         method: 'PATCH',
@@ -4051,9 +4062,10 @@ function AppContent() {
   }
 
   useEffect(() => {
-    const uid = currentUser?.id;
-    if (!isAuthenticated || !uid || currentUser?.impersonated || syncedPrefsUserIdRef.current === uid) return undefined;
-    syncedPrefsUserIdRef.current = uid;
+    if (!shouldFetchPreferences({ isAuthenticated, currentUser, syncedUserId: syncedPrefsUserIdRef.current })) {
+      return undefined;
+    }
+    syncedPrefsUserIdRef.current = currentUser.id;
     const touched = { ...loginPrefTouchedRef.current };
     loginPrefTouchedRef.current = { theme: false, lang: false };
     let cancelled = false;
@@ -4061,21 +4073,18 @@ function AppContent() {
       try {
         const prefs = await request('/users/me/preferences', { silent: true });
         if (cancelled || !prefs || typeof prefs !== 'object') return;
-        if (Array.isArray(prefs.pinned)) setPinnedKeys(prefs.pinned);
-        if (typeof prefs.sidebar_collapsed === 'boolean') setSidebarCollapsed(prefs.sidebar_collapsed);
-        const patchFromLogin = {};
-        if (touched.theme) {
-          if (prefs.theme !== theme) patchFromLogin.theme = theme;
-        } else if (prefs.theme === 'dark' || prefs.theme === 'light') {
-          setThemeExplicit(prefs.theme);
-        }
-        if (touched.lang) {
-          if (prefs.lang !== language) patchFromLogin.lang = language;
-        } else if (prefs.lang === 'vi' || prefs.lang === 'en') {
-          changeLanguage(prefs.lang);
-        }
-        if (Object.keys(patchFromLogin).length > 0 && !currentUser?.demo) {
-          await persistUiPreferences(patchFromLogin);
+        const plan = resolveSyncedPreferences({
+          serverPrefs: prefs,
+          currentTheme: theme,
+          currentLang: language,
+          loginTouched: touched,
+        });
+        if (plan.applyPinned !== undefined) setPinnedKeys(plan.applyPinned);
+        if (plan.applySidebarCollapsed !== undefined) setSidebarCollapsed(plan.applySidebarCollapsed);
+        if (plan.applyTheme !== undefined) setThemeExplicit(plan.applyTheme);
+        if (plan.applyLang !== undefined) changeLanguage(plan.applyLang);
+        if (Object.keys(plan.patchToServer).length > 0 && !currentUser?.demo) {
+          await persistUiPreferences(plan.patchToServer);
         }
       } catch {
         // Fallback silently to localStorage preferences.

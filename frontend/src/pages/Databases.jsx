@@ -325,7 +325,7 @@ export function DatabasesPage({ request, API, navigateToPage, refreshAll }) {
                 </label>
                 <p className="hint">{t('Minimum 12 characters.')}</p>
               </div>
-              <div className="modal-actions">
+              <div className="modal-footer">
                 <button type="button" className="secondary-light" onClick={() => setPwModalDb(null)}>{t('Cancel')}</button>
                 <button type="submit" disabled={!!loading || String(pwModalDb.password || '').trim().length < 12}>
                   <Save size={14}/> {t('Set password')}

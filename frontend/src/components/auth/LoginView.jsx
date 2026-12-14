@@ -18,6 +18,7 @@ import {
 } from 'lucide-react';
 import { t } from '../../i18n.js';
 import { PasswordResultBox } from '../PasswordField.jsx';
+import { EMPTY_OTP_SLOTS, applyOtpInput, applyOtpPaste, isOtpComplete } from '../../utils/otpSlots.js';
 
 export function LoginView({
   bootstrapping = false,
@@ -55,7 +56,7 @@ export function LoginView({
 }) {
   const [showPassword, setShowPassword] = useState(false);
   const [capsLockOn, setCapsLockOn] = useState(false);
-  const [otpSlots, setOtpSlots] = useState(['', '', '', '', '', '']);
+  const [otpSlots, setOtpSlots] = useState(EMPTY_OTP_SLOTS);
   const otpRefs = useRef([]);
 
   const appName = panelSettings?.app_name || 'SPanel';
@@ -68,11 +69,11 @@ export function LoginView({
   const themeLabel = isDark ? t('Switch to light mode') : t('Switch to dark mode');
   const currentYear = new Date().getFullYear();
 
-  const otpComplete = otpSlots.every(d => d.length === 1);
+  const otpComplete = isOtpComplete(otpSlots);
 
   useEffect(() => {
     if (!needsTwoFactor || !otpCode) {
-      setOtpSlots(['', '', '', '', '', '']);
+      setOtpSlots(EMPTY_OTP_SLOTS);
     }
   }, [needsTwoFactor, otpCode]);
 
@@ -93,14 +94,11 @@ export function LoginView({
   };
 
   const handleOtpDigitChange = (index, rawVal) => {
-    const cleaned = String(rawVal || '').replace(/\D/g, '');
-    const digit = cleaned ? cleaned.slice(-1) : '';
-    const nextSlots = [...otpSlots];
-    nextSlots[index] = digit;
-    setOtpSlots(nextSlots);
-    onOtpCodeChange(nextSlots.join(''));
-    if (digit && index < 5) {
-      otpRefs.current[index + 1]?.focus();
+    const res = applyOtpInput(otpSlots, index, rawVal);
+    setOtpSlots(res.slots);
+    onOtpCodeChange(res.code);
+    if (res.nextFocus !== index) {
+      otpRefs.current[res.nextFocus]?.focus();
     }
   };
 
@@ -115,13 +113,12 @@ export function LoginView({
   };
 
   const handleOtpPaste = event => {
-    const text = (event.clipboardData?.getData('text') || '').replace(/\D/g, '').slice(0, 6);
-    if (!text) return;
+    const res = applyOtpPaste(event.clipboardData?.getData('text') || '');
+    if (!res) return;
     event.preventDefault();
-    const nextSlots = Array.from({ length: 6 }, (_, i) => text[i] || '');
-    setOtpSlots(nextSlots);
-    onOtpCodeChange(nextSlots.join(''));
-    otpRefs.current[Math.min(5, text.length)]?.focus();
+    setOtpSlots(res.slots);
+    onOtpCodeChange(res.code);
+    otpRefs.current[res.nextFocus]?.focus();
   };
 
   const handleFormSubmit = event => {
@@ -341,7 +338,6 @@ export function LoginView({
                           type="text"
                           inputMode="numeric"
                           autoComplete={idx === 0 ? 'one-time-code' : 'off'}
-                          maxLength={1}
                           value={digit}
                           onFocus={e => e.target.select()}
                           onChange={e => handleOtpDigitChange(idx, e.target.value)}

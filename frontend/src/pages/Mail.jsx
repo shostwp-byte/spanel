@@ -1101,7 +1101,7 @@ export function MailPage({ request, API, isAdmin, users, isReseller, renderCopyB
             </label>
             <p className="hint">{t('A new password takes effect at once: mail apps using the old one must be updated.')}</p>
           </div>
-          <div className="modal-actions">
+          <div className="modal-footer">
             <button className="secondary-light" onClick={() => setMailboxEdit(null)}>{t('Cancel')}</button>
             <button disabled={!!loading || (mailboxEdit.password !== '' && (mailboxEdit.password.length < 8 || !/[A-Za-z]/.test(mailboxEdit.password) || !/\d/.test(mailboxEdit.password)))} onClick={saveMailboxEdit}><Save size={14}/> {t('Save')}</button>
           </div>
@@ -1114,7 +1114,7 @@ export function MailPage({ request, API, isAdmin, users, isReseller, renderCopyB
             <button className="secondary-light" onClick={() => setQueueDetail(null)} aria-label={t('Close')}><X size={16}/></button>
           </div>
           <div className="modal-body"><pre className="mail-log">{queueDetail.headers || '—'}</pre></div>
-          <div className="modal-actions">
+          <div className="modal-footer">
             <button className="secondary-light" onClick={() => setQueueDetail(null)}>{t('Close')}</button>
             <button className="danger" disabled={!!loading} onClick={() => queueAction('delete', [queueDetail.item.id])}><Trash2 size={14}/> {t('Delete')}</button>
           </div>
@@ -1132,7 +1132,7 @@ export function MailPage({ request, API, isAdmin, users, isReseller, renderCopyB
             </label>
             <p className="hint">{t('One or more addresses, separated by commas.')}</p>
           </div>
-          <div className="modal-actions">
+          <div className="modal-footer">
             <button className="secondary-light" onClick={() => setForwarderEdit(null)}>{t('Cancel')}</button>
             <button disabled={!!loading || splitAddresses(forwarderEdit.destinations).length === 0} onClick={saveForwarderEdit}><Save size={14}/> {t('Save')}</button>
           </div>

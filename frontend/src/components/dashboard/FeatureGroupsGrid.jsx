@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { ExternalLink, Star } from 'lucide-react';
 import { t } from '../../i18n.js';
 import { getNavGroupIcon, getNavItemMeta } from '../shell/navMeta.js';
+import { shouldHandleCardKeyDown } from '../../utils/uiGuards.js';
 
 export function FeatureGroupsGrid({
   effectiveRole,
@@ -155,8 +156,7 @@ export function FeatureGroupsGrid({
                         className={`sp2-feature-card${isUnimplemented ? ' is-disabled' : ''}`}
                         onClick={() => onSelectNav(key)}
                         onKeyDown={e => {
-                          if (e.target !== e.currentTarget) return;
-                          if (e.key === 'Enter' || e.key === ' ') {
+                          if (shouldHandleCardKeyDown(e)) {
                             e.preventDefault();
                             onSelectNav(key);
                           }

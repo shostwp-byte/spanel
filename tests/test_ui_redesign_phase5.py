@@ -134,9 +134,11 @@ def test_user_preferences_crud_partial_merge_validation_and_isolation():
 
 def test_frontend_preferences_sync_and_51_page_responsive_guards():
     app_src = APP_JSX.read_text(encoding="utf-8")
+    guards_src = (APP_JSX.parent / "utils" / "uiGuards.js").read_text(encoding="utf-8")
     assert "persistUiPreferences" in app_src
     assert "'/users/me/preferences'" in app_src
-    assert "currentUser.demo" in app_src
+    assert "shouldPersistPreferences" in app_src
+    assert "currentUser.demo" in guards_src
     assert "syncedPrefsUserIdRef" in app_src
 
     css = REDESIGN_CSS.read_text(encoding="utf-8")

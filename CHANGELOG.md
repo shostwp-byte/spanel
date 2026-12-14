@@ -4,9 +4,25 @@ Mọi thay đổi, bản vá bảo mật, tối ưu hiệu năng và tính năng
 
 ---
 
-## [v1.0.16] — 2026-12-07
+## [v1.0.17] — 2026-12-14
 
-Bản vá tổng thể xử lý 100% các phát hiện của **Thẩm định Độc lập Lần 23** ([PR #45](https://github.com/shostwp-byte/spanel/pull/45), cắt tag chuẩn trên `main` sau khi merge):
+Bản phát hành xử lý toàn bộ 5 phát hiện của **Thẩm định Độc lập Lần 24 (N1–N5)** cùng đợt tinh chỉnh bố cục **Laravel Manager** và **SSL Certificates** ([PR #48](https://github.com/shostwp-byte/spanel/pull/48), cắt tag chuẩn trên `main` sau khi merge):
+
+### 🌐 Đa ngôn ngữ, Kiểm thử & Chất lượng (Audit Round 24: N1–N5)
+- **Khôi phục trọn bộ bản dịch tiếng Việt (`N1`):** Đưa lại 13 khoá bị sót ở đầu file `vi.js` (bao gồm `Add Domain`, `Domain settings`, `Search domain, alias, or path`, `File path`, `Path:`, `Root`, `Shortcut`...) vào `tools/i18n/vi_part17.py`, bổ sung 8 khoá còn thiếu ở nhóm UI Redesign/SSL vào `vi_part18.py`, và sửa `tools/i18n/gen_vi.py` sắp xếp các part theo thứ tự số.
+- **Unit Test thực thi bằng Vitest & kiểm tra độ phủ i18n (`N2`):** Tách logic thuần sang `frontend/src/utils/uiGuards.js` và `otpSlots.js`, bổ sung Vitest (`npm test`) chạy tự động trên GitHub Actions CI (8/8 test gọi mã thực + kiểm tra 100% độ phủ `t()` cho Redesign/Login/SFTP/SSL & 11 khoá N1), gỡ toàn bộ test grep chuỗi trong `tests/test_release_round23_regressions.py`.
+- **Hỗ trợ tự điền mã 2FA OTP (`N5`):** Gỡ `maxLength={1}` trên 6 ô OTP ở `LoginView.jsx` để bàn phím iOS (`one-time-code`) và trình quản lý mật khẩu tự điền đủ 6 chữ số mà vẫn sửa từng ô giữa chính xác.
+- **Đồng nhất chân hộp thoại (`N4`) & cập nhật tài liệu (`N3`):** Gỡ luật `.modal-card > .modal-actions` xung đột độ ưu tiên trong `brand.css`, chuyển các modal ở `Mail.jsx`, `Backups.jsx`, `Databases.jsx` sang `.modal-footer`, và bổ sung đầy đủ PR #46/#47 cùng ngày phát hành thực tế cho mục `v1.0.16`.
+
+### 🎨 Tinh chỉnh Giao diện Laravel Manager & SSL Certificates
+- **Laravel Manager (`LaravelManager.jsx`, `ui.css`):** Sửa lỗi toàn cục `input[type="checkbox"]` thiếu `width: auto` làm checkbox trôi giữa dòng; thiết kế lại tab **Bảo mật & Gia cố Laravel** thành danh sách thống nhất (`.lv-sec-list` / `.lv-sec-row`) với checkbox `16×16` sát lề trái, tiêu đề/mô tả trải rộng rõ ràng; làm gọn sub-tab dạng underline và lưới tổng quan 2 cột responsive.
+- **SSL Certificates (`Ssl.jsx`, `ui.css`):** Gỡ hoàn toàn các đường viền lồng nhau bằng cách gộp tiêu đề + dropdown chọn website (`.ssl-manage-head`), chuyển hộp trạng thái thành dải ngang không viền (`.ssl-status-strip`), chuyển thanh chế độ SSL sang underline tab bar phẳng, và chuyển bảng `All websites` sang danh sách phân tách bằng đường kẻ mảnh.
+
+---
+
+## [v1.0.16] — 2026-12-09
+
+Bản vá tổng thể xử lý 100% các phát hiện của **Thẩm định Độc lập Lần 23** cùng các tinh chỉnh giao diện Đăng nhập & SFTP ([PR #45](https://github.com/shostwp-byte/spanel/pull/45), [PR #46](https://github.com/shostwp-byte/spanel/pull/46), [PR #47](https://github.com/shostwp-byte/spanel/pull/47), cắt tag chuẩn trên `main` sau khi merge):
 
 ### 🛠️ Sửa lỗi P2 & Ổn định Nghiệp vụ
 - **Lọc tài khoản tạm ngưng (`F1`):** Sửa bộ lọc `Suspended Only` / `/suspend` và `Active Only` trong `Users.jsx` kiểm tra đúng trường `u.is_active` (`false`/`true`) khớp schema `UserOut`.
@@ -17,7 +33,9 @@ Bản vá tổng thể xử lý 100% các phát hiện của **Thẩm định Đ
 - **Tách bạch & ghi audit `PATCH /websites/{id}` đổi chủ (`U2`):** Từ chối yêu cầu `PATCH` trộn `owner_id` với trường khác (HTTP 400 trước khi mutate) và bật `emit_audit=True` để ghi nhận đầy đủ `transfer_website_owner` kèm `new_owner=<username>`.
 - **Cô lập tuỳ chọn khi Impersonate & bảo toàn lựa chọn ở trang đăng nhập (`F3`):** Bỏ `GET/PATCH /users/me/preferences` khi `currentUser.impersonated` là `true`; giữ nguyên `theme`/`lang` người dùng vừa đổi trên `LoginView` khi đăng nhập.
 - **Drawer di động bỏ qua trạng thái thu gọn Desktop (`F4`):** `SidebarShell` bỏ qua `sidebarCollapsed` khi `drawerOpen` đang bật, đảm bảo nhóm menu xổ bình thường và không ghi đè tuỳ chọn thu gọn Desktop.
-- **Hoàn thiện 2FA OTP, Toast đăng nhập, Bàn phím Ghim, i18n & Menu Reseller (`F5`–`F9`):** Ô OTP 2FA dùng `maxLength={1}` và mảng cố định 6 vị trí `otpSlots`; tắt error toast trùng lặp trên `LoginView`; sửa `onKeyDown` thẻ chức năng bỏ qua nút Ghim con; đưa toàn bộ chuỗi tiếng Việt thêm tay vào `tools/i18n/vi_part17.py` + `vi_part18.py` và tái sinh `frontend/src/locales/vi.js` qua `gen_vi.py`; khôi phục lối vào `Suspend / Unsuspend` cho Reseller.
+- **Hoàn thiện 2FA OTP, Toast đăng nhập, Bàn phím Ghim, i18n & Menu Reseller (`F5`–`F9`):** Ô OTP 2FA dùng mảng cố định 6 vị trí `otpSlots`; tắt error toast trùng lặp trên `LoginView`; sửa `onKeyDown` thẻ chức năng bỏ qua nút Ghim con; đưa toàn bộ chuỗi tiếng Việt thêm tay vào `tools/i18n/vi_part17.py` + `vi_part18.py` và tái sinh `frontend/src/locales/vi.js` qua `gen_vi.py`; khôi phục lối vào `Suspend / Unsuspend` cho Reseller.
+- **Tối giản Trang Đăng nhập ([PR #46](https://github.com/shostwp-byte/spanel/pull/46)):** Gỡ bỏ nhãn `hostname:port • TLS / HTTPS`, chuỗi `hostname:port` góc dưới trái cột Brand, nhãn `SSL Encrypted Connection` và thanh footer trùng lặp dưới cột Form.
+- **Hoàn thiện hộp thoại đặt mật khẩu SFTP ([PR #47](https://github.com/shostwp-byte/spanel/pull/47)):** Chuẩn hóa modal `Set SFTP password` / `Reset SFTP password` sang `.modal-card.modal-sm`, `.modal-footer`, nút đóng `.icon-button`, hỗ trợ bật/tắt ẩn mật khẩu cho `Current password` & đóng nhanh bằng `Escape`, đồng thời mở rộng quy tắc `.modal-actions` / `.modal-header h3` toàn cục trong `ui.css`.
 
 ---
 

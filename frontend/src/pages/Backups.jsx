@@ -2588,7 +2588,7 @@ export function BackupsPage({ request, isAdmin, isReseller, API }) {
                   Bản sao lưu sẽ được mã hóa chuẩn AES-256-CBC + HMAC-SHA256. Hãy lưu lại mật khẩu này để giải mã khi khôi phục.
                 </p>
               </div>
-              <div className="modal-actions">
+              <div className="modal-footer">
                 <button type="button" className="secondary-light" onClick={() => setEncryptModalTarget(null)}>
                   {t('Cancel')}
                 </button>
