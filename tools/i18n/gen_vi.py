@@ -16,7 +16,7 @@ OUT = pathlib.Path(sys.argv[1] if len(sys.argv) > 1 else "frontend/src/locales/v
 # vi_part7.py silently generates a dictionary without it, and the only symptom
 # is a screen that stays English.
 merged = {}
-for part in sorted(HERE.glob("vi_part*.py")):
+for part in sorted(HERE.glob("vi_part*.py"), key=lambda p: int(p.stem.removeprefix("vi_part"))):
     n = part.stem.removeprefix("vi_part")
     merged.update(runpy.run_path(str(part))[f"PART{n}"])
 
