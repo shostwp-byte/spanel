@@ -2,7 +2,8 @@
   "scripts": {
     "dev": "vite --host 127.0.0.1",
     "build": "vite build",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "test": "vitest run"
   },
   "dependencies": {
     "@vitejs/plugin-react": "6.1.1",
@@ -21,6 +22,7 @@
     "@eslint/js": "^9.22.0",
     "eslint": "^9.22.0",
     "eslint-plugin-react": "^7.37.5",
-    "globals": "^16.0.0"
+    "globals": "^16.0.0",
+    "vitest": "^5.1.2"
   }
 }

@@ -7,6 +7,7 @@ import { EmptyState } from '../components/EmptyState.jsx';
 import { PasswordField, PasswordResultBox } from '../components/PasswordField.jsx';
 import { useAppContext } from '../contexts/AppContext.jsx';
 import { t } from '../i18n.js';
+import { matchesUserStatusFilter } from '../utils/uiGuards.js';
 import { roleLabel } from '../utils/helpers.js';
 
 const DOMAIN_VALID_RE = /^(?!-)([a-z0-9-]{1,63}\.)+[a-z]{2,}$/;
@@ -133,8 +134,7 @@ export function UsersPage({
       if (ownerFilter.startsWith('mgr:') && Number(creator.id) !== Number(ownerFilter.slice(4))) return false;
     }
 
-    if (statusFilter === 'suspended' && u.is_active !== false) return false;
-    if (statusFilter === 'active' && u.is_active === false) return false;
+    if (!matchesUserStatusFilter(u, statusFilter)) return false;
 
     if (searchQuery.trim()) {
       const q = searchQuery.trim().toLowerCase();

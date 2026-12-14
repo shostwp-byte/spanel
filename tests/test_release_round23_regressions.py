@@ -1,7 +1,16 @@
-"""Regression tests for Round 23 independent audit findings (F1, F2, U1, U2, F3-F9)."""
+"""Executable regression tests for Round 23 & Round 24 independent audit findings.
+
+Frontend UI logic (F1, F2, F3, F4, F5/N5, F6, F7, N1/N2 i18n coverage) is tested
+directly against real exported JavaScript modules by Vitest (`frontend/npm test`,
+see `frontend/src/utils/__tests__/round23_and_24.test.js`).
+
+This pytest module tests real backend code paths (U1, U2) and the Python i18n
+generator + coverage invariants (F8, N1).
+"""
 from __future__ import annotations
 
-import shutil
+import json
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -12,65 +21,6 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 SRC = REPO_ROOT / "frontend" / "src"
 if str(REPO_ROOT / "backend") not in sys.path:
     sys.path.insert(0, str(REPO_ROOT / "backend"))
-
-
-# --------------------------------------------------------------------------- F1
-
-
-def test_f1_users_status_filter_uses_is_active_boolean():
-    """Round 23 F1 (P2):
-    UserOut exposes `is_active` (not `is_suspended`/`status`).
-    Filtering for Suspended Only or `/suspend` MUST match `u.is_active === false`,
-    and Active Only MUST exclude `u.is_active === false`.
-    """
-    users_src = (SRC / "pages" / "Users.jsx").read_text(encoding="utf-8")
-    assert "u.is_suspended" not in users_src
-    assert "u.status === 'suspended'" not in users_src
-    assert "if (statusFilter === 'suspended' && u.is_active !== false) return false;" in users_src
-    assert "if (statusFilter === 'active' && u.is_active === false) return false;" in users_src
-
-    node_bin = shutil.which("node")
-    if node_bin:
-        script = r"""
-const users = [
-  { id: 1, username: 'active_u', role: 'end_user', is_active: true },
-  { id: 2, username: 'susp_u', role: 'end_user', is_active: false },
-];
-function filterByStatus(list, statusFilter) {
-  return list.filter(u => {
-    if (statusFilter === 'suspended' && u.is_active !== false) return false;
-    if (statusFilter === 'active' && u.is_active === false) return false;
-    return true;
-  });
-}
-const susp = filterByStatus(users, 'suspended');
-const act = filterByStatus(users, 'active');
-const all = filterByStatus(users, 'all');
-if (susp.length !== 1 || susp[0].username !== 'susp_u') process.exit(1);
-if (act.length !== 1 || act[0].username !== 'active_u') process.exit(2);
-if (all.length !== 2) process.exit(3);
-"""
-        res = subprocess.run([node_bin, "-e", script], capture_output=True, text=True)
-        assert res.returncode == 0, res.stderr
-
-
-# --------------------------------------------------------------------------- F2
-
-
-def test_f2_nodejs_and_apps_redirect_waits_for_site_apps_loaded():
-    """Round 23 F2 (P2):
-    End Users reloading `/nodejs-manager`, `/docker-manager`, or `/applications`
-    MUST NOT be redirected to Dashboard before `loadSiteApps()` completes.
-    """
-    ctx_src = (SRC / "contexts" / "AppContext.jsx").read_text(encoding="utf-8")
-    app_src = (SRC / "App.jsx").read_text(encoding="utf-8")
-
-    assert "loaded: false" in ctx_src
-    assert "loaded: true" in app_src
-    assert "const siteAppsReady = !applicationAddonInstalled || Boolean(siteApps?.loaded);" in app_src
-    assert "(siteAppsReady && isAppsPage && !appsFeatureEnabled)" in app_src
-    assert "(siteAppsReady && page === 'nodejs_manager' && !nodejsManagerEnabled)" in app_src
-    assert "const siteAppsLoading = applicationAddonInstalled && !siteApps?.loaded && !isAdmin;" in app_src
 
 
 # --------------------------------------------------------------------------- U1
@@ -137,45 +87,6 @@ def test_u1_reconcile_skips_healthy_sftp_accounts_with_real_chroot_path():
         assert ensure_calls == [], f"Healthy SFTP account should not trigger ensure_account: {ensure_calls}"
 
 
-# --------------------------------------------------------------------------- F3
-
-
-def test_f3_impersonation_skips_prefs_sync_and_login_choices_are_preserved():
-    """Round 23 F3 (P3):
-    1. When impersonating (`currentUser.impersonated`), UI preferences MUST NOT be
-       fetched from or PATCHed to the target customer's account.
-    2. Theme/language toggled on LoginView before signing in MUST NOT be clobbered
-       by stale server preferences right after login.
-    """
-    app_src = (SRC / "App.jsx").read_text(encoding="utf-8")
-
-    assert "currentUser.impersonated" in app_src
-    assert "currentUser?.impersonated" in app_src
-    assert "if (!isAuthenticated || !currentUser || currentUser.demo || currentUser.impersonated || !patch) return;" in app_src
-    assert "if (!isAuthenticated || !uid || currentUser?.impersonated || syncedPrefsUserIdRef.current === uid) return undefined;" in app_src
-    assert "loginPrefTouchedRef.current.theme = true;" in app_src
-    assert "loginPrefTouchedRef.current.lang = true;" in app_src
-    assert "if (touched.theme)" in app_src
-    assert "if (touched.lang)" in app_src
-
-
-# --------------------------------------------------------------------------- F4
-
-
-def test_f4_mobile_drawer_ignores_desktop_sidebar_collapsed():
-    """Round 23 F4 (P3):
-    When `drawerOpen` is true on mobile/tablet, `SidebarShell` MUST ignore desktop
-    `sidebarCollapsed` so groups expand normally and clicking a group header does
-    not call `onToggleCollapse()` (which would PATCH `sidebar_collapsed: false`).
-    """
-    src = (SRC / "components" / "shell" / "SidebarShell.jsx").read_text(encoding="utf-8")
-
-    assert "const effectivelyCollapsed = Boolean(sidebarCollapsed) && !drawerOpen;" in src
-    assert "${effectivelyCollapsed ? ' is-collapsed' : ''}" in src
-    assert "!effectivelyCollapsed &&" in src
-    assert "if (effectivelyCollapsed)" in src
-
-
 # --------------------------------------------------------------------------- U2
 
 
@@ -196,7 +107,6 @@ def test_u2_patch_owner_id_rejects_mixed_fields_and_emits_transfer_audit(tmp_pat
     from app.core.permissions import Role
     from app.models.entities import AuditLog, User, Website
     from app.schemas.schemas import WebsiteUpdate
-    from app.services import nginx, site_users, waf
 
     eng = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
     Base.metadata.create_all(bind=eng)
@@ -265,76 +175,14 @@ def test_u2_patch_owner_id_rejects_mixed_fields_and_emits_transfer_audit(tmp_pat
         assert "new_owner=u2bob" in (logs[0].detail or "")
 
 
-# --------------------------------------------------------------------------- F5
+# ---------------------------------------------------------------------- F8 / N1
 
 
-def test_f5_login_otp_uses_fixed_six_slots_and_maxlength_one():
-    """Round 23 F5 (P3):
-    2FA OTP boxes MUST use `maxLength={1}`, fixed 6-slot array state so editing
-    a middle box or typing into box 3 with empty box 1-2 never corrupts/shifts
-    digits, and handle multi-digit paste strictly in `onPaste`.
-    """
-    src = (SRC / "components" / "auth" / "LoginView.jsx").read_text(encoding="utf-8")
-
-    assert "maxLength={1}" in src
-    assert "maxLength={6}" not in src
-    assert "const [otpSlots, setOtpSlots] = useState(['', '', '', '', '', '']);" in src
-    assert "const otpComplete = otpSlots.every(d => d.length === 1);" in src
-
-    node_bin = shutil.which("node")
-    if node_bin:
-        script = r"""
-function editSlot(slots, index, rawVal) {
-  const cleaned = String(rawVal || '').replace(/\D/g, '');
-  const digit = cleaned ? cleaned.slice(-1) : '';
-  const next = [...slots];
-  next[index] = digit;
-  return next;
-}
-// Typing into box 3 when boxes 1-2 are empty keeps slot 2 at index 2
-let s = editSlot(['', '', '', '', '', ''], 2, '7');
-if (s[0] !== '' || s[1] !== '' || s[2] !== '7') process.exit(1);
-// Replacing box 3 in a full 6-digit code preserves all other 5 digits
-s = editSlot(['1', '2', '3', '4', '5', '6'], 2, '9');
-if (s.join('') !== '129456') process.exit(2);
-"""
-        res = subprocess.run([node_bin, "-e", script], capture_output=True, text=True)
-        assert res.returncode == 0, res.stderr
-
-
-# --------------------------------------------------------------------------- F6
-
-
-def test_f6_login_view_suppresses_duplicate_error_toast():
-    """Round 23 F6 (P3):
-    LoginView already displays `errorMessage` inline in `.sp2-login-alert`, so
-    the notification toast stack on LoginView MUST suppress error toasts.
-    """
-    app_src = (SRC / "App.jsx").read_text(encoding="utf-8")
-    assert "function renderNotifications({ suppressError = false } = {})" in app_src
-    assert "notificationsNode={renderNotifications({ suppressError: true })}" in app_src
-
-
-# --------------------------------------------------------------------------- F7
-
-
-def test_f7_feature_card_keydown_ignores_nested_pin_button():
-    """Round 23 F7 (P3):
-    Pressing Enter/Space on the nested Pin button inside a feature card MUST NOT
-    bubble into the card's `onKeyDown` and trigger `onSelectNav`.
-    """
-    src = (SRC / "components" / "dashboard" / "FeatureGroupsGrid.jsx").read_text(encoding="utf-8")
-    assert "if (e.target !== e.currentTarget) return;" in src
-
-
-# --------------------------------------------------------------------------- F8
-
-
-def test_f8_vi_locale_is_fully_synced_with_tools_i18n_generator(tmp_path):
-    """Round 23 F8 (P3):
-    All Vietnamese translations (including UI Redesign v2 + LoginView) MUST live
-    in `tools/i18n/vi_part*.py` so regenerating `frontend/src/locales/vi.js` via
-    `tools/i18n/gen_vi.py` produces byte-for-byte identical output.
+def test_f8_and_n1_vi_locale_synced_with_generator_and_covers_restored_keys(tmp_path):
+    """Round 23 F8 & Round 24 N1 (P3):
+    1. `tools/i18n/gen_vi.py` MUST regenerate `frontend/src/locales/vi.js` byte-for-byte.
+    2. All 11 restored Vietnamese keys flagged by Audit Round 24 (N1) MUST exist
+       in the generated `vi` dictionary with non-English Vietnamese translations.
     """
     out_file = tmp_path / "vi_gen.js"
     res = subprocess.run(
@@ -348,18 +196,23 @@ def test_f8_vi_locale_is_fully_synced_with_tools_i18n_generator(tmp_path):
     generated = out_file.read_text(encoding="utf-8")
     assert actual == generated, "frontend/src/locales/vi.js is out of sync with tools/i18n/vi_part*.py"
 
-
-# --------------------------------------------------------------------------- F9
-
-
-def test_f9_reseller_menu_includes_suspend_unsuspend_entry():
-    """Round 23 F9 (P3):
-    Reseller's `account_manager` section MUST include the `suspend` item so
-    resellers have a direct sidebar/dashboard entry to Suspend / Unsuspend users.
-    """
-    app_src = (SRC / "App.jsx").read_text(encoding="utf-8")
-    reseller_block = app_src.split("} else if (isReseller) {", 1)[1].split("} else {", 1)[0]
-    assert "['suspend', 'Suspend / Unsuspend', AlertTriangle]" in reseller_block
-
-
-
+    vi_body = generated.split("export const keptInEnglish", 1)[0]
+    entries = {
+        json.loads('"' + m.group(1) + '"'): json.loads('"' + m.group(2) + '"')
+        for m in re.finditer(r'^\s*"((?:[^"\\]|\\.)*)"\s*:\s*"((?:[^"\\]|\\.)*)"\s*,?\s*$', vi_body, re.M)
+    }
+    n1_required = [
+        "Add Domain",
+        "Domain settings",
+        "Search domain, alias, or path",
+        "No domains match this search.",
+        "Configure PHP version, domain pointers (aliases/redirects), and custom Nginx directives.",
+        "Adding domain...",
+        "Added domain {domain}. Root folder: /domains/{domain}/public_html",
+        "File path",
+        "Path:",
+        "Root",
+        "Shortcut",
+    ]
+    missing = [k for k in n1_required if not entries.get(k) or entries[k] == k]
+    assert not missing, f"N1 Vietnamese translations missing from generated vi.js: {missing}"
