@@ -197,4 +197,13 @@ PART18 = {
     'Your control panel overview and quick actions.': 'Tổng quan bảng điều khiển và thao tác nhanh.',
     'Zone → DNS → Edit': 'Zone → DNS → Edit',
     'cPanel Import': 'Di chuyển từ cPanel',
+    'Custom overrides active ({n}):': 'Đang dùng giá trị tùy chỉnh ({n}):',
+    'Limits & Execution': 'Giới hạn & Thực thi',
+    'OPcache Settings': 'Cấu hình OPcache',
+    'OPcache memory is allocated per PHP-FPM master process (per user account).': 'Bộ nhớ OPcache được cấp riêng cho từng tiến trình master PHP-FPM (theo từng tài khoản).',
+    'Off (max speed)': 'Tắt (tốc độ tối đa)',
+    'Off (recommended)': 'Tắt (khuyến nghị)',
+    'On (check file changes)': 'Bật (tự kiểm tra file thay đổi)',
+    'Performance & Security': 'Hiệu năng & Bảo mật',
+    'System default (e.g. Asia/Ho_Chi_Minh)': 'Mặc định hệ thống (vd: Asia/Ho_Chi_Minh)',
 }

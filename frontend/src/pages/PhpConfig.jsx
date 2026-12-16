@@ -12,9 +12,19 @@ export function PhpConfigPage({ request, isAdmin, loadServiceNames, loadPhpVersi
     max_execution_time: 300,
     max_input_time: 600,
     max_input_vars: 10000,
+    max_file_uploads: 20,
     memory_limit: '1024M',
     post_max_size: '1024M',
     upload_max_filesize: '1024M',
+    opcache_memory_consumption: 128,
+    opcache_interned_strings_buffer: 8,
+    opcache_max_accelerated_files: 16229,
+    opcache_revalidate_freq: 60,
+    opcache_validate_timestamps: 1,
+    realpath_cache_size: '4096K',
+    realpath_cache_ttl: 600,
+    expose_php: 'Off',
+    date_timezone: '',
   });
   const [phpExtensions, setPhpExtensions] = useState({ versions: [], extensions: [] });
   const [phpTune, setPhpTune] = useState(null);
@@ -101,16 +111,31 @@ export function PhpConfigPage({ request, isAdmin, loadServiceNames, loadPhpVersi
 
   async function updatePhpConfig() {
     if (busyRef.current) return;
+    const toOptionalInt = val => (val === '' || val === null || val === undefined ? null : Number(val));
     await runLocked('save-config', async () => {
       const data = await request(
         '/maintenance/php-config',
         {
           method: 'POST',
           body: JSON.stringify({
-            ...phpConfig,
+            php_version: phpConfig.php_version,
+            display_errors: phpConfig.display_errors,
+            memory_limit: phpConfig.memory_limit,
+            upload_max_filesize: phpConfig.upload_max_filesize,
+            post_max_size: phpConfig.post_max_size,
             max_execution_time: Number(phpConfig.max_execution_time),
             max_input_time: Number(phpConfig.max_input_time),
             max_input_vars: Number(phpConfig.max_input_vars),
+            max_file_uploads: toOptionalInt(phpConfig.max_file_uploads),
+            opcache_memory_consumption: toOptionalInt(phpConfig.opcache_memory_consumption),
+            opcache_interned_strings_buffer: toOptionalInt(phpConfig.opcache_interned_strings_buffer),
+            opcache_max_accelerated_files: toOptionalInt(phpConfig.opcache_max_accelerated_files),
+            opcache_revalidate_freq: toOptionalInt(phpConfig.opcache_revalidate_freq),
+            opcache_validate_timestamps: toOptionalInt(phpConfig.opcache_validate_timestamps),
+            realpath_cache_size: (phpConfig.realpath_cache_size || '').trim() || null,
+            realpath_cache_ttl: toOptionalInt(phpConfig.realpath_cache_ttl),
+            expose_php: phpConfig.expose_php || null,
+            date_timezone: (phpConfig.date_timezone || '').trim() || null,
           }),
         },
         t('Updating PHP config...')
@@ -118,6 +143,7 @@ export function PhpConfigPage({ request, isAdmin, loadServiceNames, loadPhpVersi
       if (data?.target) {
         setNotice(`Updated PHP config: ${data.target}`);
         await loadPhpConfig(phpConfig.php_version);
+        await loadPhpTune(phpConfig.php_version);
       }
     });
   }
@@ -137,6 +163,7 @@ export function PhpConfigPage({ request, isAdmin, loadServiceNames, loadPhpVersi
       if (data?.values) {
         setPhpConfig(prev => ({ ...prev, ...data.values }));
         setNotice(`Restored PHP ${phpConfig.php_version} defaults.`);
+        await loadPhpTune(phpConfig.php_version);
       }
     });
   }
@@ -208,6 +235,7 @@ export function PhpConfigPage({ request, isAdmin, loadServiceNames, loadPhpVersi
     if (!isAdmin) return <div className="section"><h2>{t('PHP config')}</h2><p className="hint">{t('You do not have permission to edit PHP config.')}</p></div>;
     const notInstalled = sortPhpVersions(phpVersions.supported.filter(v => !phpVersions.installed.includes(v)));
     const tuneChanges = (phpTune?.settings || []).filter(row => row.changes && !row.overridden_value);
+    const tuneOverrides = (phpTune?.settings || []).filter(row => row.overridden_value);
     const poolKey = p => `${p.max_children}|${p.idle_timeout}|${p.max_requests}|${p.request_terminate_timeout}`;
     const poolGroups = {};
     (phpTune?.pools || []).forEach(p => { (poolGroups[poolKey(p)] ||= []).push(p); });
@@ -218,21 +246,73 @@ export function PhpConfigPage({ request, isAdmin, loadServiceNames, loadPhpVersi
         <div className="section-title">
           <div><h2>{t('PHP Configuration')}</h2></div>
         </div>
-        <div className="user-create-card">
-          <label><span>{t('PHP version')}</span><select disabled={isBusy} value={phpConfig.php_version} onChange={e => { const v = e.target.value; setPhpConfig(prev => ({ ...prev, php_version: v })); loadPhpConfig(v); loadPhpTune(v); }}>
-            {phpVersions.installed.map(v => <option key={v} value={v}>PHP {v}</option>)}
-          </select></label>
+        <div className="user-create-card php-config-card">
+          <div className="php-config-toolbar">
+            <label className="php-config-version-select">
+              <span>{t('PHP version')}</span>
+              <select disabled={isBusy} value={phpConfig.php_version} onChange={e => { const v = e.target.value; setPhpConfig(prev => ({ ...prev, php_version: v })); loadPhpConfig(v); loadPhpTune(v); }}>
+                {phpVersions.installed.map(v => <option key={v} value={v}>PHP {v}</option>)}
+              </select>
+            </label>
+            <div className="php-config-toolbar-actions">
+              <button className="secondary-light" disabled={isBusy} onClick={restorePhpDefaults}><RotateCcw size={14}/>{t('Restore defaults')}</button>
+              <button disabled={isBusy} onClick={updatePhpConfig}>{t('Save')}</button>
+            </div>
+          </div>
+
+          <div className="php-config-group-title">
+            <strong>{t('Limits & Execution')}</strong>
+          </div>
           <label><span>display_errors</span><select disabled={isBusy} value={phpConfig.display_errors} onChange={e => setPhpConfig(prev => ({ ...prev, display_errors: e.target.value }))}>
             <option value="Off">{t('Off (production)')}</option><option value="On">{t('On (debug)')}</option>
           </select></label>
-          <label><span>max_execution_time</span><input disabled={isBusy} type="number" value={phpConfig.max_execution_time} onChange={e => setPhpConfig(prev => ({ ...prev, max_execution_time: e.target.value }))} /></label>
-          <label><span>max_input_time</span><input disabled={isBusy} type="number" value={phpConfig.max_input_time} onChange={e => setPhpConfig(prev => ({ ...prev, max_input_time: e.target.value }))} /></label>
-          <label><span>max_input_vars</span><input disabled={isBusy} type="number" value={phpConfig.max_input_vars} onChange={e => setPhpConfig(prev => ({ ...prev, max_input_vars: e.target.value }))} /></label>
           <label><span>memory_limit</span><input disabled={isBusy} value={phpConfig.memory_limit} onChange={e => setPhpConfig(prev => ({ ...prev, memory_limit: e.target.value }))} placeholder="1024M" /></label>
-          <label><span>post_max_size</span><input disabled={isBusy} value={phpConfig.post_max_size} onChange={e => setPhpConfig(prev => ({ ...prev, post_max_size: e.target.value }))} placeholder="1024M" /></label>
           <label><span>upload_max_filesize</span><input disabled={isBusy} value={phpConfig.upload_max_filesize} onChange={e => setPhpConfig(prev => ({ ...prev, upload_max_filesize: e.target.value }))} placeholder="1024M" /></label>
-          <button className="secondary-light" disabled={isBusy} onClick={restorePhpDefaults}><RotateCcw size={14}/>{t('Restore defaults')}</button>
-          <button disabled={isBusy} onClick={updatePhpConfig}>{t('Save')}</button>
+          <label><span>post_max_size</span><input disabled={isBusy} value={phpConfig.post_max_size} onChange={e => setPhpConfig(prev => ({ ...prev, post_max_size: e.target.value }))} placeholder="1024M" /></label>
+          <label><span>max_execution_time (s)</span><input disabled={isBusy} type="number" min="1" max="3600" value={phpConfig.max_execution_time} onChange={e => setPhpConfig(prev => ({ ...prev, max_execution_time: e.target.value }))} /></label>
+          <label><span>max_input_time (s)</span><input disabled={isBusy} type="number" min="1" max="3600" value={phpConfig.max_input_time} onChange={e => setPhpConfig(prev => ({ ...prev, max_input_time: e.target.value }))} /></label>
+          <label><span>max_input_vars</span><input disabled={isBusy} type="number" min="100" max="1000000" value={phpConfig.max_input_vars} onChange={e => setPhpConfig(prev => ({ ...prev, max_input_vars: e.target.value }))} /></label>
+          <label><span>max_file_uploads</span><input disabled={isBusy} type="number" min="1" max="1000" value={phpConfig.max_file_uploads ?? ''} onChange={e => setPhpConfig(prev => ({ ...prev, max_file_uploads: e.target.value }))} placeholder="20" /></label>
+
+          <div className="php-config-group-title">
+            <strong>{t('OPcache Settings')}</strong>
+            <span className="hint">{t('OPcache memory is allocated per PHP-FPM master process (per user account).')}</span>
+          </div>
+          <label><span>opcache.memory_consumption (MB)</span><input disabled={isBusy} type="number" min="16" max="4096" value={phpConfig.opcache_memory_consumption ?? ''} onChange={e => setPhpConfig(prev => ({ ...prev, opcache_memory_consumption: e.target.value }))} placeholder="128" /></label>
+          <label><span>opcache.interned_strings_buffer (MB)</span><input disabled={isBusy} type="number" min="4" max="512" value={phpConfig.opcache_interned_strings_buffer ?? ''} onChange={e => setPhpConfig(prev => ({ ...prev, opcache_interned_strings_buffer: e.target.value }))} placeholder="8" /></label>
+          <label><span>opcache.max_accelerated_files</span><input disabled={isBusy} type="number" min="200" max="1000000" value={phpConfig.opcache_max_accelerated_files ?? ''} onChange={e => setPhpConfig(prev => ({ ...prev, opcache_max_accelerated_files: e.target.value }))} placeholder="16229" /></label>
+          <label><span>opcache.revalidate_freq (s)</span><input disabled={isBusy} type="number" min="0" max="86400" value={phpConfig.opcache_revalidate_freq ?? ''} onChange={e => setPhpConfig(prev => ({ ...prev, opcache_revalidate_freq: e.target.value }))} placeholder="60" /></label>
+          <label><span>opcache.validate_timestamps</span><select disabled={isBusy} value={String(phpConfig.opcache_validate_timestamps ?? 1)} onChange={e => setPhpConfig(prev => ({ ...prev, opcache_validate_timestamps: Number(e.target.value) }))}>
+            <option value="1">{t('On (check file changes)')}</option>
+            <option value="0">{t('Off (max speed)')}</option>
+          </select></label>
+
+          <div className="php-config-group-title">
+            <strong>{t('Performance & Security')}</strong>
+          </div>
+          <label><span>realpath_cache_size</span><input disabled={isBusy} value={phpConfig.realpath_cache_size ?? ''} onChange={e => setPhpConfig(prev => ({ ...prev, realpath_cache_size: e.target.value }))} placeholder="4096K" /></label>
+          <label><span>realpath_cache_ttl (s)</span><input disabled={isBusy} type="number" min="0" max="86400" value={phpConfig.realpath_cache_ttl ?? ''} onChange={e => setPhpConfig(prev => ({ ...prev, realpath_cache_ttl: e.target.value }))} placeholder="600" /></label>
+          <label><span>expose_php</span><select disabled={isBusy} value={phpConfig.expose_php || 'Off'} onChange={e => setPhpConfig(prev => ({ ...prev, expose_php: e.target.value }))}>
+            <option value="Off">{t('Off (recommended)')}</option>
+            <option value="On">On</option>
+          </select></label>
+          <label>
+            <span>date.timezone</span>
+            <input disabled={isBusy} list="spanel-php-timezones" value={phpConfig.date_timezone ?? ''} onChange={e => setPhpConfig(prev => ({ ...prev, date_timezone: e.target.value }))} placeholder={t('System default (e.g. Asia/Ho_Chi_Minh)')} />
+            <datalist id="spanel-php-timezones">
+              <option value="UTC" />
+              <option value="Asia/Ho_Chi_Minh" />
+              <option value="Asia/Bangkok" />
+              <option value="Asia/Singapore" />
+              <option value="Asia/Tokyo" />
+              <option value="Asia/Seoul" />
+              <option value="Europe/London" />
+              <option value="Europe/Berlin" />
+              <option value="America/New_York" />
+              <option value="America/Los_Angeles" />
+            </datalist>
+          </label>
+
           {phpTune && tuneChanges.length > 0 && <div className="php-tune-diff">
             <strong><AlertCircle size={14}/> {t('Auto tune will change {n} setting(s) for PHP {version}', { n: tuneChanges.length, version: phpTune.php_version })}</strong>
             <span>{tuneChanges.map(row => `${row.key} ${row.current || 'unset'} → ${row.value}`).join(', ')}.</span>
@@ -240,6 +320,9 @@ export function PhpConfigPage({ request, isAdmin, loadServiceNames, loadPhpVersi
           </div>}
           {phpTune && tuneChanges.length === 0 && <div className="notice php-tune-diff">
             <Check size={14}/> PHP {phpTune.php_version} already matches what auto tune recommends for this machine ({phpTune.facts.cpu_count} CPU, {phpTune.facts.total_memory_mb} MB RAM).
+          </div>}
+          {phpTune && tuneOverrides.length > 0 && <div className="php-config-overrides-note">
+            <span>{t('Custom overrides active ({n}):', { n: tuneOverrides.length })} {tuneOverrides.map(row => `${row.key}=${row.overridden_value}`).join(', ')}.</span>
           </div>}
         </div>
         {phpTune && <div className="php-tune" style={{ marginTop: 16 }}>
