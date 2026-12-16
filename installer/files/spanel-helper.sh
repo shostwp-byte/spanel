@@ -6359,14 +6359,14 @@ validate_php_config_file() {
     [[ -z "$line" ]] && continue
     case "$line" in *$'\r'*) deny "PHP config contains a carriage return" ;; esac
     [[ "$line" == *"="* ]] || deny "invalid PHP config line: $line"
-    key="$(printf '%s' "${line%%=*}" | xargs)"
-    value="$(printf '%s' "${line#*=}" | xargs)"
+    key="$(printf '%s' "${line%%=*}" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
+    value="$(printf '%s' "${line#*=}" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
     case "$key" in
-      display_errors)
-        [[ "$value" == "On" || "$value" == "Off" ]] || deny "invalid display_errors value"
+      display_errors|expose_php)
+        [[ "$value" == "On" || "$value" == "Off" ]] || deny "invalid $key value"
         ;;
-      memory_limit|upload_max_filesize|post_max_size)
-        [[ "$value" =~ ^[0-9]{1,6}[KMG]?$ ]] || deny "invalid PHP size value for $key"
+      memory_limit|upload_max_filesize|post_max_size|realpath_cache_size)
+        [[ "$value" =~ ^[0-9]{1,6}[KkMmGg]?$ ]] || deny "invalid PHP size value for $key"
         ;;
       max_execution_time|max_input_time)
         [[ "$value" =~ ^[0-9]{1,4}$ ]] || deny "invalid integer value for $key"
@@ -6375,6 +6375,32 @@ validate_php_config_file() {
       max_input_vars)
         [[ "$value" =~ ^[0-9]{1,7}$ ]] || deny "invalid integer value for $key"
         (( 10#$value >= 100 && 10#$value <= 1000000 )) || deny "max_input_vars out of range"
+        ;;
+      max_file_uploads)
+        [[ "$value" =~ ^[0-9]{1,4}$ ]] || deny "invalid integer value for $key"
+        (( 10#$value >= 1 && 10#$value <= 1000 )) || deny "max_file_uploads out of range"
+        ;;
+      opcache.memory_consumption)
+        [[ "$value" =~ ^[0-9]{1,4}$ ]] || deny "invalid integer value for $key"
+        (( 10#$value >= 16 && 10#$value <= 4096 )) || deny "opcache.memory_consumption out of range"
+        ;;
+      opcache.interned_strings_buffer)
+        [[ "$value" =~ ^[0-9]{1,3}$ ]] || deny "invalid integer value for $key"
+        (( 10#$value >= 4 && 10#$value <= 512 )) || deny "opcache.interned_strings_buffer out of range"
+        ;;
+      opcache.max_accelerated_files)
+        [[ "$value" =~ ^[0-9]{1,7}$ ]] || deny "invalid integer value for $key"
+        (( 10#$value >= 200 && 10#$value <= 1000000 )) || deny "opcache.max_accelerated_files out of range"
+        ;;
+      opcache.revalidate_freq|realpath_cache_ttl)
+        [[ "$value" =~ ^[0-9]{1,5}$ ]] || deny "invalid integer value for $key"
+        (( 10#$value >= 0 && 10#$value <= 86400 )) || deny "$key out of range"
+        ;;
+      opcache.validate_timestamps)
+        [[ "$value" == "0" || "$value" == "1" ]] || deny "invalid opcache.validate_timestamps value"
+        ;;
+      date.timezone)
+        [[ "$value" =~ ^[A-Za-z_][A-Za-z0-9_+-]*(/[A-Za-z0-9_+-]+){0,2}$ && ${#value} -le 64 ]] || deny "invalid date.timezone value"
         ;;
       *)
         deny "unsupported PHP config directive: $key"

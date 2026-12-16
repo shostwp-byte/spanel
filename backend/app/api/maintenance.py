@@ -1575,7 +1575,7 @@ def restore_php_config_defaults(payload: PhpConfigRestore, current_user: User = 
     ensure_role(current_user.role, Role.admin)
     try:
         target = php.restore_default_php_ini(payload.php_version)
-        values = php.default_php_config(payload.php_version)
+        values = php.read_php_ini(payload.php_version)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except (OSError, RuntimeError) as exc:

@@ -493,6 +493,14 @@ button:disabled,.upload-button.disabled{background:var(--disabled-bg);color:var(
 .panel-cert-pick{display:grid;gap:5px;font-weight:700}
 .panel-cert-pick span{font-size:11px;letter-spacing:.03em;text-transform:uppercase;color:var(--text-muted)}
 .addon-list{display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(320px,1fr))}
+.php-config-toolbar{grid-column:1/-1;display:flex;flex-wrap:wrap;align-items:flex-end;justify-content:space-between;gap:12px;padding-bottom:12px;border-bottom:1px solid var(--border)}
+.php-config-version-select{min-width:180px}
+.php-config-toolbar-actions{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.php-config-group-title{grid-column:1/-1;display:flex;flex-wrap:wrap;align-items:baseline;gap:6px 12px;margin-top:6px;padding-top:10px;border-top:1px solid var(--border)}
+.php-config-toolbar + .php-config-group-title{margin-top:0;padding-top:2px;border-top:none}
+.php-config-group-title strong{font-size:12px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;color:var(--text-secondary)}
+.php-config-group-title .hint{margin:0;font-size:12px}
+.php-config-overrides-note{grid-column:1/-1;font-size:12px;color:var(--text-muted);line-height:1.5}
 .php-tune-diff{grid-column:1/-1;display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;padding:10px 13px;border-radius:var(--radius-sm);font-size:12.5px;line-height:1.5}
 .php-tune-diff:not(.notice){border:1px solid var(--warning-border);background:var(--warning-bg);color:var(--warning-text)}
 .php-tune-diff strong{display:flex;align-items:center;gap:6px;font-size:12.5px;flex:none}

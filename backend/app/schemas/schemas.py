@@ -13,6 +13,7 @@ SUPPORTED_APP_TYPES = {"wordpress", "php", "static", "application"}
 SUPPORTED_NGINX_REWRITE_MODES = {"none", "front_controller", "laravel", "codeigniter", "seohburl"}
 SUPPORTED_ROLES = {"admin", "reseller", "end_user"}
 SIZE_RE = re.compile(r"^\d{1,6}[KMG]?$")  # e.g. "512M", "1024M"
+TIMEZONE_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_+-]*(?:/[A-Za-z0-9_+-]+){0,2}$")
 PANEL_HOST_RE = re.compile(r"^(?:localhost|(?:\d{1,3}\.){3}\d{1,3}|(?:(?!-)[a-zA-Z0-9-]{1,63}\.)+[a-zA-Z]{2,})$")
 RESERVED_LINUX_USERNAMES = {
     "root", "daemon", "bin", "sys", "sync", "games", "man", "lp", "mail",
@@ -1691,6 +1692,16 @@ class PhpConfigUpdate(BaseModel):
     max_execution_time: int = Field(default=300, ge=1, le=3600)
     max_input_time: int = Field(default=600, ge=1, le=3600)
     max_input_vars: int = Field(default=10000, ge=100, le=1_000_000)
+    max_file_uploads: Optional[int] = Field(default=None, ge=1, le=1000)
+    opcache_memory_consumption: Optional[int] = Field(default=None, ge=16, le=4096)
+    opcache_interned_strings_buffer: Optional[int] = Field(default=None, ge=4, le=512)
+    opcache_max_accelerated_files: Optional[int] = Field(default=None, ge=200, le=1_000_000)
+    opcache_revalidate_freq: Optional[int] = Field(default=None, ge=0, le=86400)
+    opcache_validate_timestamps: Optional[Literal[0, 1]] = None
+    realpath_cache_size: Optional[str] = None
+    realpath_cache_ttl: Optional[int] = Field(default=None, ge=0, le=86400)
+    expose_php: Optional[Literal["On", "Off"]] = None
+    date_timezone: Optional[str] = None
 
     @field_validator("php_version")
     @classmethod
@@ -1700,10 +1711,44 @@ class PhpConfigUpdate(BaseModel):
     @field_validator("memory_limit", "upload_max_filesize", "post_max_size")
     @classmethod
     def validate_size(cls, value: str) -> str:
-        value = (value or "").strip()
+        value = (value or "").strip().upper()
         if not SIZE_RE.fullmatch(value):
             raise ValueError("must match digits optionally followed by K, M, or G")
         return value
+
+    @field_validator("realpath_cache_size")
+    @classmethod
+    def validate_optional_size(cls, value: Optional[str]) -> Optional[str]:
+        if value is None:
+            return None
+        value = value.strip().upper()
+        if not value:
+            return None
+        if not SIZE_RE.fullmatch(value):
+            raise ValueError("must match digits optionally followed by K, M, or G")
+        return value
+
+    @field_validator("date_timezone")
+    @classmethod
+    def validate_timezone(cls, value: Optional[str]) -> Optional[str]:
+        if value is None:
+            return None
+        value = value.strip()
+        if not value:
+            return None
+        if len(value) > 64 or not TIMEZONE_RE.fullmatch(value):
+            raise ValueError("must be a valid IANA timezone (e.g. UTC, Asia/Ho_Chi_Minh)")
+        return value
+
+    @model_validator(mode="after")
+    def validate_opcache_memory_ratio(self) -> "PhpConfigUpdate":
+        if (
+            self.opcache_memory_consumption is not None
+            and self.opcache_interned_strings_buffer is not None
+            and self.opcache_interned_strings_buffer >= self.opcache_memory_consumption
+        ):
+            raise ValueError("opcache_interned_strings_buffer must be smaller than opcache_memory_consumption")
+        return self
 
 
 class CronCreate(BaseModel):

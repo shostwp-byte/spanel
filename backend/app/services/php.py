@@ -11,6 +11,7 @@ from app.schemas.schemas import PhpConfigUpdate
 from app.services.shell import shell
 
 SUPPORTED_PHP_VERSIONS = ("5.6", "7.4", "8.0", "8.1", "8.2", "8.3", "8.4", "8.5")
+PHP_ETC_DIR = Path("/etc/php")
 
 
 def _safe_ini_value(value: str) -> str:
@@ -19,13 +20,33 @@ def _safe_ini_value(value: str) -> str:
     return value
 
 
+def _normalize_on_off(value: str) -> str:
+    return "On" if str(value).strip().lower() in {"1", "true", "on", "yes"} else "Off"
+
+
+def _normalize_zero_one(value: str | int) -> int:
+    return 0 if str(value).strip().lower() in {"0", "false", "off", "no"} else 1
+
+
+def _strip_ini_value(raw: str) -> str:
+    val = raw.strip()
+    if val and val[0] in {'"', "'"}:
+        quote = val[0]
+        end = val.find(quote, 1)
+        if end != -1:
+            return val[1:end].strip()
+    if ";" in val:
+        val = val.split(";", 1)[0].strip()
+    return val.strip('"').strip("'").strip()
+
+
 def update_php_ini(payload: PhpConfigUpdate) -> str:
     php_version = payload.php_version
     if php_version not in SUPPORTED_PHP_VERSIONS:
         allowed = ", ".join(sorted(SUPPORTED_PHP_VERSIONS))
         raise ValueError(f"Unsupported PHP version. Allowed: {allowed}")
-    display_errors = "On" if str(payload.display_errors).lower() in {"1", "true", "on", "yes"} else "Off"
-    content = "\n".join([
+    display_errors = _normalize_on_off(payload.display_errors)
+    lines = [
         f"display_errors = {display_errors}",
         f"memory_limit = {_safe_ini_value(payload.memory_limit)}",
         f"upload_max_filesize = {_safe_ini_value(payload.upload_max_filesize)}",
@@ -33,9 +54,30 @@ def update_php_ini(payload: PhpConfigUpdate) -> str:
         f"max_execution_time = {int(payload.max_execution_time)}",
         f"max_input_time = {int(payload.max_input_time)}",
         f"max_input_vars = {int(payload.max_input_vars)}",
-        "",
-    ])
-    target = Path(f"/etc/php/{php_version}/fpm/conf.d/99-spanel.ini")
+    ]
+    if payload.max_file_uploads is not None:
+        lines.append(f"max_file_uploads = {int(payload.max_file_uploads)}")
+    if payload.opcache_memory_consumption is not None:
+        lines.append(f"opcache.memory_consumption = {int(payload.opcache_memory_consumption)}")
+    if payload.opcache_interned_strings_buffer is not None:
+        lines.append(f"opcache.interned_strings_buffer = {int(payload.opcache_interned_strings_buffer)}")
+    if payload.opcache_max_accelerated_files is not None:
+        lines.append(f"opcache.max_accelerated_files = {int(payload.opcache_max_accelerated_files)}")
+    if payload.opcache_revalidate_freq is not None:
+        lines.append(f"opcache.revalidate_freq = {int(payload.opcache_revalidate_freq)}")
+    if payload.opcache_validate_timestamps is not None:
+        lines.append(f"opcache.validate_timestamps = {int(payload.opcache_validate_timestamps)}")
+    if payload.realpath_cache_size:
+        lines.append(f"realpath_cache_size = {_safe_ini_value(payload.realpath_cache_size)}")
+    if payload.realpath_cache_ttl is not None:
+        lines.append(f"realpath_cache_ttl = {int(payload.realpath_cache_ttl)}")
+    if payload.expose_php is not None:
+        lines.append(f"expose_php = {_normalize_on_off(payload.expose_php)}")
+    if payload.date_timezone:
+        lines.append(f"date.timezone = {_safe_ini_value(payload.date_timezone)}")
+    lines.append("")
+    content = "\n".join(lines)
+    target = PHP_ETC_DIR / php_version / "fpm" / "conf.d" / "99-spanel.ini"
     if settings.command_dry_run:
         return content
     shell.privileged(
@@ -63,6 +105,54 @@ PHP_CONFIG_KEYS = {
     "max_input_vars": "10000",
 }
 
+PHP_EXTRA_CONFIG_DEFAULTS = {
+    "max_file_uploads": 20,
+    "opcache_memory_consumption": 128,
+    "opcache_interned_strings_buffer": 8,
+    "opcache_max_accelerated_files": 16229,
+    "opcache_revalidate_freq": 60,
+    "opcache_validate_timestamps": 1,
+    "realpath_cache_size": "4096K",
+    "realpath_cache_ttl": 600,
+    "expose_php": "Off",
+    "date_timezone": "",
+}
+
+_INI_KEY_TO_FIELD = {
+    "display_errors": "display_errors",
+    "memory_limit": "memory_limit",
+    "upload_max_filesize": "upload_max_filesize",
+    "post_max_size": "post_max_size",
+    "max_execution_time": "max_execution_time",
+    "max_input_time": "max_input_time",
+    "max_input_vars": "max_input_vars",
+    "max_file_uploads": "max_file_uploads",
+    "opcache.memory_consumption": "opcache_memory_consumption",
+    "opcache.interned_strings_buffer": "opcache_interned_strings_buffer",
+    "opcache.max_accelerated_files": "opcache_max_accelerated_files",
+    "opcache.revalidate_freq": "opcache_revalidate_freq",
+    "opcache.validate_timestamps": "opcache_validate_timestamps",
+    "realpath_cache_size": "realpath_cache_size",
+    "realpath_cache_ttl": "realpath_cache_ttl",
+    "expose_php": "expose_php",
+    "date.timezone": "date_timezone",
+}
+
+_INT_FIELD_BOUNDS = {
+    "max_execution_time": (1, 3600),
+    "max_input_time": (1, 3600),
+    "max_input_vars": (100, 1_000_000),
+    "max_file_uploads": (1, 1000),
+    "opcache_memory_consumption": (16, 4096),
+    "opcache_interned_strings_buffer": (4, 512),
+    "opcache_max_accelerated_files": (200, 1_000_000),
+    "opcache_revalidate_freq": (0, 86400),
+    "realpath_cache_ttl": (0, 86400),
+}
+
+_SIZE_FIELDS = {"memory_limit", "upload_max_filesize", "post_max_size", "realpath_cache_size"}
+_ON_OFF_FIELDS = {"display_errors", "expose_php"}
+
 
 def default_php_config(php_version: str) -> dict:
     if php_version not in SUPPORTED_PHP_VERSIONS:
@@ -77,35 +167,76 @@ def default_php_config(php_version: str) -> dict:
         "max_execution_time": int(PHP_CONFIG_KEYS["max_execution_time"]),
         "max_input_time": int(PHP_CONFIG_KEYS["max_input_time"]),
         "max_input_vars": int(PHP_CONFIG_KEYS["max_input_vars"]),
+        **PHP_EXTRA_CONFIG_DEFAULTS,
     }
 
 
 def restore_default_php_ini(php_version: str) -> str:
-    return update_php_ini(PhpConfigUpdate(**default_php_config(php_version)))
+    """Restore 99-spanel.ini to the base core defaults and clear extra overrides.
+
+    Leaving OPcache and performance directives unset in 99-spanel.ini allows
+    95-spanel-tune.ini (Auto tune PHP) or PHP defaults to take effect again.
+    """
+    if php_version not in SUPPORTED_PHP_VERSIONS:
+        allowed = ", ".join(sorted(SUPPORTED_PHP_VERSIONS))
+        raise ValueError(f"Unsupported PHP version. Allowed: {allowed}")
+    return update_php_ini(
+        PhpConfigUpdate(
+            php_version=php_version,
+            display_errors=PHP_CONFIG_KEYS["display_errors"],
+            memory_limit=PHP_CONFIG_KEYS["memory_limit"],
+            upload_max_filesize=PHP_CONFIG_KEYS["upload_max_filesize"],
+            post_max_size=PHP_CONFIG_KEYS["post_max_size"],
+            max_execution_time=int(PHP_CONFIG_KEYS["max_execution_time"]),
+            max_input_time=int(PHP_CONFIG_KEYS["max_input_time"]),
+            max_input_vars=int(PHP_CONFIG_KEYS["max_input_vars"]),
+        )
+    )
 
 
 def read_php_ini(php_version: str) -> dict:
     if php_version not in SUPPORTED_PHP_VERSIONS:
         allowed = ", ".join(sorted(SUPPORTED_PHP_VERSIONS))
         raise ValueError(f"Unsupported PHP version. Allowed: {allowed}")
-    values = dict(PHP_CONFIG_KEYS)
+    values = default_php_config(php_version)
+    base = PHP_ETC_DIR / php_version / "fpm"
+    # Read in PHP's exact load order so values set by Auto tune PHP
+    # (95-spanel-tune.ini) are visible and preserved unless overridden in 99-spanel.ini.
     for path in [
-        Path(f"/etc/php/{php_version}/fpm/php.ini"),
-        Path(f"/etc/php/{php_version}/fpm/conf.d/99-spanel.ini"),
+        base / "php.ini",
+        base / "conf.d" / "95-spanel-tune.ini",
+        base / "conf.d" / "99-spanel.ini",
     ]:
         if not path.exists():
             continue
         for line in path.read_text(encoding="utf-8", errors="ignore").splitlines():
             line = line.strip()
-            if not line or line.startswith(";") or "=" not in line:
+            if not line or line.startswith((";", "#")) or "=" not in line:
                 continue
-            key, value = [part.strip() for part in line.split("=", 1)]
-            if key in values:
-                values[key] = value
+            key, raw_value = [part.strip() for part in line.split("=", 1)]
+            field = _INI_KEY_TO_FIELD.get(key)
+            if not field:
+                continue
+            val = _strip_ini_value(raw_value)
+            if not val:
+                continue
+            if field in _ON_OFF_FIELDS:
+                values[field] = _normalize_on_off(val)
+            elif field == "opcache_validate_timestamps":
+                values[field] = _normalize_zero_one(val)
+            elif field in _SIZE_FIELDS:
+                values[field] = val.upper()
+            elif field in _INT_FIELD_BOUNDS:
+                lo, hi = _INT_FIELD_BOUNDS[field]
+                try:
+                    parsed = int(val)
+                except ValueError:
+                    continue
+                if lo <= parsed <= hi:
+                    values[field] = parsed
+            else:
+                values[field] = val
     values["php_version"] = php_version
-    values["max_execution_time"] = int(values["max_execution_time"])
-    values["max_input_time"] = int(values["max_input_time"])
-    values["max_input_vars"] = int(values["max_input_vars"])
     return values
 
 
@@ -118,7 +249,6 @@ PHP_EXTENSIONS = tuple("apcu bcmath bz2 curl enchant gd gmp igbinary imagick ima
 # on Linux x86_64 and aarch64.
 IONCUBE_SUPPORTED_PHP_VERSIONS = ("5.6", "7.4", "8.1", "8.2", "8.3", "8.4", "8.5")
 IONCUBE_SUPPORTED_ARCHES = ("x86_64", "amd64", "aarch64", "arm64")
-PHP_ETC_DIR = Path("/etc/php")
 IONCUBE_DIR = Path("/usr/local/ioncube")
 
 # `php -m` names where they differ from the package: php-mysql brings mysqli
