@@ -68,6 +68,7 @@ export function Terminal({ websiteId, apiBase = '/api' }) {
   // Commands waiting to run. The websocket protocol is one command at a time,
   // so a pasted script is queued here and drained on each "exit" message.
   const queueRef = useRef([]);
+  const ptyModeRef = useRef(false);
   const [connected, setConnected] = useState(false);
   const [error, setError] = useState(null);
 
@@ -180,8 +181,12 @@ export function Terminal({ websiteId, apiBase = '/api' }) {
       cursorRef.current = 0;
       runningRef.current = false;
       promptVisibleRef.current = false;
+      ptyModeRef.current = false;
       queueRef.current = [];
       termRef.current?.write('\x1b[1;32mConnected\x1b[0m\r\n');
+      if (termRef.current) {
+        ws.send(JSON.stringify({ type: 'resize', cols: termRef.current.cols, rows: termRef.current.rows }));
+      }
     };
 
     ws.onmessage = (event) => {
@@ -193,7 +198,11 @@ export function Terminal({ websiteId, apiBase = '/api' }) {
         return;
       }
 
-      if (msg.type === 'output') {
+      if (msg.type === 'mode') {
+        ptyModeRef.current = msg.mode === 'pty';
+      } else if (msg.type === 'pty_output') {
+        termRef.current?.write(String(msg.data || ''));
+      } else if (msg.type === 'output') {
         termRef.current?.write(normalizeOutput(msg.data));
       } else if (msg.type === 'exit') {
         runningRef.current = false;
@@ -301,6 +310,11 @@ export function Terminal({ websiteId, apiBase = '/api' }) {
       const ws = wsRef.current;
       if (!ws || ws.readyState !== WebSocket.OPEN) {
         if (data === '\r' || data === '\n') term.write('\r\n\x1b[31mNot connected.\x1b[0m\r\n');
+        return;
+      }
+
+      if (ptyModeRef.current) {
+        ws.send(JSON.stringify({ type: 'pty_input', data }));
         return;
       }
 

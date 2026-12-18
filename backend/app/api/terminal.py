@@ -1,7 +1,9 @@
 """Terminal API endpoints."""
 
+import asyncio
 import json
 import logging
+import os
 from pathlib import Path
 from urllib.parse import urlparse
 
@@ -255,6 +257,68 @@ async def terminal_websocket(
 
     await websocket.accept()
     cwd = terminal.default_cwd(website.root_path)
+
+    # PR-18: Prefer real Interactive PTY inside Mount Namespace on Linux production.
+    if terminal.pty_supported():
+        await websocket.send_json({"type": "mode", "mode": "pty"})
+        master_fd = -1
+        proc = None
+        reader_task = None
+        try:
+            master_fd, proc = terminal.spawn_pty_session(
+                website.linux_user,
+                cwd,
+                php_version=getattr(website, "php_version", None),
+            )
+            loop = asyncio.get_running_loop()
+
+            async def _pump_pty_output():
+                while True:
+                    chunk = await loop.run_in_executor(None, os.read, master_fd, 4096)
+                    if not chunk:
+                        break
+                    await websocket.send_json({
+                        "type": "pty_output",
+                        "data": chunk.decode("utf-8", errors="replace"),
+                    })
+
+            reader_task = asyncio.create_task(_pump_pty_output())
+            while True:
+                message = await websocket.receive_text()
+                try:
+                    msg = json.loads(message)
+                except json.JSONDecodeError:
+                    continue
+                msg_type = msg.get("type")
+                if msg_type == "ping":
+                    await websocket.send_json({"type": "pong"})
+                elif msg_type in ("pty_input", "input"):
+                    raw_text = str(msg.get("data", ""))
+                    if msg_type == "input" and not raw_text.endswith("\n"):
+                        raw_text += "\n"
+                    os.write(master_fd, raw_text.encode("utf-8", errors="replace"))
+                elif msg_type == "resize":
+                    terminal.resize_pty(master_fd, int(msg.get("cols") or 80), int(msg.get("rows") or 24))
+        except WebSocketDisconnect:
+            pass
+        except Exception:
+            logger.exception("PTY terminal websocket failed for website %s", website_id)
+        finally:
+            if reader_task is not None:
+                reader_task.cancel()
+            if proc is not None:
+                try:
+                    proc.terminate()
+                except Exception:
+                    pass
+            if master_fd >= 0:
+                try:
+                    os.close(master_fd)
+                except OSError:
+                    pass
+        return
+
+    await websocket.send_json({"type": "mode", "mode": "line"})
     await websocket.send_json({"type": "cwd", "data": cwd})
 
     try:

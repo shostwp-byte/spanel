@@ -91,6 +91,7 @@ HELPER_ALLOWED_MODULES=(
   "40-firewall.sh"
   "50-maldet.sh"
   "60-pg-redis.sh"
+  "70-terminal-pty.sh"
 )
 
 resolve_helper_module_dir() {
@@ -10069,6 +10070,10 @@ EOF
 
   redis-socket-disable)
     redis_socket_disable "${1:-}"
+    ;;
+
+  terminal-pty)
+    terminal_pty_session "${1:-}" "${2:-}" "${3:-}"
     ;;
 
   *)

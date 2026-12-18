@@ -14,7 +14,73 @@ from pathlib import Path
 from typing import Optional, Set
 
 from app.services import site_users
-from app.services.shell import shell
+from app.services.shell import HELPER_PATH, _use_helper, shell
+
+
+def pty_supported() -> bool:
+    """Return True when real Linux PTY + systemd-run helper isolation is available."""
+    if os.name != "posix":
+        return False
+    from app.core.config import settings
+
+    if settings.command_dry_run or not _use_helper():
+        return False
+    try:
+        import fcntl  # noqa: F401
+        import pty  # noqa: F401
+        import termios  # noqa: F401
+    except ImportError:
+        return False
+    return os.path.exists(HELPER_PATH)
+
+
+def resize_pty(master_fd: int, cols: int, rows: int) -> None:
+    """Update PTY window dimensions via TIOCSWINSZ."""
+    if os.name != "posix" or master_fd < 0:
+        return
+    import fcntl
+    import struct
+    import termios
+
+    safe_cols = max(20, min(400, int(cols or 80)))
+    safe_rows = max(5, min(200, int(rows or 24)))
+    winsize = struct.pack("HHHH", safe_rows, safe_cols, 0, 0)
+    fcntl.ioctl(master_fd, termios.TIOCSWINSZ, winsize)
+
+
+def spawn_pty_session(
+    linux_user: str,
+    cwd: str,
+    *,
+    php_version: Optional[str] = None,
+    cols: int = 80,
+    rows: int = 24,
+):
+    """Spawn an interactive confined PTY shell through spanel-helper terminal-pty."""
+    import pty
+    import subprocess
+
+    master_fd, slave_fd = pty.openpty()
+    try:
+        resize_pty(master_fd, cols, rows)
+        geteuid = getattr(os, "geteuid", None)
+        if geteuid is not None and geteuid() == 0:
+            argv = ["env", "SUDO_USER=spanel", HELPER_PATH, "terminal-pty", linux_user, cwd, php_version or ""]
+        else:
+            argv = ["sudo", "-n", HELPER_PATH, "terminal-pty", linux_user, cwd, php_version or ""]
+        proc = subprocess.Popen(
+            argv,
+            stdin=slave_fd,
+            stdout=slave_fd,
+            stderr=slave_fd,
+            close_fds=True,
+        )
+    except Exception:
+        os.close(master_fd)
+        raise
+    finally:
+        os.close(slave_fd)
+    return master_fd, proc
 
 # Toolchains a PHP / WordPress / Laravel site actually needs.
 RUNTIME_COMMANDS: Set[str] = {
