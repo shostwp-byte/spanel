@@ -45,12 +45,14 @@ export function buildWorkspaceTabItems() {
 
 export function SiteWorkspacePage({
   websites = [],
+  websitesLoading = false,
   workspaceDomain = '',
   workspaceTab = 'overview',
   onSelectTab,
   onSwitchDomain,
   onBackToDomains,
   onSelectWebsiteId,
+  canOpenWordPressManager = true,
   websiteUrl,
   openWebsiteTerminal,
   navigateToPage,
@@ -61,6 +63,7 @@ export function SiteWorkspacePage({
   const site = resolveWorkspaceSite(websites, workspaceDomain);
   const activeTab = WORKSPACE_TABS.includes(workspaceTab) ? workspaceTab : 'overview';
   const [perf, setPerf] = useState(null);
+  const [perfError, setPerfError] = useState('');
   const [perfBusy, setPerfBusy] = useState(false);
 
   useEffect(() => {
@@ -70,32 +73,46 @@ export function SiteWorkspacePage({
   }, [site?.id, onSelectWebsiteId]);
 
   useEffect(() => {
+    setPerf(null);
+    setPerfError('');
     if (!site?.id || !request || activeTab !== 'overview') return undefined;
     let cancelled = false;
     request(`/websites/${site.id}/performance`, { silent: true })
       .then(data => {
-        if (!cancelled && data) setPerf(data);
+        if (!cancelled) {
+          if (data) {
+            setPerf(data);
+            setPerfError('');
+          } else {
+            setPerfError(t('Unable to load performance settings for this domain.'));
+          }
+        }
       })
-      .catch(() => {});
+      .catch(err => {
+        if (!cancelled) {
+          setPerfError(err?.message || t('Unable to load performance settings for this domain.'));
+        }
+      });
     return () => {
       cancelled = true;
     };
   }, [site?.id, activeTab]);
 
   async function savePerf(patch) {
-    if (!site?.id || !request) return;
+    if (!site?.id || !request || !perf) return;
     setPerfBusy(true);
     try {
       const next = await request(`/websites/${site.id}/performance`, {
         method: 'PUT',
         body: JSON.stringify({
-          brotli_enabled: patch.brotli_enabled ?? perf?.brotli_enabled,
-          fastcgi_cache_enabled: patch.fastcgi_cache_enabled ?? perf?.fastcgi_cache_enabled,
-          cache_preset: patch.cache_preset ?? perf?.cache_preset ?? 'wordpress',
+          brotli_enabled: patch.brotli_enabled ?? perf.brotli_enabled,
+          fastcgi_cache_enabled: patch.fastcgi_cache_enabled ?? perf.fastcgi_cache_enabled,
+          cache_preset: patch.cache_preset ?? perf.cache_preset ?? 'wordpress',
         }),
       });
       if (next) {
         setPerf(next);
+        setPerfError('');
         setNotice?.(t('Performance stack updated.'));
       }
     } finally {
@@ -131,7 +148,11 @@ export function SiteWorkspacePage({
         <SectionCard>
           <EmptyState
             icon={Globe}
-            message={t('Website not found or you do not have access to this domain.')}
+            message={
+              websitesLoading
+                ? t('Loading website details...')
+                : t('Website not found or you do not have access to this domain.')
+            }
           />
         </SectionCard>
       </div>
@@ -272,7 +293,7 @@ export function SiteWorkspacePage({
                   <span>{action.label}</span>
                 </button>
               ))}
-              {appType === 'wordpress' && navigateToPage && (
+              {appType === 'wordpress' && canOpenWordPressManager && navigateToPage && (
                 <button
                   type="button"
                   className="sp-ui-ws-action-btn"
@@ -300,6 +321,11 @@ export function SiteWorkspacePage({
             }
           >
             <div className="sp-ui-stack-sm">
+              {perfError && (
+                <div className="hint" style={{ color: 'var(--danger-text, #991b1b)' }}>
+                  {perfError}
+                </div>
+              )}
               <div className="sp-ui-kv-row">
                 <span className="sp-ui-inline-row">
                   <Zap size={14} />
@@ -313,7 +339,7 @@ export function SiteWorkspacePage({
                 <label className="sp-ui-inline-row">
                   <input
                     type="checkbox"
-                    disabled={perfBusy || !perf?.brotli_supported}
+                    disabled={perfBusy || !perf || !perf.brotli_supported}
                     checked={Boolean(perf?.brotli_enabled)}
                     onChange={e => savePerf({ brotli_enabled: e.target.checked })}
                   />
@@ -327,7 +353,7 @@ export function SiteWorkspacePage({
                 <label className="sp-ui-inline-row">
                   <input
                     type="checkbox"
-                    disabled={perfBusy || !request}
+                    disabled={perfBusy || !request || !perf}
                     checked={Boolean(perf?.fastcgi_cache_enabled)}
                     onChange={e => savePerf({ fastcgi_cache_enabled: e.target.checked })}
                   />
@@ -335,7 +361,7 @@ export function SiteWorkspacePage({
                 </label>
                 <select
                   aria-label={t('Cache Bypass Preset')}
-                  disabled={perfBusy || !request}
+                  disabled={perfBusy || !request || !perf}
                   value={perf?.cache_preset || (appType === 'php' ? 'laravel' : 'wordpress')}
                   onChange={e => savePerf({ cache_preset: e.target.value, fastcgi_cache_enabled: true })}
                 >

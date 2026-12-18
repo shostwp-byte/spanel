@@ -91,4 +91,38 @@ describe('PR-05: Site-Centric Workspace', () => {
     expect(html).toContain('Website not found or you do not have access to this domain.');
     expect(html).not.toContain('sp-ui-ws-pane');
   });
+
+  it('shows loading message instead of not-found while websites are still loading (R25 P3 #18)', () => {
+    const html = renderToStaticMarkup(
+      <SiteWorkspacePage
+        websites={[]}
+        websitesLoading={true}
+        workspaceDomain="shost.vn"
+        workspaceTab="overview"
+        onBackToDomains={() => {}}
+      />
+    );
+    expect(html).toContain('Loading website details...');
+    expect(html).not.toContain('Website not found');
+  });
+
+  it('hides WordPress Manager button when role cannot access wordpress_manager (R25 P3 #19)', () => {
+    const html = renderToStaticMarkup(
+      <SiteWorkspacePage
+        websites={sampleSites}
+        workspaceDomain="shost.vn"
+        workspaceTab="overview"
+        canOpenWordPressManager={false}
+        navigateToPage={() => {}}
+      />
+    );
+    expect(html).not.toContain('WordPress Manager');
+  });
+
+  it('translates Success and all Backups.jsx confirmation strings in vi.js (R25 P3 #22 & Backups i18n)', async () => {
+    const { vi: viLocale } = await import('../../locales/vi.js');
+    expect(viLocale.Success).toBe('Thành công');
+    expect(viLocale['Delete backup archive "{name}"? This cannot be undone.']).toBeTruthy();
+    expect(viLocale['Rotate password for PostgreSQL database "{name}"? Existing apps using the old password will fail until updated.']).toBeTruthy();
+  });
 });

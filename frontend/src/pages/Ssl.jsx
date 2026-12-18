@@ -13,14 +13,18 @@ import {
 import { useAppContext } from '../contexts/AppContext.jsx';
 import { t, useLanguage } from '../i18n.js';
 
-export function SslPage({ request, loadCfZone, refreshAll, enableSsl }) {
+export function SslPage({ request, loadCfZone, refreshAll, enableSsl, lockedDomain = '' }) {
   const {
     loading, setError, setNotice, selectedWebsiteId, setSelectedWebsiteId, websites,
     cfZone, wildcardToken, setWildcardToken, sharedSource, setSharedSource,
     navigateToPage,
   } = useAppContext();
   const [language] = useLanguage();
-  const currentSite = websites.find(site => String(site.id) === String(selectedWebsiteId)) || websites[0] || null;
+  const normalizedLocked = String(lockedDomain || '').trim().toLowerCase();
+  const lockedSite = normalizedLocked
+    ? websites.find(site => String(site.domain || '').trim().toLowerCase() === normalizedLocked) || null
+    : null;
+  const currentSite = lockedSite || websites.find(site => String(site.id) === String(selectedWebsiteId)) || websites[0] || null;
 
   const [sslMode, setSslMode] = useState('letsencrypt');
   const [searchQuery, setSearchQuery] = useState('');
@@ -158,7 +162,9 @@ export function SslPage({ request, loadCfZone, refreshAll, enableSsl }) {
             <span className="ssl-domain-picker-label">{t('Domain')}:</span>
             <div className="ssl-domain-pill">
               <Globe size={14} className="ssl-domain-pill-icon" />
-              {websites.length === 0 ? (
+              {lockedSite || normalizedLocked ? (
+                <strong data-testid="ssl-locked-domain">{lockedSite?.domain || lockedDomain}</strong>
+              ) : websites.length === 0 ? (
                 <span className="ssl-domain-pill-empty">{t('No domains yet.')}</span>
               ) : (
                 <select

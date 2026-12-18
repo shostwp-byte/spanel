@@ -49,6 +49,11 @@ export function PgRedisSection({ request, setNotice, copyText, initialState = nu
   }
 
   async function handleRotatePg(dbName) {
+    const ok = await confirmDialog(
+      t('Rotate password for PostgreSQL database "{name}"? Existing apps using the old password will fail until updated.', { name: dbName }),
+      { tone: 'danger', title: t('Rotate PostgreSQL Password') }
+    );
+    if (!ok) return;
     setBusy(true);
     try {
       const res = await request(`/pg-redis/postgres/databases/${encodeURIComponent(dbName)}/password`, {

@@ -197,7 +197,7 @@ export function BackupsPage({ request, isAdmin, isReseller, API }) {
         if (completedNow.length > 0) {
           for (const finished of completedNow) {
             if (finished.status === 'done') {
-              setNotice(finished.message || t('backupCompleted'));
+              setNotice(finished.message || t('Backup completed.'));
             } else if (finished.error) {
               setError(finished.error);
             }
@@ -239,7 +239,7 @@ export function BackupsPage({ request, isAdmin, isReseller, API }) {
         }),
       });
       if (data) {
-        queueBackupJob(data, t('websiteBackupRunningInBackground'));
+        queueBackupJob(data, t('Website backup is running in the background.'));
         if (usedPassphrase) {
           const siteObj = (websites || []).find((w) => String(w.id) === String(selectedWebsiteId));
           setBackupSecretBanner({
@@ -262,7 +262,7 @@ export function BackupsPage({ request, isAdmin, isReseller, API }) {
   async function createUserBackup() {
     const targetUserId = isManager ? Number(selectedBackupUserId) : Number(users[0]?.id || 0);
     if (!targetUserId) {
-      setError(t('selectUserForBackup'));
+      setError(t('Please select a user to back up.'));
       return;
     }
     setLoading(true);
@@ -278,7 +278,7 @@ export function BackupsPage({ request, isAdmin, isReseller, API }) {
       });
       queueBackupJob(
         data,
-        selectedUserBackupTargetId ? t('fullUserBackupSftpRunningInBackground') : t('fullUserBackupRunningInBackground')
+        selectedUserBackupTargetId ? t('Full user backup to remote SFTP is running in the background.') : t('Full user backup is running in the background.')
       );
     } catch (err) {
       setError(err.message);
@@ -319,7 +319,7 @@ export function BackupsPage({ request, isAdmin, isReseller, API }) {
       // A database whose remote host is not configured here was put on the
       // local MariaDB instead; say so rather than leave it to be discovered.
       const dbNotes = (data.database_notes || []).join('; ');
-      setNotice(t('restoredUserBackupSummary', {
+      setNotice(t('Restored user "{username}" ({count} website(s)).', {
         username: data.username,
         count: data.websites?.length || 0,
       }) + ` (Chế độ: ${modeLabels[userRestoreMode] || userRestoreMode})`
@@ -425,7 +425,7 @@ export function BackupsPage({ request, isAdmin, isReseller, API }) {
 
   async function deleteUserBackupItem(item) {
     if (!item?.backup_file) return;
-    if (!(await confirmDialog(t('confirmDeleteBackup', { name: item.filename })))) return;
+    if (!(await confirmDialog(t('Delete backup archive "{name}"? This cannot be undone.', { name: item.filename })))) return;
     setLoading(true);
     setError('');
     try {
@@ -433,7 +433,7 @@ export function BackupsPage({ request, isAdmin, isReseller, API }) {
         method: 'DELETE',
       });
       await loadUserBackups();
-      setNotice(t('deletedBackupFile', { file: item.filename }));
+      setNotice(t('Deleted backup file "{file}".', { file: item.filename }));
     } catch (err) {
       setError(err.message);
     } finally {
@@ -514,7 +514,7 @@ export function BackupsPage({ request, isAdmin, isReseller, API }) {
   async function saveBackupSchedule(event) {
     event.preventDefault();
     if (!scheduleForm.all_users && scheduleForm.user_ids.length === 0) {
-      setError(t('selectAtLeastOneBackupUser'));
+      setError(t('Select at least one user to include in the backup schedule.'));
       return;
     }
     setLoading(true);
@@ -542,7 +542,7 @@ export function BackupsPage({ request, isAdmin, isReseller, API }) {
           method: 'POST',
           body: JSON.stringify(payload),
         });
-        setNotice(t('createdBackupSchedule'));
+        setNotice(t('Backup schedule created.'));
       }
       cancelEditSchedule();
       await loadBackupSchedules();
@@ -570,14 +570,14 @@ export function BackupsPage({ request, isAdmin, isReseller, API }) {
   }
 
   async function deleteBackupSchedule(item) {
-    if (!(await confirmDialog(t('confirmDeleteBackupSchedule')))) return;
+    if (!(await confirmDialog(t('Delete this backup schedule?')))) return;
     setLoading(true);
     setError('');
     try {
       await request(`/maintenance/backup-schedules/${item.id}`, { method: 'DELETE' });
       if (editingScheduleId === item.id) cancelEditSchedule();
       await loadBackupSchedules();
-      setNotice(t('deletedBackupSchedule'));
+      setNotice(t('Backup schedule deleted.'));
     } catch (err) {
       setError(err.message);
     } finally {
@@ -590,7 +590,7 @@ export function BackupsPage({ request, isAdmin, isReseller, API }) {
     setError('');
     try {
       const res = await request(`/maintenance/backup-schedules/${item.id}/run`, { method: 'POST' });
-      setNotice(res.detail || t('backupScheduleRunningNow'));
+      setNotice(res.detail || t('Backup schedule started in the background.'));
       await loadBackupSchedules();
       window.setTimeout(() => {
         loadBackupSchedules();
@@ -630,7 +630,7 @@ export function BackupsPage({ request, isAdmin, isReseller, API }) {
   async function loadRestoreListing(specOverride = null) {
     const spec = specOverride || currentRestoreSourceSpec();
     if (spec.kind === 'target' && !spec.target_id) {
-      setError(t('selectBackupDestination'));
+      setError(t('Please select a backup destination.'));
       return;
     }
     setRestoreBusy(true);
@@ -662,7 +662,7 @@ export function BackupsPage({ request, isAdmin, isReseller, API }) {
     if (picked.length === 0) return;
     const spec = currentRestoreSourceSpec();
     if (spec.kind === 'target' && !spec.target_id) {
-      setError(t('selectBackupDestination'));
+      setError(t('Please select a backup destination.'));
       return;
     }
     setRestoreBusy(true);
@@ -675,7 +675,7 @@ export function BackupsPage({ request, isAdmin, isReseller, API }) {
         method: 'POST',
         body: formData,
       });
-      setNotice(t('uploadedRestoreBackups', { files: (res.uploaded || []).join(', ') }));
+      setNotice(t('Uploaded backup archive(s): {files}', { files: (res.uploaded || []).join(', ') }));
       await loadRestoreListing(spec);
       if (spec.kind === 'local') loadUserBackups();
     } catch (err) {
@@ -690,8 +690,8 @@ export function BackupsPage({ request, isAdmin, isReseller, API }) {
     const existingSet = new Set(restoreListing.existing || []);
     const willOverwrite = restorePicks.filter((acct) => existingSet.has(acct));
     const msg = willOverwrite.length > 0
-      ? t('confirmRestoreOverwrite', { count: restorePicks.length, overwrite: willOverwrite.join(', ') })
-      : t('confirmRestoreAccounts', { count: restorePicks.length });
+      ? t('Restore {count} account(s)? Existing data will be overwritten for: {overwrite}.', { count: restorePicks.length, overwrite: willOverwrite.join(', ') })
+      : t('Restore {count} selected account(s)?', { count: restorePicks.length });
     if (!(await confirmDialog(msg))) return;
 
     const byKey = new Map((restoreListing.items || []).map((it) => [it.key, it]));
@@ -734,7 +734,7 @@ export function BackupsPage({ request, isAdmin, isReseller, API }) {
       setShowDestinationForm(false);
       await loadSftpTargets();
       setSelectedBackupTargetId(String(created.id));
-      setNotice(t('savedBackupTarget', { name: created.name }));
+      setNotice(t('Saved remote backup target "{name}".', { name: created.name }));
     } catch (err) {
       setError(err.message);
     } finally {
@@ -743,13 +743,13 @@ export function BackupsPage({ request, isAdmin, isReseller, API }) {
   }
 
   async function deleteSftpTarget(target) {
-    if (!(await confirmDialog(t('confirmDeleteSftpTarget', { name: target.name })))) return;
+    if (!(await confirmDialog(t('Delete remote SFTP target "{name}"?', { name: target.name })))) return;
     setLoading(true);
     setError('');
     try {
       await request(`/maintenance/sftp-targets/${target.id}`, { method: 'DELETE' });
       await loadSftpTargets();
-      setNotice(t('deletedSftpTarget', { name: target.name }));
+      setNotice(t('Deleted remote SFTP target "{name}".', { name: target.name }));
     } catch (err) {
       setError(err.message);
     } finally {
@@ -773,7 +773,7 @@ export function BackupsPage({ request, isAdmin, isReseller, API }) {
           backup_mode: siteBackupMode,
         }),
       });
-      queueBackupJob(data, t('sftpBackupRunningInBackground'));
+      queueBackupJob(data, t('Remote SFTP backup is running in the background.'));
     } catch (err) {
       setError(err.message);
     } finally {
@@ -795,7 +795,7 @@ export function BackupsPage({ request, isAdmin, isReseller, API }) {
         body: formData,
       });
       await loadBackups(selectedWebsiteId);
-      setNotice(t('uploadedBackupFile', { file: data.backup_file }));
+      setNotice(t('Uploaded backup file "{file}".', { file: data.backup_file }));
     } catch (err) {
       setError(err.message);
     } finally {
@@ -823,7 +823,7 @@ export function BackupsPage({ request, isAdmin, isReseller, API }) {
           restore_mode: siteRestoreMode,
         }),
       });
-      setNotice(`${t('restoredWebsiteTo', { path: data.restored_to })} (${modeLabels[siteRestoreMode] || siteRestoreMode})`);
+      setNotice(`${t('Restored website to {path}', { path: data.restored_to })} (${modeLabels[siteRestoreMode] || siteRestoreMode})`);
     } catch (err) {
       setError(err.message);
     } finally {
@@ -834,7 +834,7 @@ export function BackupsPage({ request, isAdmin, isReseller, API }) {
   async function deleteBackupFile(backupFile) {
     if (!selectedWebsiteId) return;
     const filename = backupFile.split('/').pop() || backupFile;
-    if (!(await confirmDialog(t('confirmDeleteBackup', { name: filename })))) return;
+    if (!(await confirmDialog(t('Delete backup archive "{name}"? This cannot be undone.', { name: filename })))) return;
     setLoading(true);
     setError('');
     try {
@@ -842,7 +842,7 @@ export function BackupsPage({ request, isAdmin, isReseller, API }) {
         method: 'DELETE',
       });
       await loadBackups(selectedWebsiteId);
-      setNotice(t('deletedBackupFile', { file: data.deleted }));
+      setNotice(t('Deleted backup file "{file}".', { file: data.deleted }));
     } catch (err) {
       setError(err.message);
     } finally {
@@ -851,7 +851,7 @@ export function BackupsPage({ request, isAdmin, isReseller, API }) {
   }
 
   function formatScheduleScope(item) {
-    if (item.all_users) return t('allUsers');
+    if (item.all_users) return t('All Users');
     let ids = [];
     try {
       ids = JSON.parse(item.user_ids || '[]');
@@ -1018,7 +1018,7 @@ export function BackupsPage({ request, isAdmin, isReseller, API }) {
                     Tài khoản cần sao lưu (User Account)
                   </span>
                   <select value={selectedBackupUserId} onChange={(e) => setSelectedBackupUserId(e.target.value)}>
-                    <option value="">{t('selectUser')}</option>
+                    <option value="">{t('Select user')}</option>
                     {backupUsers.map((item) => (
                       <option key={item.id} value={item.id}>
                         {item.username} ({item.role}) — {item.email}
@@ -1630,7 +1630,7 @@ export function BackupsPage({ request, isAdmin, isReseller, API }) {
                             <option key={val} value={val}>{t(lbl)}</option>
                           );
                         })}
-                        <option value="custom">{t('customCronSchedule')}</option>
+                        <option value="custom">{t('Custom cron schedule')}</option>
                       </select>
                     </label>
                     <label style={{ margin: 0 }}>

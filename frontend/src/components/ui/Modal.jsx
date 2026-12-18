@@ -4,6 +4,7 @@ import { t } from '../../i18n.js';
 
 let activeModalLocks = 0;
 let previousBodyOverflow = '';
+const openModalStack = [];
 
 function lockBodyScroll() {
   if (typeof document === 'undefined') return;
@@ -49,15 +50,21 @@ export function Modal({
 
   useEffect(() => {
     if (!open) return undefined;
+    openModalStack.push(titleId);
     const handleKeyDown = event => {
-      if (event.key === 'Escape' && closeOnEsc && !busy && onClose) {
-        event.stopPropagation();
-        onClose();
-      }
+      if (event.key !== 'Escape' || !closeOnEsc || busy || !onClose) return;
+      if (openModalStack[openModalStack.length - 1] !== titleId) return;
+      event.stopImmediatePropagation();
+      event.stopPropagation();
+      onClose();
     };
     window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [open, closeOnEsc, busy, onClose]);
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown);
+      const idx = openModalStack.lastIndexOf(titleId);
+      if (idx !== -1) openModalStack.splice(idx, 1);
+    };
+  }, [open, closeOnEsc, busy, onClose, titleId]);
 
   useEffect(() => {
     if (open && dialogRef.current && typeof dialogRef.current.focus === 'function') {
