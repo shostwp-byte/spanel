@@ -1,0 +1,298 @@
+"""Unified background job queue backed by Redis with safe in-memory fallback.
+
+Provides a single lifecycle & live log stream for long-running panel operations
+(backups, PHP installation, SSL issuance, panel imports, app deployments) so
+requests do not hit HTTP timeouts and users retain task visibility across page
+navigation or refreshes.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import threading
+import uuid
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timezone
+from typing import Any, Callable, Optional
+
+from app.core.config import settings
+
+logger = logging.getLogger("spanel.jobs")
+
+JOB_KEY_PREFIX = "spanel:job:"
+JOB_INDEX_KEY = "spanel:jobs:index"
+JOB_TTL_SECONDS = 86400  # 24 hours
+MAX_LOG_LINES = 200
+MAX_RETAINED_JOBS = 200
+ACTIVE_STATUSES = frozenset({"queued", "running"})
+TERMINAL_STATUSES = frozenset({"succeeded", "failed", "cancelled"})
+
+_lock = threading.RLock()
+_mem_jobs: dict[str, dict[str, Any]] = {}
+_executor: Optional[ThreadPoolExecutor] = None
+_redis_client: Any = None
+_redis_checked = False
+
+
+def _now_iso() -> str:
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _get_executor() -> ThreadPoolExecutor:
+    global _executor
+    with _lock:
+        if _executor is None:
+            _executor = ThreadPoolExecutor(max_workers=4, thread_name_prefix="spanel-job")
+        return _executor
+
+
+def _get_redis():
+    """Return a connected Redis client or None (automatic in-memory fallback)."""
+    global _redis_client, _redis_checked
+    if _redis_checked:
+        return _redis_client
+    with _lock:
+        if _redis_checked:
+            return _redis_client
+        _redis_checked = True
+        try:
+            import redis  # type: ignore
+
+            client = redis.Redis.from_url(
+                settings.redis_url,
+                decode_responses=True,
+                socket_connect_timeout=1.0,
+                socket_timeout=1.5,
+            )
+            client.ping()
+            _redis_client = client
+        except Exception:  # noqa: BLE001 - intentional graceful fallback
+            _redis_client = None
+        return _redis_client
+
+
+def reset_for_tests(*, use_redis: bool = False) -> None:
+    """Clear in-memory store and reset Redis probe state (tests only)."""
+    global _redis_client, _redis_checked
+    with _lock:
+        _mem_jobs.clear()
+        _redis_client = None
+        _redis_checked = not use_redis
+
+
+def _save_job(job: dict[str, Any]) -> None:
+    job_id = job["id"]
+    payload = json.dumps(job, ensure_ascii=False)
+    with _lock:
+        _mem_jobs[job_id] = json.loads(payload)
+        if len(_mem_jobs) > MAX_RETAINED_JOBS:
+            oldest = sorted(_mem_jobs.values(), key=lambda j: j.get("created_at", ""))[:-MAX_RETAINED_JOBS]
+            for stale in oldest:
+                if stale.get("status") in TERMINAL_STATUSES:
+                    _mem_jobs.pop(stale["id"], None)
+    client = _get_redis()
+    if client is not None:
+        try:
+            pipe = client.pipeline()
+            pipe.setex(f"{JOB_KEY_PREFIX}{job_id}", JOB_TTL_SECONDS, payload)
+            pipe.zadd(JOB_INDEX_KEY, {job_id: datetime.now(timezone.utc).timestamp()})
+            pipe.zremrangebyrank(JOB_INDEX_KEY, 0, -(MAX_RETAINED_JOBS + 1))
+            pipe.execute()
+        except Exception:  # noqa: BLE001
+            logger.debug("Redis write failed for job %s; keeping in-memory copy", job_id)
+
+
+def _load_job_raw(job_id: str) -> Optional[dict[str, Any]]:
+    client = _get_redis()
+    if client is not None:
+        try:
+            raw = client.get(f"{JOB_KEY_PREFIX}{job_id}")
+            if raw:
+                return json.loads(raw)
+        except Exception:  # noqa: BLE001
+            pass
+    with _lock:
+        job = _mem_jobs.get(job_id)
+        return json.loads(json.dumps(job)) if job else None
+
+
+def _load_all_raw() -> list[dict[str, Any]]:
+    jobs_by_id: dict[str, dict[str, Any]] = {}
+    with _lock:
+        for jid, job in _mem_jobs.items():
+            jobs_by_id[jid] = json.loads(json.dumps(job))
+    client = _get_redis()
+    if client is not None:
+        try:
+            ids = client.zrevrange(JOB_INDEX_KEY, 0, MAX_RETAINED_JOBS - 1)
+            if ids:
+                raws = client.mget([f"{JOB_KEY_PREFIX}{jid}" for jid in ids])
+                for raw in raws:
+                    if not raw:
+                        continue
+                    parsed = json.loads(raw)
+                    jobs_by_id[parsed["id"]] = parsed
+        except Exception:  # noqa: BLE001
+            pass
+    return sorted(jobs_by_id.values(), key=lambda j: j.get("created_at", ""), reverse=True)
+
+
+def can_access_job(job: dict[str, Any], user_id: int, is_admin: bool) -> bool:
+    if is_admin:
+        return True
+    return int(job.get("owner_id") or 0) == int(user_id)
+
+
+class JobReporter:
+    """Progress & live log handle passed to background job callables."""
+
+    def __init__(self, job_id: str) -> None:
+        self.job_id = job_id
+
+    def update(self, progress: Optional[int] = None, message: Optional[str] = None) -> None:
+        job = _load_job_raw(self.job_id)
+        if not job:
+            return
+        if progress is not None:
+            job["progress"] = max(0, min(100, int(progress)))
+        if message is not None:
+            job["message"] = str(message)[:500]
+        job["updated_at"] = _now_iso()
+        _save_job(job)
+
+    def log(self, line: str) -> None:
+        text = str(line or "").rstrip()
+        if not text:
+            return
+        job = _load_job_raw(self.job_id)
+        if not job:
+            return
+        logs = list(job.get("logs") or [])
+        logs.append(text[:1000])
+        if len(logs) > MAX_LOG_LINES:
+            logs = logs[-MAX_LOG_LINES:]
+        job["logs"] = logs
+        job["updated_at"] = _now_iso()
+        _save_job(job)
+
+
+def create_job(
+    *,
+    kind: str,
+    title: str,
+    owner_id: int,
+    owner_username: str = "",
+    message: str = "",
+) -> dict[str, Any]:
+    now = _now_iso()
+    job = {
+        "id": uuid.uuid4().hex[:16],
+        "kind": (kind or "generic")[:40],
+        "title": (title or "Background task")[:200],
+        "owner_id": int(owner_id),
+        "owner_username": (owner_username or "")[:64],
+        "status": "queued",
+        "progress": 0,
+        "message": (message or "Queued")[:500],
+        "logs": [],
+        "error": "",
+        "created_at": now,
+        "updated_at": now,
+        "finished_at": None,
+    }
+    _save_job(job)
+    return job
+
+
+def submit_job(
+    *,
+    kind: str,
+    title: str,
+    owner_id: int,
+    owner_username: str,
+    fn: Callable[[JobReporter], Any],
+    message: str = "",
+) -> dict[str, Any]:
+    """Queue a callable on the shared worker pool and return its initial job record."""
+    job = create_job(
+        kind=kind,
+        title=title,
+        owner_id=owner_id,
+        owner_username=owner_username,
+        message=message,
+    )
+    job_id = job["id"]
+
+    def _runner() -> None:
+        reporter = JobReporter(job_id)
+        current = _load_job_raw(job_id)
+        if not current:
+            return
+        current["status"] = "running"
+        current["updated_at"] = _now_iso()
+        _save_job(current)
+        try:
+            result = fn(reporter)
+            done = _load_job_raw(job_id) or current
+            done["status"] = "succeeded"
+            done["progress"] = 100
+            if isinstance(result, str) and result.strip():
+                done["message"] = result.strip()[:500]
+            elif not done.get("message") or done.get("message") == "Queued":
+                done["message"] = "Completed"
+            now = _now_iso()
+            done["updated_at"] = now
+            done["finished_at"] = now
+            _save_job(done)
+        except Exception as exc:  # noqa: BLE001
+            failed = _load_job_raw(job_id) or current
+            failed["status"] = "failed"
+            failed["error"] = str(exc)[:1000]
+            failed["message"] = str(exc)[:500] or "Task failed"
+            now = _now_iso()
+            failed["updated_at"] = now
+            failed["finished_at"] = now
+            _save_job(failed)
+
+    _get_executor().submit(_runner)
+    return job
+
+
+def list_jobs(user_id: int, is_admin: bool, limit: int = 50) -> dict[str, Any]:
+    all_jobs = _load_all_raw()
+    visible = [j for j in all_jobs if can_access_job(j, user_id, is_admin)]
+    active_count = sum(1 for j in visible if j.get("status") in ACTIVE_STATUSES)
+    sliced = visible[: max(1, min(int(limit), 100))]
+    return {
+        "jobs": sliced,
+        "active_count": active_count,
+    }
+
+
+def get_job(job_id: str, user_id: int, is_admin: bool) -> Optional[dict[str, Any]]:
+    job = _load_job_raw(job_id)
+    if not job or not can_access_job(job, user_id, is_admin):
+        return None
+    return job
+
+
+def dismiss_job(job_id: str, user_id: int, is_admin: bool) -> str:
+    """Delete a finished job. Returns 'deleted', 'not_found', or 'running'."""
+    job = _load_job_raw(job_id)
+    if not job or not can_access_job(job, user_id, is_admin):
+        return "not_found"
+    if job.get("status") in ACTIVE_STATUSES:
+        return "running"
+    with _lock:
+        _mem_jobs.pop(job_id, None)
+    client = _get_redis()
+    if client is not None:
+        try:
+            pipe = client.pipeline()
+            pipe.delete(f"{JOB_KEY_PREFIX}{job_id}")
+            pipe.zrem(JOB_INDEX_KEY, job_id)
+            pipe.execute()
+        except Exception:  # noqa: BLE001
+            pass
+    return "deleted"

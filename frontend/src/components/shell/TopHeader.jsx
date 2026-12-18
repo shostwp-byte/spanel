@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Activity,
   ArrowRightLeft,
   Bell,
   CheckCircle,
@@ -26,6 +27,8 @@ export function TopHeader({
   onSwitchRole,
   onOpenDrawer,
   onOpenCmdPalette,
+  activeJobsCount = 0,
+  onOpenTasks,
   systemNotifications = [],
   onSelectNotificationTarget,
   theme,
@@ -173,6 +176,23 @@ export function TopHeader({
             <span className="sp2-quick-jump-label">{t('Quick Jump...')}</span>
             <kbd className="sp2-kbd sp2-quick-jump-kbd">Ctrl+K</kbd>
           </button>
+
+          {onOpenTasks && (
+            <button
+              type="button"
+              className="sp2-icon-btn"
+              onClick={() => {
+                setProfileOpen(false);
+                setNotifOpen(false);
+                onOpenTasks();
+              }}
+              title={t('Background Tasks')}
+              aria-label={t('Background Tasks')}
+            >
+              <Activity size={16} />
+              {activeJobsCount > 0 && <span className="sp2-notif-badge">{activeJobsCount}</span>}
+            </button>
+          )}
 
           <div className="sp2-popover-anchor" ref={notifRef}>
             <button
