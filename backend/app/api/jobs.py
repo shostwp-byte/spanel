@@ -1,0 +1,44 @@
+"""Unified Background Jobs API endpoints (PR-09)."""
+
+from fastapi import APIRouter, Depends, HTTPException, Query
+
+from app.api.deps import get_current_user
+from app.models.entities import Role, User
+from app.services import job_queue
+
+router = APIRouter(prefix="/jobs", tags=["jobs"])
+
+
+@router.get("")
+def list_background_jobs(
+    limit: int = Query(default=30, ge=1, le=100),
+    current_user: User = Depends(get_current_user),
+):
+    is_admin = current_user.role == Role.admin
+    return job_queue.list_jobs(current_user.id, is_admin=is_admin, limit=limit)
+
+
+@router.get("/{job_id}")
+def get_background_job(
+    job_id: str,
+    current_user: User = Depends(get_current_user),
+):
+    is_admin = current_user.role == Role.admin
+    job = job_queue.get_job(job_id, current_user.id, is_admin=is_admin)
+    if not job:
+        raise HTTPException(status_code=404, detail="Job not found")
+    return job
+
+
+@router.delete("/{job_id}")
+def dismiss_background_job(
+    job_id: str,
+    current_user: User = Depends(get_current_user),
+):
+    is_admin = current_user.role == Role.admin
+    outcome = job_queue.dismiss_job(job_id, current_user.id, is_admin=is_admin)
+    if outcome == "not_found":
+        raise HTTPException(status_code=404, detail="Job not found")
+    if outcome == "running":
+        raise HTTPException(status_code=409, detail="Cannot dismiss a running job")
+    return {"status": "deleted", "id": job_id}

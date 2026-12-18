@@ -28,6 +28,7 @@ import { CommandPaletteModal } from './components/shell/CommandPaletteModal.jsx'
 import { DashboardView } from './components/dashboard/DashboardView.jsx';
 import { LoginView } from './components/auth/LoginView.jsx';
 import { DonateModal } from './components/shell/DonateModal.jsx';
+import { TaskDrawer } from './components/shell/TaskDrawer.jsx';
 import { ConfirmProvider, confirmDialog, promptDialog } from './components/ui/ConfirmDialog.jsx';
 import {
   NAV_PARENT_PAGE,
@@ -636,6 +637,11 @@ function AppContent() {
   // Notifications addon: my own settings, and (administrators) the server's.
   const [notifyMe, setNotifyMe] = useState(null);
   const [notifySettings, setNotifySettings] = useState(null);
+  // Unified background jobs drawer (PR-09).
+  const [taskDrawerOpen, setTaskDrawerOpen] = useState(false);
+  const [backgroundJobs, setBackgroundJobs] = useState([]);
+  const [activeJobsCount, setActiveJobsCount] = useState(0);
+  const [jobsLoading, setJobsLoading] = useState(false);
   const systemNotifications = React.useMemo(() => {
     const attention = [];
     const sum = dashSummary || {};
@@ -1404,6 +1410,9 @@ function AppContent() {
     setServiceStates({});
     setBackupTab('website');
     setBackupJobs([]);
+    setTaskDrawerOpen(false);
+    setBackgroundJobs([]);
+    setActiveJobsCount(0);
     setChmodTarget(null);
     setFileAppId('');
     setUserBackups([]);
@@ -1680,6 +1689,39 @@ function AppContent() {
       setAppVersion(data.version || '');
     } catch { }
   }
+
+  const loadBackgroundJobs = useCallback(async ({ quiet = true } = {}) => {
+    if (!currentUserRef.current && !isAuthenticated) return;
+    if (!quiet) setJobsLoading(true);
+    try {
+      const res = await fetch(`${API}/jobs?limit=30`, { credentials: 'include' });
+      if (!res.ok) return;
+      const data = await res.json();
+      setBackgroundJobs(Array.isArray(data.jobs) ? data.jobs : (Array.isArray(data.items) ? data.items : []));
+      setActiveJobsCount(Number(data.active_count || 0));
+    } catch {
+      // background polling must never interrupt active views
+    } finally {
+      if (!quiet) setJobsLoading(false);
+    }
+  }, [isAuthenticated]);
+
+  const dismissBackgroundJob = useCallback(async jobId => {
+    const res = await request(`/jobs/${encodeURIComponent(jobId)}`, { method: 'DELETE', silent: true });
+    if (res) {
+      setBackgroundJobs(prev => prev.filter(item => item.id !== jobId));
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!isAuthenticated) return undefined;
+    loadBackgroundJobs({ quiet: true });
+    if (!taskDrawerOpen && activeJobsCount <= 0) return undefined;
+    const timer = window.setInterval(() => {
+      loadBackgroundJobs({ quiet: true });
+    }, 3000);
+    return () => window.clearInterval(timer);
+  }, [isAuthenticated, taskDrawerOpen, activeJobsCount, loadBackgroundJobs]);
 
 
 
@@ -4677,6 +4719,11 @@ function AppContent() {
           onSwitchRole={handleRoleSwitch}
           onOpenDrawer={openDrawer}
           onOpenCmdPalette={openCmdPalette}
+          activeJobsCount={activeJobsCount}
+          onOpenTasks={() => {
+            setTaskDrawerOpen(true);
+            loadBackgroundJobs({ quiet: false });
+          }}
           systemNotifications={systemNotifications}
           onSelectNotificationTarget={handleNavSelect}
           theme={theme}
@@ -4751,6 +4798,14 @@ function AppContent() {
     />
 
     <DonateModal open={donateModalOpen} onClose={() => setDonateModalOpen(false)} />
+    <TaskDrawer
+      open={taskDrawerOpen}
+      onClose={() => setTaskDrawerOpen(false)}
+      jobs={backgroundJobs}
+      loading={jobsLoading}
+      onRefresh={() => loadBackgroundJobs({ quiet: false })}
+      onDismiss={dismissBackgroundJob}
+    />
     {renderNotifications()}
   </main></AppContext.Provider>;
 }

@@ -229,4 +229,7 @@ PART18 = {
     'Switch domain': 'Chuyển tên miền',
     'WAF & Security': 'WAF & Bảo mật',
     'Website not found or you do not have access to this domain.': 'Không tìm thấy website hoặc bạn không có quyền truy cập tên miền này.',
+    'Background Tasks': 'Tác vụ chạy nền',
+    'No active or recent background tasks.': 'Chưa có tác vụ chạy nền nào đang hoạt động hoặc gần đây.',
+    'Dismiss task': 'Xóa tác vụ',
 }
