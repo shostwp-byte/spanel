@@ -108,9 +108,10 @@ jobs:
       - name: bash -n on installer and helper scripts
         run: |
           status=0
-          for f in installer/*.sh installer/files/*.sh \
+          for f in installer/*.sh installer/files/*.sh installer/files/helper.d/*.sh \
                    installer/files/spanelctl installer/files/spanel-update \
                    installer/files/spanel-memory-guard install.sh; do
+            [[ -e "$f" ]] || continue
             if bash -n "$f"; then echo "ok   $f"; else echo "FAIL $f"; status=1; fi
           done
           exit $status

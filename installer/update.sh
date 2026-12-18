@@ -2039,6 +2039,21 @@ if [[ -f "$SOURCE_DIR/installer/files/spanel-helper.sh" ]]; then
   log "Refreshing /usr/local/sbin/spanel-helper and /etc/sudoers.d/spanel"
   update_progress 40 "runtime" "Refreshing panel helper and runtime"
   if id -u spanel >/dev/null 2>&1; then
+    if [[ -d "$SOURCE_DIR/installer/files/helper.d" ]]; then
+      _helper_stage="/usr/local/lib/.spanel-helper.d.new.$$"
+      rm -rf "$_helper_stage"
+      install -d -m 0755 -o root -g root "$_helper_stage"
+      for _mod_file in "$SOURCE_DIR/installer/files/helper.d/"*.sh; do
+        [[ -f "$_mod_file" ]] || continue
+        install -m 0644 -o root -g root "$_mod_file" "${_helper_stage}/$(basename "$_mod_file")"
+      done
+      rm -rf /usr/local/lib/spanel-helper.d.prev
+      if [[ -d /usr/local/lib/spanel-helper.d ]]; then
+        mv /usr/local/lib/spanel-helper.d /usr/local/lib/spanel-helper.d.prev
+      fi
+      mv "$_helper_stage" /usr/local/lib/spanel-helper.d
+      rm -rf /usr/local/lib/spanel-helper.d.prev
+    fi
     install -m 0750 -o root -g spanel "$SOURCE_DIR/installer/files/spanel-helper.sh" /usr/local/sbin/spanel-helper
     sed -i "s#^APP_DIR=\"/opt/spanel\"#APP_DIR=\"${APP_DIR}\"#" /usr/local/sbin/spanel-helper
     if [[ -f "$SOURCE_DIR/installer/files/spanel-cron-jail.sh" ]]; then

@@ -78,6 +78,73 @@ BACKUP_ROOT="/var/backups/spanel"
 FIREWALL_BLOCKLIST_URLS="${SPANEL_DATA_DIR}/firewall-blocklists.urls"
 FIREWALL_BLOCKLIST_WORK="${SPANEL_DATA_DIR}/firewall-blocklists.current"
 FIREWALL_DIR="${SPANEL_DATA_DIR}/firewall"
+
+# Allowlisted helper module loader. Production invocations at
+# /usr/local/sbin/spanel-helper strictly read from root-owned
+# /usr/local/lib/spanel-helper.d (rejecting symlinks, non-root owners, and
+# group/world-writable permissions). Direct repo/CI invocations read the
+# sibling helper.d directory.
+HELPER_ALLOWED_MODULES=(
+  "00-common.sh"
+)
+
+resolve_helper_module_dir() {
+  local script_real
+  script_real="$(readlink -f "${BASH_SOURCE[0]}" 2>/dev/null || printf '%s' "${BASH_SOURCE[0]}")"
+  if [[ "$script_real" == "/usr/local/sbin/spanel-helper" ]]; then
+    printf '%s\n' "/usr/local/lib/spanel-helper.d"
+  else
+    printf '%s/helper.d\n' "$(dirname "$script_real")"
+  fi
+}
+
+load_helper_modules() {
+  local mod_dir="${1:-$(resolve_helper_module_dir)}"
+  local strict_root=0
+  [[ "$mod_dir" == "/usr/local/lib/spanel-helper.d" ]] && strict_root=1
+  [[ "${#HELPER_ALLOWED_MODULES[@]}" -eq 0 ]] && return 0
+
+  if [[ ! -d "$mod_dir" || -L "$mod_dir" ]]; then
+    echo "spanel-helper module directory missing or invalid: $mod_dir" >&2
+    exit 2
+  fi
+  if (( strict_root )); then
+    local dir_stat dir_uid dir_mode
+    dir_stat="$(stat -c '%u:%a' "$mod_dir" 2>/dev/null || true)"
+    dir_uid="${dir_stat%%:*}"
+    dir_mode="${dir_stat#*:}"
+    if [[ "$dir_uid" != "0" ]] || (( (8#${dir_mode:-777} & 8#022) != 0 )); then
+      echo "spanel-helper refuses unsafe module directory permissions: $mod_dir ($dir_stat)" >&2
+      exit 2
+    fi
+  fi
+
+  local mod mod_path file_stat file_uid file_mode
+  for mod in "${HELPER_ALLOWED_MODULES[@]}"; do
+    if [[ ! "$mod" =~ ^[0-9]{2}-[a-z0-9-]+\.sh$ ]]; then
+      echo "spanel-helper invalid module name in allowlist: $mod" >&2
+      exit 2
+    fi
+    mod_path="${mod_dir}/${mod}"
+    if [[ ! -f "$mod_path" || -L "$mod_path" ]]; then
+      echo "spanel-helper missing or symlinked module: $mod_path" >&2
+      exit 2
+    fi
+    if (( strict_root )); then
+      file_stat="$(stat -c '%u:%a' "$mod_path" 2>/dev/null || true)"
+      file_uid="${file_stat%%:*}"
+      file_mode="${file_stat#*:}"
+      if [[ "$file_uid" != "0" ]] || (( (8#${file_mode:-777} & 8#022) != 0 )); then
+        echo "spanel-helper refuses unsafe module permissions: $mod_path ($file_stat)" >&2
+        exit 2
+      fi
+    fi
+    # shellcheck source=/dev/null
+    source "$mod_path"
+  done
+}
+
+load_helper_modules
 FIREWALL_RULES_FILE="${FIREWALL_DIR}/rules.tsv"
 FIREWALL_STATE_FILE="${FIREWALL_DIR}/state"
 FIREWALL_CHAIN="SPANEL-INPUT"
