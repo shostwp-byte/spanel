@@ -24,6 +24,7 @@ import {
   StatusBadge,
   Tabs,
 } from '../components/ui/index.js';
+import { PhpSecurityCard, WpStagingCard } from '../components/WpStagingCard.jsx';
 
 export function resolveWorkspaceSite(websites = [], domain = '') {
   const target = String(domain || '').trim().toLowerCase();
@@ -371,6 +372,14 @@ export function SiteWorkspacePage({
               </div>
             </div>
           </SectionCard>
+
+          {appType === 'wordpress' && canOpenWordPressManager && (
+            <WpStagingCard site={site} request={request} setNotice={setNotice} />
+          )}
+
+          {['wordpress', 'php'].includes(appType) && (
+            <PhpSecurityCard site={site} request={request} setNotice={setNotice} />
+          )}
         </div>
       ) : (
         <div className="sp-ui-ws-pane">{renderWorkspaceTab ? renderWorkspaceTab(activeTab, site) : null}</div>

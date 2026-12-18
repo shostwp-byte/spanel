@@ -1,0 +1,331 @@
+import React, { useEffect, useState } from 'react';
+import { ExternalLink, GitBranch, RefreshCw, ShieldAlert, Trash2, UploadCloud } from 'lucide-react';
+import { t } from '../i18n.js';
+import { confirmDialog } from './ui/ConfirmDialog.jsx';
+import { SectionCard } from './ui/SectionCard.jsx';
+import { StatusBadge } from './ui/StatusBadge.jsx';
+
+export function WpStagingCard({ site, request, setNotice, initialStaging = null }) {
+  const [staging, setStaging] = useState(initialStaging);
+  const [subpath, setSubpath] = useState('staging');
+  const [disableIndexing, setDisableIndexing] = useState(true);
+  const [syncFiles, setSyncFiles] = useState(true);
+  const [syncDatabase, setSyncDatabase] = useState(true);
+  const [createSnapshot, setCreateSnapshot] = useState(true);
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    setStaging(initialStaging);
+    if (!site?.id || !request || initialStaging !== null) return undefined;
+    let cancelled = false;
+    request(`/wordpress-manager/instances/${site.id}/staging`, { silent: true })
+      .then(data => {
+        if (!cancelled && data) setStaging(data.exists ? data.staging : null);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [site?.id, initialStaging]);
+
+  if (!site || site.app_type !== 'wordpress') return null;
+
+  async function handleCreate(e) {
+    e.preventDefault();
+    if (!request) return;
+    setBusy(true);
+    try {
+      const res = await request(`/wordpress-manager/instances/${site.id}/staging`, {
+        method: 'POST',
+        body: JSON.stringify({
+          subpath: (subpath || 'staging').trim(),
+          disable_indexing: disableIndexing,
+        }),
+      });
+      if (res?.staging) {
+        setStaging(res.staging);
+        setNotice?.(t('Staging environment created at {url}.', { url: res.staging.url }));
+      }
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handlePushToLive() {
+    if (!request || !staging) return;
+    const ok = await confirmDialog(
+      t('Push staging changes to live site "{domain}"? A recovery snapshot will be created before overwriting.', {
+        domain: site.domain,
+      }),
+      { tone: 'danger', title: t('Push Staging to Live') },
+    );
+    if (!ok) return;
+    setBusy(true);
+    try {
+      const res = await request(`/wordpress-manager/instances/${site.id}/staging/push-to-live`, {
+        method: 'POST',
+        body: JSON.stringify({
+          sync_files: syncFiles,
+          sync_database: syncDatabase,
+          create_backup_snapshot: createSnapshot,
+        }),
+      });
+      if (res?.pushed) {
+        setStaging(res.staging);
+        setNotice?.(t('Pushed staging to live and purged page cache.'));
+      }
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleDelete() {
+    if (!request || !staging) return;
+    const ok = await confirmDialog(
+      t('Delete staging environment "{url}"?', { url: staging.url }),
+      { tone: 'danger', title: t('Delete Staging') },
+    );
+    if (!ok) return;
+    setBusy(true);
+    try {
+      const res = await request(`/wordpress-manager/instances/${site.id}/staging`, { method: 'DELETE' });
+      if (res) {
+        setStaging(null);
+        setNotice?.(t('Staging environment removed.'));
+      }
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <SectionCard
+      title={t('WordPress Staging & Push-to-Live')}
+      actions={
+        <StatusBadge tone={staging ? 'success' : 'neutral'} dot>
+          {staging ? t('Staging Active') : t('No Staging')}
+        </StatusBadge>
+      }
+    >
+      {!staging ? (
+        <form onSubmit={handleCreate} className="sp-ui-stack-sm">
+          <p className="hint" style={{ margin: 0 }}>
+            {t('Clone your live WordPress site into an isolated staging copy to test updates safely before pushing to live.')}
+          </p>
+          <div className="sp-ui-inline-row" style={{ flexWrap: 'wrap', gap: '10px' }}>
+            <input
+              type="text"
+              value={subpath}
+              onChange={e => setSubpath(e.target.value)}
+              placeholder="staging"
+              aria-label={t('Staging subpath')}
+              style={{ maxWidth: '180px' }}
+              disabled={busy}
+            />
+            <label className="sp-ui-inline-row" style={{ fontSize: '13px' }}>
+              <input
+                type="checkbox"
+                checked={disableIndexing}
+                onChange={e => setDisableIndexing(e.target.checked)}
+                disabled={busy}
+              />
+              <span>{t('Discourage search engines (noindex)')}</span>
+            </label>
+            <button type="submit" disabled={busy || !request}>
+              <GitBranch size={14} />
+              <span>{t('Create Staging')}</span>
+            </button>
+          </div>
+        </form>
+      ) : (
+        <div className="sp-ui-stack-sm">
+          <div className="sp-ui-kv-row">
+            <span className="sp-ui-muted">{t('Staging URL')}</span>
+            <a href={staging.url} target="_blank" rel="noopener noreferrer" className="sp-ui-inline-row">
+              <strong>{staging.url}</strong>
+              <ExternalLink size={13} />
+            </a>
+          </div>
+          {staging.last_pushed_at && (
+            <div className="sp-ui-kv-row">
+              <span className="sp-ui-muted">{t('Last Push-to-Live')}</span>
+              <span>{new Date(staging.last_pushed_at).toLocaleString()}</span>
+            </div>
+          )}
+          <div className="sp-ui-inline-row" style={{ flexWrap: 'wrap', gap: '12px', paddingTop: '4px' }}>
+            <label className="sp-ui-inline-row" style={{ fontSize: '13px' }}>
+              <input type="checkbox" checked={syncFiles} onChange={e => setSyncFiles(e.target.checked)} disabled={busy} />
+              <span>{t('Sync Files')}</span>
+            </label>
+            <label className="sp-ui-inline-row" style={{ fontSize: '13px' }}>
+              <input type="checkbox" checked={syncDatabase} onChange={e => setSyncDatabase(e.target.checked)} disabled={busy} />
+              <span>{t('Sync Database')}</span>
+            </label>
+            <label className="sp-ui-inline-row" style={{ fontSize: '13px' }}>
+              <input type="checkbox" checked={createSnapshot} onChange={e => setCreateSnapshot(e.target.checked)} disabled={busy} />
+              <span>{t('Auto-Snapshot before Push')}</span>
+            </label>
+          </div>
+          <div className="sp-ui-inline-row" style={{ flexWrap: 'wrap', gap: '8px', paddingTop: '6px' }}>
+            <button
+              type="button"
+              disabled={busy || (!syncFiles && !syncDatabase)}
+              onClick={handlePushToLive}
+            >
+              <UploadCloud size={14} />
+              <span>{t('Push to Live')}</span>
+            </button>
+            <button
+              type="button"
+              className="secondary-light"
+              disabled={busy}
+              onClick={handleDelete}
+            >
+              <Trash2 size={14} />
+              <span>{t('Delete Staging')}</span>
+            </button>
+          </div>
+        </div>
+      )}
+    </SectionCard>
+  );
+}
+
+export function PhpSecurityCard({ site, request, setNotice, initialSecurity = null }) {
+  const [sec, setSec] = useState(initialSecurity);
+  const [openBasedir, setOpenBasedir] = useState(initialSecurity ? Boolean(initialSecurity.open_basedir_enabled) : true);
+  const [disabledSet, setDisabledSet] = useState(new Set(initialSecurity?.disabled_functions || []));
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    if (initialSecurity) {
+      setSec(initialSecurity);
+      setOpenBasedir(Boolean(initialSecurity.open_basedir_enabled));
+      setDisabledSet(new Set(initialSecurity.disabled_functions || []));
+      return undefined;
+    }
+    setSec(null);
+    if (!site?.id || !request || !['wordpress', 'php'].includes(site.app_type)) return undefined;
+    let cancelled = false;
+    request(`/websites/${site.id}/php-security`, { silent: true })
+      .then(data => {
+        if (!cancelled && data) {
+          setSec(data);
+          setOpenBasedir(Boolean(data.open_basedir_enabled));
+          setDisabledSet(new Set(data.disabled_functions || []));
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [site?.id, initialSecurity]);
+
+  if (!site || !['wordpress', 'php'].includes(site.app_type) || !sec) return null;
+
+  function toggleFunc(fn) {
+    if (!sec.can_edit || busy) return;
+    setDisabledSet(prev => {
+      const next = new Set(prev);
+      if (next.has(fn)) next.delete(fn);
+      else next.add(fn);
+      return next;
+    });
+  }
+
+  async function save(useDefaults = false) {
+    if (!request || !sec.can_edit) return;
+    setBusy(true);
+    try {
+      const res = await request(`/websites/${site.id}/php-security`, {
+        method: 'PUT',
+        body: JSON.stringify({
+          open_basedir_enabled: openBasedir,
+          disabled_functions: Array.from(disabledSet),
+          use_server_default_disabled_functions: useDefaults,
+        }),
+      });
+      if (res) {
+        setSec(res);
+        setOpenBasedir(Boolean(res.open_basedir_enabled));
+        setDisabledSet(new Set(res.disabled_functions || []));
+        setNotice?.(t('PHP-FPM security policy updated.'));
+      }
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <SectionCard
+      title={t('PHP-FPM Isolation & Disabled Functions')}
+      actions={
+        <StatusBadge tone={openBasedir ? 'success' : 'warning'} dot>
+          {openBasedir ? t('open_basedir Active') : t('open_basedir Off (+Performance)')}
+        </StatusBadge>
+      }
+    >
+      <div className="sp-ui-stack-sm">
+        <div className="sp-ui-kv-row">
+          <label className="sp-ui-inline-row">
+            <input
+              type="checkbox"
+              checked={openBasedir}
+              disabled={!sec.can_edit || busy}
+              onChange={e => setOpenBasedir(e.target.checked)}
+            />
+            <span>{t('Enforce PHP open_basedir restriction')}</span>
+          </label>
+          <span className="hint" style={{ margin: 0 }}>
+            {t('Disable only for trusted internal apps needing maximum PHP throughput.')}
+          </span>
+        </div>
+
+        <div>
+          <div style={{ fontSize: '12.5px', fontWeight: 600, marginBottom: '8px', display: 'flex', alignItems: 'center', gap: '6px' }}>
+            <ShieldAlert size={14} />
+            <span>{t('Disabled PHP Functions ({n}/{total} blocked)', { n: disabledSet.size, total: (sec.controllable_functions || []).length })}</span>
+          </div>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
+            {(sec.controllable_functions || []).map(fn => {
+              const blocked = disabledSet.has(fn);
+              return (
+                <button
+                  key={fn}
+                  type="button"
+                  disabled={!sec.can_edit || busy}
+                  onClick={() => toggleFunc(fn)}
+                  className={blocked ? 'secondary-light' : ''}
+                  style={{
+                    padding: '3px 9px',
+                    fontSize: '12px',
+                    fontFamily: 'var(--font-mono)',
+                    borderRadius: '999px',
+                    background: blocked ? 'var(--danger-bg, #fef2f2)' : 'var(--success-bg, #ecfdf5)',
+                    color: blocked ? 'var(--danger-text, #991b1b)' : 'var(--success-text, #065f46)',
+                    border: `1px solid ${blocked ? 'var(--danger-border, #fecaca)' : 'var(--success-border, #a7f3d0)'}`,
+                  }}
+                  title={blocked ? t('Click to allow') : t('Click to block')}
+                >
+                  {blocked ? '× ' : '✓ '}{fn}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {sec.can_edit && (
+          <div className="sp-ui-inline-row" style={{ gap: '8px', paddingTop: '6px' }}>
+            <button type="button" disabled={busy} onClick={() => save(false)}>
+              <span>{t('Save PHP Security')}</span>
+            </button>
+            <button type="button" className="secondary-light" disabled={busy} onClick={() => save(true)}>
+              <RefreshCw size={13} />
+              <span>{t('Reset to Server Defaults')}</span>
+            </button>
+          </div>
+        )}
+      </div>
+    </SectionCard>
+  );
+}

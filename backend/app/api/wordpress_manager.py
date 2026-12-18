@@ -24,6 +24,7 @@ from app.core.permissions import Role, ensure_role, is_admin_role, normalize_rol
 from app.core.secrets import decrypt, encrypt
 from app.models.entities import DatabaseAccount, User, Website
 from app.services import cron, mariadb, nginx, site_users, teardown, wordpress, wordpress_live
+from app.services.audit import log_action
 from app.services.shell import shell
 
 _WP_ACCESS_ROLE_CTX: contextvars.ContextVar[str] = contextvars.ContextVar("wp_access_role", default="")
@@ -3377,3 +3378,301 @@ def toggle_wordpress_redis_object_cache(
         "socket_path": cfg.get("socket_path", ""),
         "prefix": constants["WP_REDIS_PREFIX"],
     }
+
+
+# ── PR-20: WordPress Staging & Push-to-Live 1-Click ──────────────────────────
+
+_STAGING_SUBPATH_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{1,31}$")
+
+
+class WpStagingCreatePayload(BaseModel):
+    subpath: str = Field(default="staging", min_length=2, max_length=32)
+    target_website_id: Optional[int] = None
+    disable_indexing: bool = True
+    label: str = Field(default="Staging", max_length=64)
+
+
+class WpStagingPushPayload(BaseModel):
+    sync_files: bool = True
+    sync_database: bool = True
+    create_backup_snapshot: bool = True
+
+
+def _staging_url(target_site: Website, subpath: str) -> str:
+    scheme = "https" if target_site.ssl_enabled else "http"
+    clean = subpath.strip("/")
+    return f"{scheme}://{target_site.domain}/{clean}" if clean else f"{scheme}://{target_site.domain}"
+
+
+@router.get("/instances/{website_id}/staging")
+def get_wordpress_staging(
+    website_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    site = _get_accessible_website(website_id, db, current_user)
+    state = _load_toolkit_state()
+    inst = (state.get("instances") or {}).get(str(site.id)) or {}
+    staging = inst.get("staging")
+    if not isinstance(staging, dict) or not staging.get("active"):
+        return {"exists": False, "domain": site.domain, "staging": None}
+    return {"exists": True, "domain": site.domain, "staging": dict(staging)}
+
+
+@router.post("/instances/{website_id}/staging")
+def create_wordpress_staging(
+    website_id: int,
+    payload: WpStagingCreatePayload,
+    request: Request,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """PR-20: Clone a live WordPress site into an isolated staging subpath or subdomain."""
+    from app.api.databases import enforce_user_database_limit
+    from app.services import job_queue
+
+    site = _get_accessible_website(website_id, db, current_user)
+    state = _load_toolkit_state()
+    inst = state.setdefault("instances", {}).setdefault(str(site.id), {"installed": True})
+    linux_user, site_root, wp_dir = _resolve_site_paths(site, db, inst.get("subpath") or "")
+    php_ver = site.php_version or "8.4"
+
+    target_site = site
+    target_subpath = (payload.subpath or "staging").strip().strip("/").lower()
+    if payload.target_website_id is not None:
+        target_site = _get_accessible_website(payload.target_website_id, db, current_user)
+        if target_site.id == site.id:
+            if not _STAGING_SUBPATH_RE.fullmatch(target_subpath):
+                raise HTTPException(
+                    status_code=400,
+                    detail="Staging subpath must be 2-32 lowercase letters, digits, hyphens, or underscores.",
+                )
+        else:
+            target_subpath = ""
+    else:
+        if not _STAGING_SUBPATH_RE.fullmatch(target_subpath):
+            raise HTTPException(
+                status_code=400,
+                detail="Staging subpath must be 2-32 lowercase letters, digits, hyphens, or underscores.",
+            )
+
+    src_subpath_norm = (inst.get("subpath") or "").strip().strip("/")
+    if target_site.id == site.id and target_subpath == src_subpath_norm:
+        raise HTTPException(status_code=400, detail="Staging destination cannot overwrite the live directory.")
+
+    owner = db.query(User).filter(User.id == target_site.owner_id).first() or current_user
+    enforce_user_database_limit(db, owner)
+
+    target_linux_user, target_site_root, target_wp_dir = _resolve_site_paths(target_site, db, target_subpath)
+    src_cfg_text = _read_wp_file_text(wp_dir, "wp-config.php", linux_user=linux_user, site_root=site_root)
+    src_cfg = _parse_wp_config_details(src_cfg_text)
+    src_db_acc = wordpress_live.resolve_owned_wp_database(db, site, src_cfg)
+
+    with job_queue.track_job(
+        "wp_staging_create",
+        f"WordPress Staging Create ({site.domain})",
+        owner_id=current_user.id,
+        owner_username=current_user.username,
+    ):
+        wordpress_live.execute_live_clone_or_sync(
+            act="clone",
+            site=site,
+            target_site=target_site,
+            db=db,
+            inst=inst,
+            state=state,
+            linux_user=linux_user,
+            site_root=site_root,
+            wp_dir=wp_dir,
+            php_ver=php_ver,
+            target_linux_user=target_linux_user,
+            target_site_root=target_site_root,
+            target_wp_dir=target_wp_dir,
+            target_subpath=target_subpath,
+            sync_files=True,
+            sync_database=True,
+            src_cfg_text=src_cfg_text,
+            src_db_name=src_db_acc.db_name if src_db_acc else (src_cfg["db_name"] or ""),
+            src_prefix=src_cfg["table_prefix"] or inst.get("table_prefix") or "wp_",
+            set_wp_config_constant_fn=_set_wp_config_constant,
+        )
+        if payload.disable_indexing and not settings.command_dry_run:
+            _run_wp_cli(target_linux_user, php_ver, target_wp_dir, ["option", "update", "blog_public", "0"])
+
+    staging_meta = {
+        "active": True,
+        "label": (payload.label or "Staging").strip(),
+        "target_website_id": target_site.id,
+        "target_domain": target_site.domain,
+        "subpath": target_subpath,
+        "url": _staging_url(target_site, target_subpath),
+        "disable_indexing": bool(payload.disable_indexing),
+        "created_at": datetime.now(timezone.utc).isoformat(),
+        "last_pushed_at": None,
+        "last_pre_push_snapshot": None,
+    }
+    inst["staging"] = staging_meta
+    _save_toolkit_state(state)
+    log_action(db, current_user.id, "wp_staging_create", site.domain, staging_meta["url"], request=request)
+    return {"exists": True, "domain": site.domain, "staging": staging_meta}
+
+
+@router.post("/instances/{website_id}/staging/push-to-live")
+def push_wordpress_staging_to_live(
+    website_id: int,
+    payload: WpStagingPushPayload,
+    request: Request,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """PR-20: Push staging changes to production with automatic pre-push snapshot and cache purge."""
+    from app.services import job_queue, nginx as nginx_svc
+
+    site = _get_accessible_website(website_id, db, current_user)
+    state = _load_toolkit_state()
+    inst = state.setdefault("instances", {}).setdefault(str(site.id), {"installed": True})
+    staging = inst.get("staging")
+    if not isinstance(staging, dict) or not staging.get("active"):
+        raise HTTPException(status_code=404, detail="No active staging environment exists for this website.")
+    if not payload.sync_files and not payload.sync_database:
+        raise HTTPException(status_code=400, detail="Select at least Files or Database to push to live.")
+
+    staging_site = _get_accessible_website(int(staging["target_website_id"]), db, current_user)
+    staging_subpath = str(staging.get("subpath") or "")
+    live_subpath = str(inst.get("subpath") or "")
+    php_ver = site.php_version or "8.4"
+
+    live_linux_user, live_site_root, live_wp_dir = _resolve_site_paths(site, db, live_subpath)
+    stg_linux_user, stg_site_root, stg_wp_dir = _resolve_site_paths(staging_site, db, staging_subpath)
+
+    pre_push_snap_id: Optional[str] = None
+    with job_queue.track_job(
+        "wp_staging_push",
+        f"WordPress Push-to-Live ({site.domain})",
+        owner_id=current_user.id,
+        owner_username=current_user.username,
+    ):
+        if payload.create_backup_snapshot:
+            pre_push_snap_id = (
+                f"wp-prepush-{site.domain.replace('.', '-')}-"
+                f"{datetime.now(timezone.utc).strftime('%Y%m%d-%H%M%S')}.tar.gz"
+            )
+            live_cfg = _parse_wp_config_details(
+                _read_wp_file_text(live_wp_dir, "wp-config.php", linux_user=live_linux_user, site_root=live_site_root)
+            )
+            live_db_acc = wordpress_live.resolve_owned_wp_database(db, site, live_cfg)
+            snap_mb = wordpress_live.create_live_snapshot_archive(
+                live_linux_user,
+                live_site_root,
+                live_wp_dir,
+                live_db_acc.db_name if live_db_acc else (live_cfg["db_name"] or ""),
+                pre_push_snap_id,
+                owner_id=site.owner_id,
+                site_id=site.id,
+                db=db,
+            )
+            snaps = list(inst.get("snapshots") or [])
+            snaps.insert(
+                0,
+                {
+                    "id": pre_push_snap_id,
+                    "label": "Auto Pre-Push Recovery Point",
+                    "created_at": datetime.now(timezone.utc).isoformat(),
+                    "size_mb": snap_mb,
+                    "wp_version": inst.get("wp_version") or "6.7.2",
+                },
+            )
+            inst["snapshots"] = snaps
+
+        stg_cfg_text = _read_wp_file_text(stg_wp_dir, "wp-config.php", linux_user=stg_linux_user, site_root=stg_site_root)
+        stg_cfg = _parse_wp_config_details(stg_cfg_text)
+        stg_db_acc = wordpress_live.resolve_owned_wp_database(db, staging_site, stg_cfg)
+
+        wordpress_live.execute_live_clone_or_sync(
+            act="sync",
+            site=staging_site,
+            target_site=site,
+            db=db,
+            inst=inst,
+            state=state,
+            linux_user=stg_linux_user,
+            site_root=stg_site_root,
+            wp_dir=stg_wp_dir,
+            php_ver=php_ver,
+            target_linux_user=live_linux_user,
+            target_site_root=live_site_root,
+            target_wp_dir=live_wp_dir,
+            target_subpath=live_subpath,
+            sync_files=payload.sync_files,
+            sync_database=payload.sync_database,
+            src_cfg_text=stg_cfg_text,
+            src_db_name=stg_db_acc.db_name if stg_db_acc else (stg_cfg["db_name"] or ""),
+            src_prefix=stg_cfg["table_prefix"] or inst.get("table_prefix") or "wp_",
+            set_wp_config_constant_fn=_set_wp_config_constant,
+        )
+
+        if not settings.command_dry_run:
+            _run_wp_cli(live_linux_user, php_ver, live_wp_dir, ["option", "update", "blog_public", "1"])
+            _run_wp_cli(live_linux_user, php_ver, live_wp_dir, ["cache", "flush"])
+        aliases = [a.domain for a in (getattr(site, "aliases", None) or []) if getattr(a, "domain", None)]
+        nginx_svc.purge_site_fastcgi_cache(site.domain, aliases=aliases)
+
+    staging["last_pushed_at"] = datetime.now(timezone.utc).isoformat()
+    staging["last_pre_push_snapshot"] = pre_push_snap_id
+    inst["staging"] = staging
+    _save_toolkit_state(state)
+    log_action(
+        db,
+        current_user.id,
+        "wp_staging_push_to_live",
+        site.domain,
+        f"files={payload.sync_files} db={payload.sync_database} snapshot={pre_push_snap_id or 'none'}",
+        request=request,
+    )
+    return {
+        "pushed": True,
+        "domain": site.domain,
+        "pre_push_snapshot": pre_push_snap_id,
+        "staging": staging,
+    }
+
+
+@router.delete("/instances/{website_id}/staging")
+def delete_wordpress_staging(
+    website_id: int,
+    request: Request,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """PR-20: Remove staging metadata and delete staging subpath directory safely when colocated."""
+    site = _get_accessible_website(website_id, db, current_user)
+    state = _load_toolkit_state()
+    inst = (state.get("instances") or {}).get(str(site.id))
+    staging = (inst or {}).get("staging")
+    if not isinstance(staging, dict) or not staging.get("active"):
+        return {"deleted": False, "domain": site.domain}
+
+    staging_subpath = str(staging.get("subpath") or "").strip("/")
+    if (
+        staging_subpath
+        and int(staging.get("target_website_id") or 0) == site.id
+        and _STAGING_SUBPATH_RE.fullmatch(staging_subpath)
+        and not settings.command_dry_run
+    ):
+        linux_user, site_root, stg_dir = _resolve_site_paths(site, db, staging_subpath)
+        try:
+            rel_to_root = str(stg_dir.relative_to(site_root)).replace("\\", "/")
+            shell.privileged(
+                "site-file-delete",
+                helper_args=[linux_user, str(site_root), rel_to_root],
+                check=False,
+                timeout=30,
+                fallback=["true"],
+            )
+        except Exception:  # noqa: BLE001
+            pass
+
+    inst["staging"] = None
+    _save_toolkit_state(state)
+    log_action(db, current_user.id, "wp_staging_delete", site.domain, staging.get("url") or "", request=request)
+    return {"deleted": True, "domain": site.domain}

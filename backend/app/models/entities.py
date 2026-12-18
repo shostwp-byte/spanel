@@ -247,6 +247,8 @@ class Website(Base):
     brotli_enabled: Mapped[bool] = mapped_column(Boolean, default=False)
     fastcgi_cache_enabled: Mapped[Optional[bool]] = mapped_column(Boolean, nullable=True, default=None)
     fastcgi_cache_preset: Mapped[str] = mapped_column(String(32), default="wordpress")
+    php_open_basedir_enabled: Mapped[bool] = mapped_column(Boolean, default=True)
+    php_disabled_functions: Mapped[Optional[str]] = mapped_column(Text, nullable=True, default=None)
     waf_enabled: Mapped[bool] = mapped_column(Boolean, default=True)
     waf_default_rules: Mapped[str] = mapped_column(Text, default="")
     waf_custom_rules: Mapped[str] = mapped_column(Text, default="")

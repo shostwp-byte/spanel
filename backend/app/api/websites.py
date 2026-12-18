@@ -2720,3 +2720,86 @@ def purge_website_fastcgi_cache(
         request=request,
     )
     return res
+
+
+class SitePhpSecurityUpdate(BaseModel):
+    open_basedir_enabled: bool = True
+    disabled_functions: Optional[list[str]] = None
+    use_server_default_disabled_functions: bool = False
+
+
+@router.get("/{website_id}/php-security")
+def get_website_php_security(
+    website_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """PR-20: Return per-site PHP-FPM open_basedir and disable_functions policy."""
+    website = _get_authorized_website(db, website_id, current_user)
+    default_list = [f for f in php.PHP2SHELL_STRICT_DISABLED_FUNCTIONS.split(",") if f]
+    stored = getattr(website, "php_disabled_functions", None)
+    effective = default_list if stored is None else [f for f in stored.split(",") if f]
+    return {
+        "domain": website.domain,
+        "php_version": website.php_version,
+        "open_basedir_enabled": bool(getattr(website, "php_open_basedir_enabled", True)),
+        "disabled_functions": effective,
+        "using_default_disabled_functions": stored is None,
+        "default_disabled_functions": default_list,
+        "controllable_functions": list(php.PHP_CONTROLLABLE_DANGEROUS_FUNCTIONS),
+        "can_edit": is_admin_role(current_user.role),
+    }
+
+
+@router.put("/{website_id}/php-security")
+def update_website_php_security(
+    website_id: int,
+    payload: SitePhpSecurityUpdate,
+    request: Request,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """PR-20: Update per-site PHP-FPM open_basedir and granular disable_functions (Admin only)."""
+    ensure_role(current_user.role, Role.admin)
+    website = _get_authorized_website(db, website_id, current_user)
+    if website.app_type not in ("wordpress", "php") or not website.php_version or website.php_version == "none":
+        raise HTTPException(status_code=400, detail="PHP-FPM security controls apply only to PHP / WordPress websites.")
+    owner = db.query(User).filter(User.id == website.owner_id).first()
+    linux_user = website.linux_user or (
+        site_users.linux_user_for_panel_username(owner.username)
+        if owner
+        else site_users.linux_user_for_domain(website.domain)
+    )
+    df_arg = None if payload.use_server_default_disabled_functions else (payload.disabled_functions or [])
+    try:
+        res = php.apply_site_php_security(
+            website.php_version,
+            linux_user,
+            website.root_path,
+            open_basedir_enabled=payload.open_basedir_enabled,
+            disabled_functions=df_arg,
+        )
+    except (ValueError, RuntimeError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    website.php_open_basedir_enabled = bool(res["open_basedir_enabled"])
+    website.php_disabled_functions = res["stored_disabled_functions"]
+    db.commit()
+    log_action(
+        db,
+        current_user.id,
+        "update_site_php_security",
+        website.domain,
+        detail=f"open_basedir={website.php_open_basedir_enabled} disabled_count={len(res['disabled_functions'])}",
+        request=request,
+    )
+    return {
+        "domain": website.domain,
+        "php_version": website.php_version,
+        "open_basedir_enabled": res["open_basedir_enabled"],
+        "disabled_functions": res["disabled_functions"],
+        "using_default_disabled_functions": res["using_default_disabled_functions"],
+        "default_disabled_functions": res["default_disabled_functions"],
+        "controllable_functions": res["controllable_functions"],
+        "can_edit": True,
+    }
