@@ -86,10 +86,20 @@ def _connect() -> sqlite3.Connection:
                 net_rx_sum REAL NOT NULL DEFAULT 0,
                 net_tx_sum REAL NOT NULL DEFAULT 0,
                 load1_sum REAL NOT NULL DEFAULT 0,
+                ram_mb_sum REAL NOT NULL DEFAULT 0,
+                io_read_sum REAL NOT NULL DEFAULT 0,
+                io_write_sum REAL NOT NULL DEFAULT 0,
                 PRIMARY KEY (scope, tier, bucket_ts)
             )
             """
         )
+        # Idempotent schema upgrade for existing pre-v1.5.0 SQLite telemetry stores (PR-23).
+        existing_cols = {
+            row["name"] for row in conn.execute("PRAGMA table_info(telemetry_points)").fetchall()
+        }
+        for col_name in ("ram_mb_sum", "io_read_sum", "io_write_sum"):
+            if col_name not in existing_cols:
+                conn.execute(f"ALTER TABLE telemetry_points ADD COLUMN {col_name} REAL NOT NULL DEFAULT 0")
         conn.execute(
             "CREATE INDEX IF NOT EXISTS idx_telemetry_lookup ON telemetry_points (scope, tier, bucket_ts)"
         )
@@ -104,29 +114,36 @@ def _upsert_sample(
     scope: str,
     ts: int,
     cpu: float,
-    ram: float,
+    ram: float = 0.0,
     disk: float = 0.0,
     net_rx: float = 0.0,
     net_tx: float = 0.0,
     load1: float = 0.0,
+    ram_mb: float = 0.0,
+    io_read: float = 0.0,
+    io_write: float = 0.0,
 ) -> None:
     for tier, (bucket_sec, _) in TIERS.items():
         bucket_ts = (ts // bucket_sec) * bucket_sec
         conn.execute(
             """
             INSERT INTO telemetry_points
-                (scope, tier, bucket_ts, samples, cpu_sum, ram_sum, disk_sum, net_rx_sum, net_tx_sum, load1_sum)
-            VALUES (?, ?, ?, 1, ?, ?, ?, ?, ?, ?)
+                (scope, tier, bucket_ts, samples, cpu_sum, ram_sum, disk_sum,
+                 net_rx_sum, net_tx_sum, load1_sum, ram_mb_sum, io_read_sum, io_write_sum)
+            VALUES (?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(scope, tier, bucket_ts) DO UPDATE SET
-                samples    = samples + 1,
-                cpu_sum    = cpu_sum + excluded.cpu_sum,
-                ram_sum    = ram_sum + excluded.ram_sum,
-                disk_sum   = disk_sum + excluded.disk_sum,
-                net_rx_sum = net_rx_sum + excluded.net_rx_sum,
-                net_tx_sum = net_tx_sum + excluded.net_tx_sum,
-                load1_sum  = load1_sum + excluded.load1_sum
+                samples      = samples + 1,
+                cpu_sum      = cpu_sum + excluded.cpu_sum,
+                ram_sum      = ram_sum + excluded.ram_sum,
+                disk_sum     = disk_sum + excluded.disk_sum,
+                net_rx_sum   = net_rx_sum + excluded.net_rx_sum,
+                net_tx_sum   = net_tx_sum + excluded.net_tx_sum,
+                load1_sum    = load1_sum + excluded.load1_sum,
+                ram_mb_sum   = ram_mb_sum + excluded.ram_mb_sum,
+                io_read_sum  = io_read_sum + excluded.io_read_sum,
+                io_write_sum = io_write_sum + excluded.io_write_sum
             """,
-            (scope, tier, bucket_ts, cpu, ram, disk, net_rx, net_tx, load1),
+            (scope, tier, bucket_ts, cpu, ram, disk, net_rx, net_tx, load1, ram_mb, io_read, io_write),
         )
 
 
@@ -166,6 +183,9 @@ def record_sample(
     net_rx: float = 0.0,
     net_tx: float = 0.0,
     load1: float = 0.0,
+    ram_mb: float = 0.0,
+    io_read: float = 0.0,
+    io_write: float = 0.0,
     ts: int | None = None,
 ) -> None:
     """Record a single telemetry sample into all rollup tiers."""
@@ -184,6 +204,9 @@ def record_sample(
                     net_rx=max(0.0, float(net_rx or 0.0)),
                     net_tx=max(0.0, float(net_tx or 0.0)),
                     load1=max(0.0, float(load1 or 0.0)),
+                    ram_mb=max(0.0, float(ram_mb or 0.0)),
+                    io_read=max(0.0, float(io_read or 0.0)),
+                    io_write=max(0.0, float(io_write or 0.0)),
                 )
                 conn.commit()
             finally:
@@ -213,6 +236,9 @@ def record_batch(samples: list[dict[str, Any]], *, ts: int | None = None) -> Non
                         net_rx=max(0.0, float(item.get("net_rx") or 0.0)),
                         net_tx=max(0.0, float(item.get("net_tx") or 0.0)),
                         load1=max(0.0, float(item.get("load1") or 0.0)),
+                        ram_mb=max(0.0, float(item.get("ram_mb") or 0.0)),
+                        io_read=max(0.0, float(item.get("io_read") or 0.0)),
+                        io_write=max(0.0, float(item.get("io_write") or 0.0)),
                     )
                 conn.commit()
             finally:
@@ -220,6 +246,25 @@ def record_batch(samples: list[dict[str, Any]], *, ts: int | None = None) -> Non
         except Exception:  # noqa: BLE001
             logger.debug("Failed to record telemetry batch", exc_info=True)
     prune_expired(now)
+
+
+def units_for_scope(scope: str) -> dict[str, str]:
+    """Return explicit metric unit labels so callers never conflate % with MB or net with disk I/O."""
+    if str(scope or "").startswith("user:"):
+        return {
+            "cpu": "%",
+            "ram_mb": "MB",
+            "io_read": "B/s",
+            "io_write": "B/s",
+        }
+    return {
+        "cpu": "%",
+        "ram": "%",
+        "disk": "%",
+        "net_rx": "B/s",
+        "net_tx": "B/s",
+        "load1": "load",
+    }
 
 
 def query_history(
@@ -234,6 +279,7 @@ def query_history(
     bucket_sec = TIERS[tier][0]
     now = int(now_ts if now_ts is not None else time.time())
     since = now - window_sec
+    is_user_scope = str(scope or "").startswith("user:")
 
     points: list[dict[str, Any]] = []
     with _lock:
@@ -242,7 +288,9 @@ def query_history(
             try:
                 rows = conn.execute(
                     """
-                    SELECT bucket_ts, samples, cpu_sum, ram_sum, disk_sum, net_rx_sum, net_tx_sum, load1_sum
+                    SELECT bucket_ts, samples, cpu_sum, ram_sum, disk_sum,
+                           net_rx_sum, net_tx_sum, load1_sum,
+                           ram_mb_sum, io_read_sum, io_write_sum
                     FROM telemetry_points
                     WHERE scope = ? AND tier = ? AND bucket_ts >= ?
                     ORDER BY bucket_ts ASC
@@ -251,17 +299,19 @@ def query_history(
                 ).fetchall()
                 for row in rows:
                     n = max(1, int(row["samples"] or 1))
-                    points.append(
-                        {
-                            "ts": int(row["bucket_ts"]),
-                            "cpu": round(float(row["cpu_sum"]) / n, 1),
-                            "ram": round(float(row["ram_sum"]) / n, 1),
-                            "disk": round(float(row["disk_sum"]) / n, 1),
-                            "net_rx": round(float(row["net_rx_sum"]) / n, 1),
-                            "net_tx": round(float(row["net_tx_sum"]) / n, 1),
-                            "load1": round(float(row["load1_sum"]) / n, 2),
-                        }
-                    )
+                    point: dict[str, Any] = {
+                        "ts": int(row["bucket_ts"]),
+                        "cpu": round(float(row["cpu_sum"]) / n, 1),
+                        "ram": 0.0 if is_user_scope else round(float(row["ram_sum"]) / n, 1),
+                        "ram_mb": round(float(row["ram_mb_sum"]) / n, 1),
+                        "disk": round(float(row["disk_sum"]) / n, 1),
+                        "net_rx": 0.0 if is_user_scope else round(float(row["net_rx_sum"]) / n, 1),
+                        "net_tx": 0.0 if is_user_scope else round(float(row["net_tx_sum"]) / n, 1),
+                        "io_read": round(float(row["io_read_sum"]) / n, 1),
+                        "io_write": round(float(row["io_write_sum"]) / n, 1),
+                        "load1": round(float(row["load1_sum"]) / n, 2),
+                    }
+                    points.append(point)
             finally:
                 conn.close()
         except Exception:  # noqa: BLE001
@@ -272,5 +322,6 @@ def query_history(
         "range": key,
         "tier": tier,
         "bucket_seconds": bucket_sec,
+        "units": units_for_scope(scope),
         "points": points,
     }

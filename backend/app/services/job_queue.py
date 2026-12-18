@@ -23,11 +23,18 @@ logger = logging.getLogger("spanel.jobs")
 
 JOB_KEY_PREFIX = "spanel:job:"
 JOB_INDEX_KEY = "spanel:jobs:index"
+JOB_USER_INDEX_PREFIX = "spanel:jobs:index:user:"
 JOB_TTL_SECONDS = 86400  # 24 hours
 MAX_LOG_LINES = 200
 MAX_RETAINED_JOBS = 200
+MAX_RETAINED_JOBS_PER_OWNER = 100
+MAX_TOTAL_MEM_JOBS = 2000
 ACTIVE_STATUSES = frozenset({"queued", "running"})
 TERMINAL_STATUSES = frozenset({"succeeded", "failed", "cancelled"})
+
+
+def _user_index_key(owner_id: int) -> str:
+    return f"{JOB_USER_INDEX_PREFIX}{int(owner_id)}"
 
 _lock = threading.RLock()
 _mem_jobs: dict[str, dict[str, Any]] = {}
@@ -84,21 +91,34 @@ def reset_for_tests(*, use_redis: bool = False) -> None:
 
 def _save_job(job: dict[str, Any]) -> None:
     job_id = job["id"]
+    owner_id = int(job.get("owner_id") or 0)
     payload = json.dumps(job, ensure_ascii=False)
     with _lock:
         _mem_jobs[job_id] = json.loads(payload)
-        if len(_mem_jobs) > MAX_RETAINED_JOBS:
-            oldest = sorted(_mem_jobs.values(), key=lambda j: j.get("created_at", ""))[:-MAX_RETAINED_JOBS]
+        # Per-owner retention cap so one noisy tenant can never evict another tenant's jobs.
+        owner_jobs = [j for j in _mem_jobs.values() if int(j.get("owner_id") or 0) == owner_id]
+        if len(owner_jobs) > MAX_RETAINED_JOBS_PER_OWNER:
+            oldest_owner = sorted(owner_jobs, key=lambda j: j.get("created_at", ""))[:-MAX_RETAINED_JOBS_PER_OWNER]
+            for stale in oldest_owner:
+                if stale.get("status") in TERMINAL_STATUSES:
+                    _mem_jobs.pop(stale["id"], None)
+        if len(_mem_jobs) > MAX_TOTAL_MEM_JOBS:
+            oldest = sorted(_mem_jobs.values(), key=lambda j: j.get("created_at", ""))[:-MAX_TOTAL_MEM_JOBS]
             for stale in oldest:
                 if stale.get("status") in TERMINAL_STATUSES:
                     _mem_jobs.pop(stale["id"], None)
     client = _get_redis()
     if client is not None:
         try:
+            now_ts = datetime.now(timezone.utc).timestamp()
+            user_idx = _user_index_key(owner_id)
             pipe = client.pipeline()
             pipe.setex(f"{JOB_KEY_PREFIX}{job_id}", JOB_TTL_SECONDS, payload)
-            pipe.zadd(JOB_INDEX_KEY, {job_id: datetime.now(timezone.utc).timestamp()})
+            pipe.zadd(JOB_INDEX_KEY, {job_id: now_ts})
             pipe.zremrangebyrank(JOB_INDEX_KEY, 0, -(MAX_RETAINED_JOBS + 1))
+            pipe.zadd(user_idx, {job_id: now_ts})
+            pipe.zremrangebyrank(user_idx, 0, -(MAX_RETAINED_JOBS_PER_OWNER + 1))
+            pipe.expire(user_idx, JOB_TTL_SECONDS)
             pipe.execute()
         except Exception:  # noqa: BLE001
             logger.debug("Redis write failed for job %s; keeping in-memory copy", job_id)
@@ -260,9 +280,36 @@ def submit_job(
     return job
 
 
+def _load_jobs_for_owner(owner_id: int) -> list[dict[str, Any]]:
+    """Load jobs from the per-owner index so global job volume never hides a tenant's tasks."""
+    target_uid = int(owner_id)
+    jobs_by_id: dict[str, dict[str, Any]] = {}
+    with _lock:
+        for jid, job in _mem_jobs.items():
+            if int(job.get("owner_id") or 0) == target_uid:
+                jobs_by_id[jid] = json.loads(json.dumps(job))
+    client = _get_redis()
+    if client is not None:
+        try:
+            ids = client.zrevrange(_user_index_key(target_uid), 0, MAX_RETAINED_JOBS_PER_OWNER - 1)
+            if ids:
+                raws = client.mget([f"{JOB_KEY_PREFIX}{jid}" for jid in ids])
+                for raw in raws:
+                    if not raw:
+                        continue
+                    parsed = json.loads(raw)
+                    if int(parsed.get("owner_id") or 0) == target_uid:
+                        jobs_by_id[parsed["id"]] = parsed
+        except Exception:  # noqa: BLE001
+            pass
+    return sorted(jobs_by_id.values(), key=lambda j: j.get("created_at", ""), reverse=True)
+
+
 def list_jobs(user_id: int, is_admin: bool, limit: int = 50) -> dict[str, Any]:
-    all_jobs = _load_all_raw()
-    visible = [j for j in all_jobs if can_access_job(j, user_id, is_admin)]
+    if is_admin:
+        visible = _load_all_raw()
+    else:
+        visible = _load_jobs_for_owner(user_id)
     active_count = sum(1 for j in visible if j.get("status") in ACTIVE_STATUSES)
     sliced = visible[: max(1, min(int(limit), 100))]
     return {
@@ -403,6 +450,7 @@ def dismiss_job(job_id: str, user_id: int, is_admin: bool) -> str:
         return "not_found"
     if job.get("status") in ACTIVE_STATUSES and not _is_stale_active_job(job):
         return "running"
+    owner_id = int(job.get("owner_id") or 0)
     with _lock:
         _mem_jobs.pop(job_id, None)
     client = _get_redis()
@@ -411,6 +459,7 @@ def dismiss_job(job_id: str, user_id: int, is_admin: bool) -> str:
             pipe = client.pipeline()
             pipe.delete(f"{JOB_KEY_PREFIX}{job_id}")
             pipe.zrem(JOB_INDEX_KEY, job_id)
+            pipe.zrem(_user_index_key(owner_id), job_id)
             pipe.execute()
         except Exception:  # noqa: BLE001
             pass

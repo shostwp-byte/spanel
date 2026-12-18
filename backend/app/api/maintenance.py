@@ -1649,10 +1649,34 @@ def get_php_versions(current_user: User = Depends(get_current_user)):
 
 
 @router.post("/php-versions/{php_version}/install")
-def install_php_version(php_version: str, current_user: User = Depends(get_current_user)):
+def install_php_version(
+    php_version: str,
+    async_mode: bool = False,
+    current_user: User = Depends(get_current_user),
+):
     from app.services import job_queue
 
     ensure_role(current_user.role, Role.admin)
+    if async_mode:
+        if php_version not in php.SUPPORTED_PHP_VERSIONS:
+            raise HTTPException(status_code=400, detail=f"Unsupported PHP version: {php_version}")
+
+        def _bg_install(reporter: job_queue.JobReporter) -> str:
+            reporter.update(15, f"Installing PHP {php_version} packages and FPM pool...")
+            php.install_php(php_version)
+            reporter.update(100, f"PHP {php_version} installed")
+            return f"PHP {php_version} installed"
+
+        job = job_queue.submit_job(
+            kind="php",
+            title=f"Install PHP {php_version}",
+            owner_id=current_user.id,
+            owner_username=current_user.username,
+            fn=_bg_install,
+            message=f"Queued PHP {php_version} installation...",
+        )
+        return {"queued": True, "job": job}
+
     with job_queue.track_job(
         "php",
         f"Install PHP {php_version}",

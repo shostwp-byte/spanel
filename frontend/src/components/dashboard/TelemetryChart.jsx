@@ -22,6 +22,16 @@ export function formatHistoryTick(tsSeconds, rangeKey) {
   return `${day}/${mo}`;
 }
 
+export function resolveTelemetryUnits(payload) {
+  const scope = String(payload?.scope || 'server');
+  const units = payload?.units && typeof payload.units === 'object' ? payload.units : null;
+  if (units) return units;
+  if (scope.startsWith('user:')) {
+    return { cpu: '%', ram_mb: 'MB', io_read: 'B/s', io_write: 'B/s' };
+  }
+  return { cpu: '%', ram: '%', disk: '%', net_rx: 'B/s', net_tx: 'B/s', load1: 'load' };
+}
+
 /* Monotone Cubic Hermite Spline (Fritsch-Carlson).
  * Guarantees C1 smoothness with ZERO overshoot/undershoot between samples. */
 function buildMonotonePath(points) {
