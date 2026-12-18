@@ -1,17 +1,23 @@
 import React, { useState } from 'react';
-import { HelpCircle, Settings, ChevronDown, RefreshCw, X, Save } from 'lucide-react';
+import { X, Save } from 'lucide-react';
 import { useAppContext } from '../contexts/AppContext.jsx';
 import { t } from '../i18n.js';
 
 export function CustomHttpdPage({ request, websites = [] }) {
   const { loading, setLoading, setError, setNotice } = useAppContext();
   const [searchTerm, setSearchTerm] = useState('');
+  const [matchMode, setMatchMode] = useState('contains');
   const [selectedSite, setSelectedSite] = useState(null);
   const [customConfig, setCustomConfig] = useState('');
 
-  const filteredSites = (websites || []).filter(site => 
-    site.domain.toLowerCase().includes(searchTerm.toLowerCase())
-  );
+  const normalizedTerm = searchTerm.trim().toLowerCase();
+  const filteredSites = (websites || []).filter(site => {
+    if (!normalizedTerm) return true;
+    const domain = String(site.domain || '').toLowerCase();
+    if (matchMode === 'starts_with') return domain.startsWith(normalizedTerm);
+    if (matchMode === 'ends_with') return domain.endsWith(normalizedTerm);
+    return domain.includes(normalizedTerm);
+  });
 
   const loadCustomConfig = async (site) => {
     setSelectedSite(site);
@@ -56,7 +62,6 @@ export function CustomHttpdPage({ request, websites = [] }) {
         <div style={{ marginBottom: '20px', paddingBottom: '15px', borderBottom: '1px solid var(--border)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '10px' }}>
           <h2 style={{ fontSize: '24px', fontWeight: '400', color: 'var(--text)', margin: 0, display: 'flex', alignItems: 'center', gap: '8px' }}>
             {t('Custom HTTPD Configuration for')} {selectedSite.domain}
-            <HelpCircle size={16} color="var(--text-muted)" style={{ cursor: 'pointer' }} />
           </h2>
           <button onClick={() => setSelectedSite(null)} style={{ background: 'var(--surface-alt)', border: '1px solid var(--border)', padding: '6px 12px', borderRadius: '4px', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '6px', color: 'var(--text)', fontSize: '13px' }}>
             <X size={14} /> {t('Back')}
@@ -117,20 +122,20 @@ export function CustomHttpdPage({ request, websites = [] }) {
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '25px', flexWrap: 'wrap', gap: '10px' }}>
         <h2 style={{ fontSize: '24px', fontWeight: '400', color: 'var(--text)', margin: 0, display: 'flex', alignItems: 'center', gap: '8px' }}>
           {t('Custom HTTPD Configurations')}
-          <HelpCircle size={16} color="var(--text-muted)" style={{ cursor: 'pointer' }} />
         </h2>
-        <button style={{ display: 'flex', alignItems: 'center', gap: '6px', background: '#0066cc', color: '#fff', border: 'none', padding: '8px 16px', borderRadius: '4px', fontSize: '13px', fontWeight: '500', cursor: 'pointer', textTransform: 'uppercase' }}>
-          <Settings size={16} /> {t('DA BUILD REWRITE_CONFS')}
-        </button>
       </div>
 
       <div style={{ display: 'flex', alignItems: 'center', marginBottom: '20px', gap: '15px', flexWrap: 'wrap' }}>
         <span style={{ fontSize: '14px', color: 'var(--text-secondary)', fontWeight: '500' }}>{t('Show Domains that')}</span>
         <div style={{ display: 'flex', alignItems: 'center', border: '1px solid var(--border)', borderRadius: '4px', background: 'var(--surface)', overflow: 'hidden', height: '36px', flex: '1 1 280px', maxWidth: '560px' }}>
-          <select style={{ padding: '0 12px', border: 'none', borderRight: '1px solid var(--border)', background: 'var(--surface)', fontSize: '13px', color: 'var(--text)', outline: 'none', appearance: 'auto', height: '100%', width: 'auto' }}>
-            <option>{t('Starts With')}</option>
-            <option>{t('Contains')}</option>
-            <option>{t('Ends With')}</option>
+          <select
+            value={matchMode}
+            onChange={e => setMatchMode(e.target.value)}
+            style={{ padding: '0 12px', border: 'none', borderRight: '1px solid var(--border)', background: 'var(--surface)', fontSize: '13px', color: 'var(--text)', outline: 'none', appearance: 'auto', height: '100%', width: 'auto' }}
+          >
+            <option value="starts_with">{t('Starts With')}</option>
+            <option value="contains">{t('Contains')}</option>
+            <option value="ends_with">{t('Ends With')}</option>
           </select>
           <input 
             type="text" 
@@ -138,19 +143,10 @@ export function CustomHttpdPage({ request, websites = [] }) {
             onChange={e => setSearchTerm(e.target.value)}
             style={{ flex: 1, minWidth: '100px', padding: '0 12px', border: 'none', fontSize: '13px', outline: 'none', height: '100%', background: 'var(--surface)', color: 'var(--text)' }}
           />
-          <button onClick={() => setSearchTerm('')} style={{ padding: '0 12px', border: 'none', borderLeft: '1px solid var(--border)', background: 'var(--surface)', color: 'var(--text-muted)', cursor: 'pointer', display: 'flex', alignItems: 'center', height: '100%' }}>
+          <button type="button" onClick={() => setSearchTerm('')} style={{ padding: '0 12px', border: 'none', borderLeft: '1px solid var(--border)', background: 'var(--surface)', color: 'var(--text-muted)', cursor: 'pointer', display: 'flex', alignItems: 'center', height: '100%' }}>
             <X size={16} />
           </button>
         </div>
-      </div>
-
-      <div style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: '10px', gap: '10px' }}>
-        <button style={{ display: 'flex', alignItems: 'center', gap: '8px', background: 'var(--surface)', border: '1px solid var(--border)', padding: '6px 12px', borderRadius: '4px', fontSize: '13px', color: 'var(--text)', cursor: 'pointer' }}>
-          Columns <ChevronDown size={14} />
-        </button>
-        <button style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#3b82f6', display: 'flex', alignItems: 'center', padding: '4px' }}>
-          <RefreshCw size={16} />
-        </button>
       </div>
 
       <div style={{ background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: '4px', overflow: 'hidden', boxShadow: '0 1px 3px rgba(0,0,0,0.02)' }}>
