@@ -46,10 +46,14 @@ def _check_key(key: str) -> str:
 
 
 def folder_for(target, subpath: Optional[str]) -> str:
-    """The folder (SFTP/FTP) or key prefix (S3) holding <subpath>."""
+    """The folder (SFTP/FTP) or key prefix (S3/Google Drive) holding <subpath>."""
     clean = (subpath or "").strip().strip("/")
-    if kind_of(target) == "s3":
+    kind = kind_of(target)
+    if kind == "s3":
         return backup_s3.object_key(target.prefix, "", subpath=clean) if (target.prefix or clean) else ""
+    if kind == "gdrive":
+        base = (getattr(target, "prefix", "") or "").strip().strip("/")
+        return "/".join(p for p in (base, clean) if p)
     base = restore_sources.remote_folder(target.remote_path)
     return posixpath.join(base, clean) if clean else base
 
