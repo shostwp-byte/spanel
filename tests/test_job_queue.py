@@ -13,12 +13,12 @@ if str(BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(BACKEND_DIR))
 
 from app.api import deps, jobs as jobs_api
-from app.models.entities import Role, User
+from app.models.entities import User
 from app.services import job_queue
 
 
-def _fake_user(uid: int, username: str, role: Role) -> User:
-    u = User(username=username, email=f"{username}@example.com", password_hash="x", role=role)
+def _fake_user(uid: int, username: str, role: str) -> User:
+    u = User(username=username, email=f"{username}@example.com", hashed_password="x", role=role)
     u.id = uid
     return u
 
@@ -93,7 +93,7 @@ def test_job_queue_rbac_isolation_and_api_endpoints():
     app.include_router(jobs_api.router, prefix="/api")
 
     # Bob cannot see or dismiss Alice's job, cannot dismiss his own queued job
-    bob = _fake_user(20, "bob", Role.end_user)
+    bob = _fake_user(20, "bob", "end_user")
     app.dependency_overrides[deps.get_current_user] = lambda: bob
     client = TestClient(app)
 
@@ -108,7 +108,7 @@ def test_job_queue_rbac_isolation_and_api_endpoints():
     assert client.delete(f"/api/jobs/{j_bob['id']}").status_code == 409
 
     # Admin sees all jobs and can dismiss Alice's completed job
-    admin = _fake_user(1, "admin", Role.admin)
+    admin = _fake_user(1, "admin", "admin")
     app.dependency_overrides[deps.get_current_user] = lambda: admin
     resp_admin = client.get("/api/jobs")
     assert resp_admin.status_code == 200
