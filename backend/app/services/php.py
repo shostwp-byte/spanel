@@ -677,7 +677,7 @@ PHP_CONTROLLABLE_DANGEROUS_FUNCTIONS: tuple[str, ...] = (
 _PHP_CONTROLLABLE_SET = frozenset(PHP_CONTROLLABLE_DANGEROUS_FUNCTIONS)
 
 
-def normalize_site_disabled_functions(functions: list[str] | None) -> Optional[str]:
+def normalize_site_disabled_functions(functions: list[str] | None) -> str | None:
     """Validate and normalize a per-site list of disabled PHP functions.
 
     Returns None when caller requests server defaults (functions is None),

@@ -2735,6 +2735,8 @@ def get_website_php_security(
     current_user: User = Depends(get_current_user),
 ):
     """PR-20: Return per-site PHP-FPM open_basedir and disable_functions policy."""
+    from app.services import php
+
     website = _get_authorized_website(db, website_id, current_user)
     default_list = [f for f in php.PHP2SHELL_STRICT_DISABLED_FUNCTIONS.split(",") if f]
     stored = getattr(website, "php_disabled_functions", None)
@@ -2760,6 +2762,8 @@ def update_website_php_security(
     current_user: User = Depends(get_current_user),
 ):
     """PR-20: Update per-site PHP-FPM open_basedir and granular disable_functions (Admin only)."""
+    from app.services import php
+
     ensure_role(current_user.role, Role.admin)
     website = _get_authorized_website(db, website_id, current_user)
     if website.app_type not in ("wordpress", "php") or not website.php_version or website.php_version == "none":
