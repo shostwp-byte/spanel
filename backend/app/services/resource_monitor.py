@@ -1190,6 +1190,36 @@ def start_resource_monitor_daemon() -> None:
                         collect_bandwidth_metrics(db)
                     if cycle % 4 == 0:
                         try:
+                            from app.services import system as sys_svc, telemetry_history
+
+                            usage = sys_svc.get_resource_usage()
+                            batch = [
+                                {
+                                    "scope": "server",
+                                    "cpu": float((usage.get("cpu") or {}).get("percent") or 0.0),
+                                    "ram": float((usage.get("memory") or {}).get("percent") or 0.0),
+                                    "disk": float((usage.get("disk") or {}).get("percent") or 0.0),
+                                    "net_rx": float((usage.get("network") or {}).get("rx_bps") or 0.0),
+                                    "net_tx": float((usage.get("network") or {}).get("tx_bps") or 0.0),
+                                    "load1": float(((usage.get("cpu") or {}).get("load") or [0.0])[0] or 0.0),
+                                }
+                            ]
+                            with _lock:
+                                snap = dict(_user_live_metrics)
+                            for uid, m in snap.items():
+                                batch.append(
+                                    {
+                                        "scope": f"user:{uid}",
+                                        "cpu": float(m.get("cpu_percent") or 0.0),
+                                        "ram": round(float(m.get("memory_used_bytes") or 0) / BYTES_PER_MB, 1),
+                                        "net_rx": float(m.get("io_read_bps") or 0.0),
+                                        "net_tx": float(m.get("io_write_bps") or 0.0),
+                                    }
+                                )
+                            telemetry_history.record_batch(batch)
+                        except Exception:
+                            pass
+                        try:
                             from app.services.system import run_self_healing_check
 
                             run_self_healing_check(reason="background")

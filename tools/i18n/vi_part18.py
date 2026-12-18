@@ -232,4 +232,8 @@ PART18 = {
     'Background Tasks': 'Tác vụ chạy nền',
     'No active or recent background tasks.': 'Chưa có tác vụ chạy nền nào đang hoạt động hoặc gần đây.',
     'Dismiss task': 'Xóa tác vụ',
+    'Loading history...': 'Đang tải lịch sử...',
+    'Historical rollup ({range})': 'Dữ liệu lịch sử ({range})',
+    'Telemetry Range': 'Khoảng thời gian thống kê',
+    'Now': 'Hiện tại',
 }

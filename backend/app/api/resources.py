@@ -7,7 +7,7 @@ from app.api.deps import get_current_user
 from app.core.database import get_db
 from app.core.permissions import Role, ensure_role, is_admin_role, normalize_role
 from app.models.entities import DatabaseAccount, User, UserPackage, Website
-from app.services import db_backends, disk_quota, quota, resource_monitor, storage_quota
+from app.services import db_backends, disk_quota, quota, resource_monitor, storage_quota, telemetry_history
 from app.services.remote_mysql import RemoteDatabaseError
 from app.services.audit import log_action
 
@@ -656,4 +656,34 @@ def get_domain_traffic_analytics(
         db,
         allowed_user_ids=allowed_ids,
     )
+
+
+@router.get("/telemetry/history")
+def get_telemetry_history(
+    range: str = "24h",
+    user_id: Optional[int] = None,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Return rolled-up telemetry history (1h, 24h, 7d, 30d) with strict RBAC."""
+    if range not in telemetry_history.RANGE_CONFIG:
+        raise HTTPException(status_code=400, detail="Unsupported range. Use 1h, 24h, 7d, or 30d.")
+
+    if is_admin_role(current_user.role):
+        scope = f"user:{int(user_id)}" if user_id else "server"
+    elif current_user.role == Role.reseller:
+        if user_id and int(user_id) != current_user.id:
+            target = db.query(User).filter(User.id == int(user_id), User.reseller_id == current_user.id).first()
+            if not target:
+                raise HTTPException(status_code=403, detail="Access denied for this user telemetry.")
+            scope = f"user:{target.id}"
+        else:
+            scope = f"user:{current_user.id}"
+    else:
+        if user_id and int(user_id) != current_user.id:
+            raise HTTPException(status_code=403, detail="Access denied for this user telemetry.")
+        scope = f"user:{current_user.id}"
+
+    return telemetry_history.query_history(scope=scope, range_key=range)
+
 

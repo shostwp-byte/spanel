@@ -3,6 +3,24 @@ import { t } from '../../i18n.js';
 
 const VISIBLE_POINTS = 20;
 const POLL_SECONDS = 3;
+export const TELEMETRY_RANGES = [
+  { key: 'live', label: 'Live' },
+  { key: '1h', label: '1h' },
+  { key: '24h', label: '24h' },
+  { key: '7d', label: '7d' },
+  { key: '30d', label: '30d' },
+];
+
+export function formatHistoryTick(tsSeconds, rangeKey) {
+  if (!tsSeconds) return '';
+  const d = new Date(Number(tsSeconds) * 1000);
+  const hh = String(d.getHours()).padStart(2, '0');
+  const mm = String(d.getMinutes()).padStart(2, '0');
+  if (rangeKey === '1h' || rangeKey === '24h') return `${hh}:${mm}`;
+  const mo = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${day}/${mo}`;
+}
 
 /* Monotone Cubic Hermite Spline (Fritsch-Carlson).
  * Guarantees C1 smoothness with ZERO overshoot/undershoot between samples. */
@@ -71,8 +89,35 @@ export function TelemetryChart({
   storageLimitBytes,
 }) {
   const [hoverIdx, setHoverIdx] = useState(null);
+  const [rangeKey, setRangeKey] = useState('live');
+  const [histPoints, setHistPoints] = useState([]);
+  const [histLoading, setHistLoading] = useState(false);
   const canvasRef = useRef(null);
   const [size, setSize] = useState({ width: 560, height: 196 });
+
+  useEffect(() => {
+    if (!isAdmin || rangeKey === 'live') {
+      setHistLoading(false);
+      return undefined;
+    }
+    let cancelled = false;
+    setHistLoading(true);
+    const apiBase = (typeof import.meta !== 'undefined' && import.meta.env?.VITE_API_URL) || '/api';
+    fetch(`${apiBase}/resources/telemetry/history?range=${encodeURIComponent(rangeKey)}`, { credentials: 'include' })
+      .then(res => (res.ok ? res.json() : null))
+      .then(data => {
+        if (!cancelled && data && Array.isArray(data.points)) {
+          setHistPoints(data.points);
+        }
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (!cancelled) setHistLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [isAdmin, rangeKey]);
 
   useEffect(() => {
     const node = canvasRef.current;
@@ -94,16 +139,19 @@ export function TelemetryChart({
   }, [isAdmin]);
 
   const targetSeries = useMemo(() => {
-    const raw = telemetryHistory.length > 0
-      ? telemetryHistory
+    const source = rangeKey === 'live' ? telemetryHistory : histPoints;
+    const raw = source.length > 0
+      ? source
       : [{ cpu: 0, ram: 0 }];
+    if (rangeKey !== 'live') {
+      if (raw.length === 1) return [raw[0], raw[0]];
+      return raw;
+    }
     if (raw.length >= VISIBLE_POINTS) return raw.slice(-VISIBLE_POINTS);
     const padCount = VISIBLE_POINTS - raw.length;
-    // Pad smoothly using the latest steady value when only 1-2 samples exist
-    // so an initial load spike never draws a giant cliff across the whole chart.
-    const baseline = raw.length === 1 ? raw[0] : raw[0];
+    const baseline = raw[0];
     return [...Array.from({ length: padCount }, () => ({ cpu: baseline.cpu, ram: baseline.ram })), ...raw];
-  }, [telemetryHistory]);
+  }, [telemetryHistory, histPoints, rangeKey]);
 
   const [renderedSeries, setRenderedSeries] = useState(targetSeries);
   const [renderedYMax, setRenderedYMax] = useState(40);
@@ -255,26 +303,51 @@ export function TelemetryChart({
   const ramArea = `${ramLine} L ${ramPts[ramPts.length - 1].x.toFixed(1)} ${baseY} L ${ramPts[0].x.toFixed(1)} ${baseY} Z`;
 
   const lastIdx = renderedSeries.length - 1;
-  const activeIdx = hoverIdx !== null ? hoverIdx : lastIdx;
+  const activeIdx = hoverIdx !== null ? Math.min(hoverIdx, lastIdx) : lastIdx;
   const activeSample = targetSeries[activeIdx] || { cpu: 0, ram: 0 };
-  const xTickIndices = [0, 5, 10, 15, lastIdx];
+  const xTickIndices = lastIdx >= 4
+    ? [0, Math.round(lastIdx * 0.25), Math.round(lastIdx * 0.5), Math.round(lastIdx * 0.75), lastIdx]
+    : [0, lastIdx];
 
   return (
     <div className="sp2-card sp2-telemetry-chart-card">
       <div className="sp2-card-head">
         <div style={{ minWidth: 0 }}>
           <h3 className="sp2-card-title">{t('Real-time CPU & RAM Telemetry')}</h3>
-          <p className="sp2-card-sub">{t('Auto-refreshes every 3 seconds')}</p>
+          <p className="sp2-card-sub">
+            {rangeKey === 'live'
+              ? t('Auto-refreshes every 3 seconds')
+              : histLoading
+              ? t('Loading history...')
+              : t('Historical rollup ({range})', { range: rangeKey })}
+          </p>
         </div>
-        <div className="sp2-chart-legend">
-          <span className="sp2-legend-item">
-            <span className="sp2-legend-dot" style={{ background: '#6366f1' }} />
-            CPU <strong>{Math.round(activeSample.cpu || 0)}%</strong>
-          </span>
-          <span className="sp2-legend-item">
-            <span className="sp2-legend-dot" style={{ background: '#10b981' }} />
-            RAM <strong>{Math.round(activeSample.ram || 0)}%</strong>
-          </span>
+        <div className="sp-ui-inline-row">
+          <div className="sp-ui-range-pills" role="group" aria-label={t('Telemetry Range')}>
+            {TELEMETRY_RANGES.map(item => (
+              <button
+                key={item.key}
+                type="button"
+                className={`sp-ui-range-pill${rangeKey === item.key ? ' is-active' : ''}`}
+                onClick={() => {
+                  setHoverIdx(null);
+                  setRangeKey(item.key);
+                }}
+              >
+                {item.label}
+              </button>
+            ))}
+          </div>
+          <div className="sp2-chart-legend">
+            <span className="sp2-legend-item">
+              <span className="sp2-legend-dot" style={{ background: '#6366f1' }} />
+              CPU <strong>{Math.round(activeSample.cpu || 0)}%</strong>
+            </span>
+            <span className="sp2-legend-item">
+              <span className="sp2-legend-dot" style={{ background: '#10b981' }} />
+              RAM <strong>{Math.round(activeSample.ram || 0)}%</strong>
+            </span>
+          </div>
         </div>
       </div>
 
@@ -326,11 +399,15 @@ export function TelemetryChart({
             );
           })}
 
-          {xTickIndices.map(idx => {
+          {xTickIndices.map((idx, tickPos) => {
             const secondsAgo = (lastIdx - idx) * POLL_SECONDS;
+            const pt = targetSeries[idx];
+            const label = rangeKey === 'live'
+              ? (secondsAgo === 0 ? '0s' : `-${secondsAgo}s`)
+              : (pt?.ts ? formatHistoryTick(pt.ts, rangeKey) : (idx === lastIdx ? t('Now') : ''));
             return (
               <text
-                key={idx}
+                key={`${idx}-${tickPos}`}
                 x={xFor(idx)}
                 y={H - 6}
                 textAnchor={idx === 0 ? 'start' : idx === lastIdx ? 'end' : 'middle'}
@@ -338,7 +415,7 @@ export function TelemetryChart({
                 fill="var(--sp2-text-secondary)"
                 fontFamily="var(--font-mono)"
               >
-                {secondsAgo === 0 ? '0s' : `-${secondsAgo}s`}
+                {label}
               </text>
             );
           })}
