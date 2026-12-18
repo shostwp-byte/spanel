@@ -1,0 +1,136 @@
+"""PR-14: PostgreSQL & Per-User Redis ACL API endpoints."""
+
+from typing import Optional
+
+from fastapi import APIRouter, Depends, HTTPException, Request
+from pydantic import BaseModel, Field
+from sqlalchemy.orm import Session
+
+from app.api.deps import get_current_user
+from app.core.database import get_db
+from app.core.permissions import is_admin_role
+from app.models.entities import User
+from app.services import pg_redis, quota
+from app.services.audit import log_action
+
+router = APIRouter(prefix="/pg-redis", tags=["pg-redis"])
+
+
+class PostgresCreatePayload(BaseModel):
+    name: str = Field(min_length=2, max_length=48)
+    password: Optional[str] = Field(default=None, min_length=12, max_length=128)
+
+
+class PasswordRotatePayload(BaseModel):
+    password: Optional[str] = Field(default=None, min_length=12, max_length=128)
+
+
+@router.get("/status")
+def get_pg_redis_status(current_user: User = Depends(get_current_user)):
+    is_admin = is_admin_role(current_user.role)
+    caps = pg_redis.capabilities()
+    return {
+        **caps,
+        "postgres_databases": pg_redis.list_postgres_databases(current_user.id, is_admin=is_admin),
+        "redis_acl": pg_redis.get_user_redis_acl(current_user.id),
+    }
+
+
+@router.post("/postgres/databases")
+def create_postgres_db(
+    payload: PostgresCreatePayload,
+    request: Request,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    is_admin = is_admin_role(current_user.role)
+    limit = -1 if is_admin else quota.effective_limit(current_user, "database_limit")
+    try:
+        res = pg_redis.create_postgres_database(
+            owner_id=current_user.id,
+            owner_username=current_user.username,
+            raw_name=payload.name,
+            password=payload.password,
+            database_limit=limit,
+            is_admin=is_admin,
+        )
+    except (ValueError, RuntimeError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    log_action(db, current_user.id, "create_postgres_database", res["db_name"], request=request)
+    return res
+
+
+@router.post("/postgres/databases/{db_name}/password")
+def rotate_postgres_db_password(
+    db_name: str,
+    payload: PasswordRotatePayload,
+    request: Request,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    is_admin = is_admin_role(current_user.role)
+    try:
+        res = pg_redis.rotate_postgres_password(
+            db_name=db_name,
+            owner_id=current_user.id,
+            is_admin=is_admin,
+            password=payload.password,
+        )
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except (ValueError, RuntimeError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    log_action(db, current_user.id, "rotate_postgres_password", db_name, request=request)
+    return res
+
+
+@router.delete("/postgres/databases/{db_name}")
+def delete_postgres_db(
+    db_name: str,
+    request: Request,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    is_admin = is_admin_role(current_user.role)
+    try:
+        pg_redis.delete_postgres_database(db_name=db_name, owner_id=current_user.id, is_admin=is_admin)
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except RuntimeError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    log_action(db, current_user.id, "delete_postgres_database", db_name, request=request)
+    return {"status": "deleted", "db_name": db_name}
+
+
+@router.post("/redis/acl")
+def provision_redis_acl(
+    payload: PasswordRotatePayload,
+    request: Request,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    try:
+        res = pg_redis.provision_user_redis_acl(
+            owner_id=current_user.id,
+            owner_username=current_user.username,
+            password=payload.password,
+        )
+    except (ValueError, RuntimeError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    log_action(db, current_user.id, "provision_redis_acl", res["redis_username"], res["key_prefix"], request=request)
+    return res
+
+
+@router.delete("/redis/acl")
+def revoke_redis_acl(
+    request: Request,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    try:
+        revoked = pg_redis.revoke_user_redis_acl(owner_id=current_user.id)
+    except RuntimeError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    if revoked:
+        log_action(db, current_user.id, "revoke_redis_acl", current_user.username, request=request)
+    return {"status": "revoked" if revoked else "not_found"}

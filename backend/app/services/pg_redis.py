@@ -1,0 +1,321 @@
+"""PR-14: Managed PostgreSQL Databases & Per-User Redis ACL Isolation Service.
+
+Provides tenant-isolated PostgreSQL database/role provisioning and Redis 6+ ACL
+accounts restricted strictly to `user:<username>:*` keyspaces with dangerous
+and administrative commands stripped (`-@dangerous -@admin -@blocking`).
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import secrets
+import shutil
+import string
+import threading
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, Optional
+
+from app.core.config import settings
+from app.services.shell import shell
+
+_DEFAULT_STATE = Path("/var/lib/spanel/pg_redis_state.json")
+_FALLBACK_STATE = Path(__file__).resolve().parent.parent.parent / ".spanel_pg_redis_state.json"
+
+_lock = threading.Lock()
+_custom_state_path: Optional[Path] = None
+
+PG_IDENT_RE = re.compile(r"^[a-z][a-z0-9_]{1,62}$")
+REDIS_USER_RE = re.compile(r"^[a-z][a-z0-9_-]{1,48}$")
+RESERVED_PG_NAMES = frozenset({"postgres", "template0", "template1", "spanel", "root", "admin"})
+REDIS_ACL_DENIED_CATEGORIES = ("-@dangerous", "-@admin", "-@blocking")
+
+
+def set_state_path_for_tests(path: Optional[Path]) -> None:
+    global _custom_state_path
+    with _lock:
+        _custom_state_path = Path(path) if path is not None else None
+
+
+def _state_path() -> Path:
+    if _custom_state_path is not None:
+        return _custom_state_path
+    try:
+        if _DEFAULT_STATE.parent.exists() and os.access(_DEFAULT_STATE.parent, os.W_OK):
+            return _DEFAULT_STATE
+    except OSError:
+        pass
+    return _FALLBACK_STATE
+
+
+def _load_state() -> dict[str, Any]:
+    path = _state_path()
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+        if isinstance(raw, dict):
+            return {
+                "postgres_dbs": list(raw.get("postgres_dbs") or []),
+                "redis_acls": dict(raw.get("redis_acls") or {}),
+            }
+    except (OSError, ValueError):
+        pass
+    return {"postgres_dbs": [], "redis_acls": {}}
+
+
+def _save_state(state: dict[str, Any]) -> None:
+    path = _state_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(state, indent=2, sort_keys=True), encoding="utf-8")
+    try:
+        os.chmod(tmp, 0o600)
+    except OSError:
+        pass
+    tmp.replace(path)
+
+
+def _generate_secret(length: int = 24) -> str:
+    alphabet = string.ascii_letters + string.digits
+    return "".join(secrets.choice(alphabet) for _ in range(max(16, length)))
+
+
+def normalize_pg_ident(owner_username: str, raw_name: str) -> str:
+    """Build a safe tenant-prefixed PostgreSQL identifier."""
+    prefix = re.sub(r"[^a-z0-9_]", "_", str(owner_username or "").lower()).strip("_")[:16] or "u"
+    if not prefix[0].isalpha():
+        prefix = f"u_{prefix}"
+    suffix = re.sub(r"[^a-z0-9_]", "_", str(raw_name or "").lower()).strip("_")
+    if not suffix:
+        raise ValueError("Database name is required.")
+    candidate = suffix if suffix.startswith(f"{prefix}_") else f"{prefix}_{suffix}"
+    candidate = candidate[:63]
+    if candidate in RESERVED_PG_NAMES or not PG_IDENT_RE.match(candidate):
+        raise ValueError("Invalid PostgreSQL identifier (use lowercase letters, digits, underscores).")
+    return candidate
+
+
+def normalize_redis_username(owner_username: str) -> str:
+    clean = re.sub(r"[^a-z0-9_-]", "_", str(owner_username or "").lower()).strip("_-")[:40]
+    if not clean or not clean[0].isalpha():
+        clean = f"u_{clean or 'user'}"
+    if not REDIS_USER_RE.match(clean):
+        raise ValueError("Invalid Redis ACL username.")
+    return clean
+
+
+def redis_key_prefix_for(username: str) -> str:
+    return f"user:{normalize_redis_username(username)}:*"
+
+
+def capabilities() -> dict[str, bool]:
+    if settings.command_dry_run:
+        return {"postgres_installed": True, "redis_installed": True}
+    return {
+        "postgres_installed": bool(shutil.which("psql")),
+        "redis_installed": bool(shutil.which("redis-cli")),
+    }
+
+
+def list_postgres_databases(owner_id: int, *, is_admin: bool = False) -> list[dict[str, Any]]:
+    with _lock:
+        state = _load_state()
+    items = state["postgres_dbs"]
+    if not is_admin:
+        items = [d for d in items if int(d.get("owner_id", -1)) == int(owner_id)]
+    return items
+
+
+def create_postgres_database(
+    *,
+    owner_id: int,
+    owner_username: str,
+    raw_name: str,
+    password: Optional[str] = None,
+    database_limit: int = -1,
+    is_admin: bool = False,
+) -> dict[str, Any]:
+    db_name = normalize_pg_ident(owner_username, raw_name)
+    db_user = db_name
+    pw = (password or "").strip() or _generate_secret(24)
+    if len(pw) < 12 or any(ord(c) < 32 or ord(c) > 126 for c in pw):
+        raise ValueError("Password must be at least 12 printable ASCII characters.")
+
+    with _lock:
+        state = _load_state()
+        owned = [d for d in state["postgres_dbs"] if int(d.get("owner_id", -1)) == int(owner_id)]
+        if not is_admin and database_limit >= 0 and len(owned) >= database_limit:
+            raise ValueError(f"PostgreSQL database limit reached ({database_limit}).")
+        if any(d["db_name"] == db_name for d in state["postgres_dbs"]):
+            raise ValueError(f"PostgreSQL database '{db_name}' already exists.")
+
+    if not settings.command_dry_run:
+        res = shell.privileged(
+            "pg-db-create",
+            helper_args=[db_name, db_user],
+            input=pw + "\n",
+            sensitive=True,
+            check=False,
+            timeout=30,
+            fallback=["true"],
+        )
+        if res.returncode != 0:
+            raise RuntimeError((res.stderr or res.stdout or "Failed to create PostgreSQL database").strip()[-300:])
+
+    record = {
+        "db_name": db_name,
+        "db_user": db_user,
+        "owner_id": int(owner_id),
+        "owner_username": owner_username,
+        "host": "127.0.0.1",
+        "port": 5432,
+        "created_at": datetime.now(timezone.utc).isoformat(),
+    }
+    with _lock:
+        state = _load_state()
+        state["postgres_dbs"].append(record)
+        _save_state(state)
+
+    return {
+        **record,
+        "password": pw,
+        "connection_uri": f"postgresql://{db_user}:{pw}@127.0.0.1:5432/{db_name}",
+    }
+
+
+def rotate_postgres_password(
+    *,
+    db_name: str,
+    owner_id: int,
+    is_admin: bool = False,
+    password: Optional[str] = None,
+) -> dict[str, Any]:
+    with _lock:
+        state = _load_state()
+        target = next((d for d in state["postgres_dbs"] if d["db_name"] == db_name), None)
+    if not target or (not is_admin and int(target["owner_id"]) != int(owner_id)):
+        raise LookupError("PostgreSQL database not found.")
+
+    pw = (password or "").strip() or _generate_secret(24)
+    if len(pw) < 12 or any(ord(c) < 32 or ord(c) > 126 for c in pw):
+        raise ValueError("Password must be at least 12 printable ASCII characters.")
+
+    if not settings.command_dry_run:
+        res = shell.privileged(
+            "pg-db-password",
+            helper_args=[target["db_user"]],
+            input=pw + "\n",
+            sensitive=True,
+            check=False,
+            timeout=30,
+            fallback=["true"],
+        )
+        if res.returncode != 0:
+            raise RuntimeError((res.stderr or res.stdout or "Failed to update PostgreSQL password").strip()[-300:])
+
+    return {
+        "db_name": target["db_name"],
+        "db_user": target["db_user"],
+        "password": pw,
+        "connection_uri": f"postgresql://{target['db_user']}:{pw}@127.0.0.1:5432/{target['db_name']}",
+    }
+
+
+def delete_postgres_database(*, db_name: str, owner_id: int, is_admin: bool = False) -> bool:
+    with _lock:
+        state = _load_state()
+        target = next((d for d in state["postgres_dbs"] if d["db_name"] == db_name), None)
+    if not target or (not is_admin and int(target["owner_id"]) != int(owner_id)):
+        raise LookupError("PostgreSQL database not found.")
+
+    if not settings.command_dry_run:
+        res = shell.privileged(
+            "pg-db-drop",
+            helper_args=[target["db_name"], target["db_user"]],
+            check=False,
+            timeout=30,
+            fallback=["true"],
+        )
+        if res.returncode != 0:
+            raise RuntimeError((res.stderr or res.stdout or "Failed to drop PostgreSQL database").strip()[-300:])
+
+    with _lock:
+        state = _load_state()
+        state["postgres_dbs"] = [d for d in state["postgres_dbs"] if d["db_name"] != db_name]
+        _save_state(state)
+    return True
+
+
+def get_user_redis_acl(owner_id: int) -> Optional[dict[str, Any]]:
+    with _lock:
+        state = _load_state()
+    entry = state["redis_acls"].get(str(int(owner_id)))
+    return dict(entry) if isinstance(entry, dict) else None
+
+
+def provision_user_redis_acl(*, owner_id: int, owner_username: str, password: Optional[str] = None) -> dict[str, Any]:
+    """Create or rotate a Per-User Redis ACL isolated strictly to `user:<username>:*`."""
+    redis_user = normalize_redis_username(owner_username)
+    prefix = redis_key_prefix_for(redis_user)
+    pw = (password or "").strip() or _generate_secret(24)
+    if len(pw) < 12 or any(ord(c) < 32 or ord(c) > 126 for c in pw):
+        raise ValueError("Password must be at least 12 printable ASCII characters.")
+
+    if not settings.command_dry_run:
+        res = shell.privileged(
+            "redis-acl-set",
+            helper_args=[redis_user, prefix],
+            input=pw + "\n",
+            sensitive=True,
+            check=False,
+            timeout=20,
+            fallback=["true"],
+        )
+        if res.returncode != 0:
+            raise RuntimeError((res.stderr or res.stdout or "Failed to configure Redis ACL").strip()[-300:])
+
+    record = {
+        "owner_id": int(owner_id),
+        "redis_username": redis_user,
+        "key_prefix": prefix,
+        "host": "127.0.0.1",
+        "port": 6379,
+        "restrictions": list(REDIS_ACL_DENIED_CATEGORIES),
+        "updated_at": datetime.now(timezone.utc).isoformat(),
+    }
+    with _lock:
+        state = _load_state()
+        state["redis_acls"][str(int(owner_id))] = record
+        _save_state(state)
+
+    return {
+        **record,
+        "password": pw,
+        "connection_uri": f"redis://{redis_user}:{pw}@127.0.0.1:6379/0",
+    }
+
+
+def revoke_user_redis_acl(*, owner_id: int) -> bool:
+    with _lock:
+        state = _load_state()
+        entry = state["redis_acls"].get(str(int(owner_id)))
+    if not entry:
+        return False
+
+    if not settings.command_dry_run:
+        res = shell.privileged(
+            "redis-acl-del",
+            helper_args=[entry["redis_username"]],
+            check=False,
+            timeout=20,
+            fallback=["true"],
+        )
+        if res.returncode != 0:
+            raise RuntimeError((res.stderr or res.stdout or "Failed to revoke Redis ACL").strip()[-300:])
+
+    with _lock:
+        state = _load_state()
+        state["redis_acls"].pop(str(int(owner_id)), None)
+        _save_state(state)
+    return True
