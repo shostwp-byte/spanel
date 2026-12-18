@@ -821,6 +821,22 @@ SSHD
 }
 
 install_privileged_helper() {
+  if [[ -d "${SCRIPT_DIR}/files/helper.d" ]]; then
+    local stage_dir="/usr/local/lib/.spanel-helper.d.new.$$"
+    rm -rf "$stage_dir"
+    install -d -m 0755 -o root -g root "$stage_dir"
+    local mod_file
+    for mod_file in "${SCRIPT_DIR}/files/helper.d/"*.sh; do
+      [[ -f "$mod_file" ]] || continue
+      install -m 0644 -o root -g root "$mod_file" "${stage_dir}/$(basename "$mod_file")"
+    done
+    rm -rf /usr/local/lib/spanel-helper.d.prev
+    if [[ -d /usr/local/lib/spanel-helper.d ]]; then
+      mv /usr/local/lib/spanel-helper.d /usr/local/lib/spanel-helper.d.prev
+    fi
+    mv "$stage_dir" /usr/local/lib/spanel-helper.d
+    rm -rf /usr/local/lib/spanel-helper.d.prev
+  fi
   install -m 0750 -o root -g spanel "${SCRIPT_DIR}/files/spanel-helper.sh" /usr/local/sbin/spanel-helper
   sed -i "s#^APP_DIR=\"/opt/spanel\"#APP_DIR=\"${APP_DIR}\"#" /usr/local/sbin/spanel-helper
   if [[ -f "${SCRIPT_DIR}/files/spanel-cron-jail.sh" ]]; then
