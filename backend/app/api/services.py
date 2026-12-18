@@ -159,6 +159,7 @@ class AlertWebhookPayload(BaseModel):
     endpoints_enabled: Optional[bool] = None
     events: Optional[list[str]] = None
     cooldown_minutes: Optional[int] = None
+    thresholds: Optional[dict[str, int]] = None
 
 
 @router.get("/alert-webhook")
@@ -178,6 +179,15 @@ def save_alert_webhook(payload: AlertWebhookPayload, request: Request, db: Sessi
     log_action(db, current_user.id, "update_alert_webhook", config["url_host"] or "-",
                f"enabled={config['enabled']} format={config['format']}", request=request)
     return config
+
+
+@router.get("/alert-webhook/history")
+def read_alert_webhook_history(
+    limit: int = 50,
+    current_user: User = Depends(get_current_user),
+):
+    ensure_role(current_user.role, Role.admin)
+    return {"items": alert_webhooks.get_history(limit=limit)}
 
 
 @router.post("/alert-webhook/test")

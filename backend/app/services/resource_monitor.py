@@ -1217,6 +1217,11 @@ def start_resource_monitor_daemon() -> None:
                                     }
                                 )
                             telemetry_history.record_batch(batch)
+                            from app.services import alert_webhooks
+
+                            disk_pct = float((usage.get("disk") or {}).get("percent") or 0.0)
+                            if disk_pct > 0:
+                                alert_webhooks.evaluate_proactive_thresholds(disk_percent=disk_pct, db=db)
                         except Exception:
                             pass
                         try:
