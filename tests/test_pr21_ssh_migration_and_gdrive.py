@@ -19,7 +19,7 @@ if str(BACKEND_DIR) not in sys.path:
 from app.api import deps, migration as migration_api
 from app.core.database import get_db
 from app.core.secrets import encrypt
-from app.models.entities import BackupSftpTarget, User
+from app.models.entities import SftpBackupTarget, User
 from app.schemas.schemas import SftpBackupTargetCreate
 from app.services import backup_gdrive, backup_remote, ssh_migrate
 
@@ -92,7 +92,7 @@ def test_ssh_migration_panel_detection_and_account_parsing(monkeypatch):
 
 
 def test_google_drive_backup_target_schema_and_remote_lifecycle(tmp_path, monkeypatch):
-    assert BackupSftpTarget.KIND_GDRIVE == "gdrive"
+    assert SftpBackupTarget.KIND_GDRIVE == "gdrive"
     assert "gdrive" in backup_remote.KINDS
 
     oauth_json = json.dumps(
