@@ -6,6 +6,7 @@ import { useAppContext } from '../contexts/AppContext.jsx';
 import { t } from '../i18n.js';
 import { WebsiteSelect } from '../components/WebsiteSelect.jsx';
 import { confirmDialog } from '../components/ui/ConfirmDialog.jsx';
+import { Modal } from '../components/ui/Modal.jsx';
 
 export function SftpPage({ request, currentUser, appVersion }) {
   const {
@@ -22,18 +23,6 @@ export function SftpPage({ request, currentUser, appVersion }) {
   const [resetSftpModal, setResetSftpModal] = useState(null);
 
   useEffect(() => { loadSftpAccounts(); }, [selectedWebsiteId]);
-
-  useEffect(() => {
-    if (!ownPwModal && !resetSftpModal) return undefined;
-    const onKeyDown = (e) => {
-      if (e.key === 'Escape') {
-        setOwnPwModal(null);
-        setResetSftpModal(null);
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [ownPwModal, resetSftpModal]);
 
   async function loadSftpAccounts() {
     if (!selectedWebsiteId) { setSftpAccounts([]); return; }
@@ -198,7 +187,7 @@ export function SftpPage({ request, currentUser, appVersion }) {
           {t('Uses the same password as your panel login. Click Set password if you prefer a separate SFTP password.')}
         </p>}
         {currentUser?.sftp_password_set_at && <p className="hint">{t('Separate from your panel password. Changing one does not change the other.')}</p>}
-        {ownSftpPassword && <div className="db-created-grid" style={{marginTop:'0.5rem'}}>
+        {ownSftpPassword && <div className="db-created-grid sp-ui-mt-sm">
           <label>{t('New password')}</label>
           <span className="sp-password-result-val">
             <code>{ownSftpPassword}</code>
@@ -248,9 +237,9 @@ export function SftpPage({ request, currentUser, appVersion }) {
       <div className="table">
         {sftpAccounts.map(account => <div className="row db-row" key={account.id}>
           <span><strong>{account.label}</strong></span>
-          <span style={{color:'var(--text-muted)'}}>{account.username}</span>
-          <span style={{color:'var(--text-muted)'}}><code>{account.path}</code></span>
-          {!account.is_active && <span style={{color:'var(--red)'}}>suspended</span>}
+          <span className="sp-ui-muted">{account.username}</span>
+          <span className="sp-ui-muted"><code>{account.path}</code></span>
+          {!account.is_active && <span className="sp-ui-danger-text">suspended</span>}
           <button disabled={!!loading} onClick={() => resetSftpPassword(account)}><KeyRound size={14}/>{t('Password')}</button>
           <button className="danger" disabled={!!loading} onClick={() => deleteSftpAccount(account)}><Trash2 size={14}/></button>
         </div>)}
@@ -260,106 +249,106 @@ export function SftpPage({ request, currentUser, appVersion }) {
         {t('Each account reaches one website and nothing else — not your other sites, and not the server. It signs in over SFTP on port 22 with its own password, which is separate from your panel password.')}
       </p>
 
-      {ownPwModal && (
-        <div className="modal-overlay" onClick={() => setOwnPwModal(null)}>
-          <div className="modal-card modal-sm" role="dialog" aria-modal="true" onClick={e => e.stopPropagation()}>
-            <div className="modal-header">
-              <h3>
-                <KeyRound size={17} className="modal-title-icon" />
-                <span>{t('Set SFTP password')}</span>
-                <code>{currentUser?.sftp_username || currentUser?.username}</code>
-              </h3>
-              <button type="button" className="icon-button" onClick={() => setOwnPwModal(null)} aria-label={t('Close')}>
-                <X size={16}/>
-              </button>
-            </div>
-            <form onSubmit={submitOwnSftpPassword}>
-              <div className="modal-body" style={{ display: 'grid', gap: '16px' }}>
-                <label className="field">
-                  <span className="field-label">{t('SFTP password')}</span>
-                  <PasswordField
-                    value={ownPwModal.password}
-                    onChange={e => setOwnPwModal(prev => ({ ...prev, password: e.target.value }))}
-                    placeholder={t('Leave empty to generate on server, or roll with dice')}
-                    defaultRevealed
-                  />
-                  <span className="modal-field-hint">{t('Minimum 12 characters, or leave empty to generate automatically.')}</span>
-                </label>
-                <label className="field">
-                  <span className="field-label">{t('Current password')}</span>
-                  <PasswordField
-                    value={ownPwModal.current_password}
-                    onChange={e => setOwnPwModal(prev => ({ ...prev, current_password: e.target.value }))}
-                    placeholder={t('Current password')}
-                    showGenerator={false}
-                    showCopy={false}
-                    showToggle={true}
-                    defaultRevealed={false}
-                    autoComplete="current-password"
-                  />
-                </label>
-                {currentUser?.totp_enabled && (
-                  <label className="field">
-                    <span className="field-label">{t('Authenticator code')}</span>
-                    <input
-                      value={ownPwModal.code}
-                      onChange={e => setOwnPwModal(prev => ({ ...prev, code: e.target.value }))}
-                      placeholder="123456"
-                      inputMode="numeric"
-                      autoComplete="one-time-code"
-                    />
-                  </label>
-                )}
-              </div>
-              <div className="modal-footer">
-                <button type="button" className="secondary-light" onClick={() => setOwnPwModal(null)}>{t('Cancel')}</button>
-                <button type="submit" disabled={!!loading || !ownPwModal.current_password}>
-                  <KeyRound size={14}/>
-                  <span>{t('Set password')}</span>
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
+      <Modal
+        open={Boolean(ownPwModal)}
+        onClose={() => setOwnPwModal(null)}
+        size="sm"
+        busy={Boolean(loading)}
+        title={
+          <span className="sp-ui-inline-row">
+            <KeyRound size={17} />
+            <span>{t('Set SFTP password')}</span>
+            <code>{currentUser?.sftp_username || currentUser?.username}</code>
+          </span>
+        }
+        footer={
+          <>
+            <button type="button" className="secondary-light" onClick={() => setOwnPwModal(null)}>{t('Cancel')}</button>
+            <button type="submit" form="sp-own-sftp-pw-form" disabled={!!loading || !ownPwModal?.current_password}>
+              <KeyRound size={14}/>
+              <span>{t('Set password')}</span>
+            </button>
+          </>
+        }
+      >
+        {ownPwModal && (
+          <form id="sp-own-sftp-pw-form" className="sp-ui-stack" onSubmit={submitOwnSftpPassword}>
+            <label className="field">
+              <span className="field-label">{t('SFTP password')}</span>
+              <PasswordField
+                value={ownPwModal.password}
+                onChange={e => setOwnPwModal(prev => ({ ...prev, password: e.target.value }))}
+                placeholder={t('Leave empty to generate on server, or roll with dice')}
+                defaultRevealed
+              />
+              <span className="modal-field-hint">{t('Minimum 12 characters, or leave empty to generate automatically.')}</span>
+            </label>
+            <label className="field">
+              <span className="field-label">{t('Current password')}</span>
+              <PasswordField
+                value={ownPwModal.current_password}
+                onChange={e => setOwnPwModal(prev => ({ ...prev, current_password: e.target.value }))}
+                placeholder={t('Current password')}
+                showGenerator={false}
+                showCopy={false}
+                showToggle={true}
+                defaultRevealed={false}
+                autoComplete="current-password"
+              />
+            </label>
+            {currentUser?.totp_enabled && (
+              <label className="field">
+                <span className="field-label">{t('Authenticator code')}</span>
+                <input
+                  value={ownPwModal.code}
+                  onChange={e => setOwnPwModal(prev => ({ ...prev, code: e.target.value }))}
+                  placeholder="123456"
+                  inputMode="numeric"
+                  autoComplete="one-time-code"
+                />
+              </label>
+            )}
+          </form>
+        )}
+      </Modal>
 
-      {resetSftpModal && (
-        <div className="modal-overlay" onClick={() => setResetSftpModal(null)}>
-          <div className="modal-card modal-sm" role="dialog" aria-modal="true" onClick={e => e.stopPropagation()}>
-            <div className="modal-header">
-              <h3>
-                <KeyRound size={17} className="modal-title-icon" />
-                <span>{t('Reset SFTP password')}</span>
-                <code>{resetSftpModal.account.username}</code>
-              </h3>
-              <button type="button" className="icon-button" onClick={() => setResetSftpModal(null)} aria-label={t('Close')}>
-                <X size={16}/>
-              </button>
-            </div>
-            <form onSubmit={submitResetSftpPassword}>
-              <div className="modal-body" style={{ display: 'grid', gap: '14px' }}>
-                <label className="field">
-                  <span className="field-label">{t('New password')}</span>
-                  <PasswordField
-                    value={resetSftpModal.password}
-                    onChange={e => setResetSftpModal(prev => ({ ...prev, password: e.target.value }))}
-                    placeholder={t('Leave empty to generate on server, or roll with dice')}
-                    defaultRevealed
-                  />
-                  <span className="modal-field-hint">{t('Minimum 12 characters, or leave empty to generate automatically.')}</span>
-                </label>
-              </div>
-              <div className="modal-footer">
-                <button type="button" className="secondary-light" onClick={() => setResetSftpModal(null)}>{t('Cancel')}</button>
-                <button type="submit" disabled={!!loading}>
-                  <KeyRound size={14}/>
-                  <span>{t('Set password')}</span>
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
+      <Modal
+        open={Boolean(resetSftpModal)}
+        onClose={() => setResetSftpModal(null)}
+        size="sm"
+        busy={Boolean(loading)}
+        title={
+          <span className="sp-ui-inline-row">
+            <KeyRound size={17} />
+            <span>{t('Reset SFTP password')}</span>
+            <code>{resetSftpModal?.account?.username}</code>
+          </span>
+        }
+        footer={
+          <>
+            <button type="button" className="secondary-light" onClick={() => setResetSftpModal(null)}>{t('Cancel')}</button>
+            <button type="submit" form="sp-reset-sftp-pw-form" disabled={!!loading}>
+              <KeyRound size={14}/>
+              <span>{t('Set password')}</span>
+            </button>
+          </>
+        }
+      >
+        {resetSftpModal && (
+          <form id="sp-reset-sftp-pw-form" className="sp-ui-stack" onSubmit={submitResetSftpPassword}>
+            <label className="field">
+              <span className="field-label">{t('New password')}</span>
+              <PasswordField
+                value={resetSftpModal.password}
+                onChange={e => setResetSftpModal(prev => ({ ...prev, password: e.target.value }))}
+                placeholder={t('Leave empty to generate on server, or roll with dice')}
+                defaultRevealed
+              />
+              <span className="modal-field-hint">{t('Minimum 12 characters, or leave empty to generate automatically.')}</span>
+            </label>
+          </form>
+        )}
+      </Modal>
     </div>;
   }
   return renderSftp();

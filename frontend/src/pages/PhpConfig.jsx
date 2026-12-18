@@ -326,7 +326,7 @@ export function PhpConfigPage({ request, isAdmin, loadServiceNames, loadPhpVersi
             <span>{t('Custom overrides active ({n}):', { n: tuneOverrides.length })} {tuneOverrides.map(row => `${row.key}=${row.overridden_value}`).join(', ')}.</span>
           </div>}
         </div>
-        {phpTune && <div className="php-tune" style={{ marginTop: 16 }}>
+        {phpTune && <div className="php-tune sp-ui-mt-md">
           <div className="php-tune-actions">
             <button disabled={isBusy} onClick={applyPhpTune}><Cpu size={14}/>{t('Auto tune PHP')}</button>
             <button className="secondary-light" disabled={isBusy} onClick={toggleOpcache}>
@@ -397,28 +397,27 @@ export function PhpConfigPage({ request, isAdmin, loadServiceNames, loadPhpVersi
             })}
           </div>
         </div>}
-        <div className="user-create-card" style={{ marginTop: 16 }}>
+        <div className="user-create-card sp-ui-mt-md">
           <h3>{t('Manage PHP Versions')}</h3>
-          <p className="hint" style={{ marginBottom: 12 }}>{t('Install additional PHP-FPM branches or uninstall unused versions (Default PHP 8.4 is protected).')}</p>
+          <p className="hint sp-ui-mb-sm">{t('Install additional PHP-FPM branches or uninstall unused versions (Default PHP 8.4 is protected).')}</p>
           {phpVersions.installed.length > 0 && (
-            <div style={{ marginBottom: notInstalled.length > 0 ? 16 : 0 }}>
-              <strong style={{ display: 'block', fontSize: 13, marginBottom: 8, color: 'var(--text-secondary)' }}>{t('Installed PHP Versions')}</strong>
-              <div className="php-install-grid" style={{ display: 'flex', flexWrap: 'wrap', gap: 10 }}>
+            <div className={notInstalled.length > 0 ? 'sp-ui-mb-md' : undefined}>
+              <strong className="sp-ui-sublabel">{t('Installed PHP Versions')}</strong>
+              <div className="php-install-grid sp-ui-chip-row">
                 {sortPhpVersions(phpVersions.installed).map(v => {
                   const isUninstallingThis = busyAction === `uninstall-php-${v}`;
                   return (
-                    <div key={v} style={{ display: 'inline-flex', alignItems: 'center', gap: 8, padding: '6px 12px', borderRadius: 8, border: '1px solid var(--border)', background: 'var(--surface-alt)' }}>
-                      <span style={{ fontWeight: 600, fontSize: 13, color: 'var(--text)' }}>PHP {v}</span>
+                    <div key={v} className="sp-ui-chip">
+                      <span className="sp-ui-chip-label">PHP {v}</span>
                       {v === '8.4' ? (
-                        <span className="badge ok" style={{ fontSize: 11 }}>{t('Default')}</span>
+                        <span className="badge ok">{t('Default')}</span>
                       ) : (
                         <button
                           type="button"
-                          className="mini danger"
+                          className="mini danger sp-ui-chip-btn"
                           disabled={isBusy}
                           onClick={() => uninstallPhpVersion(v)}
                           title={t('Uninstall PHP {version}', { version: v })}
-                          style={{ padding: '4px 8px', fontSize: 12, display: 'inline-flex', alignItems: 'center', gap: 4 }}
                         >
                           {isUninstallingThis ? <RefreshCw size={12} className="spin" /> : <Trash2 size={12} />}
                           {isUninstallingThis ? t('Uninstalling...') : t('Uninstall')}
@@ -432,7 +431,7 @@ export function PhpConfigPage({ request, isAdmin, loadServiceNames, loadPhpVersi
           )}
           {notInstalled.length > 0 && (
             <div>
-              <strong style={{ display: 'block', fontSize: 13, marginBottom: 8, color: 'var(--text-secondary)' }}>{t('Available to Install')}</strong>
+              <strong className="sp-ui-sublabel">{t('Available to Install')}</strong>
               <div className="php-install-grid">
                 {notInstalled.map(v => {
                   const isInstallingThis = busyAction === `install-php-${v}`;
