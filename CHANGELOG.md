@@ -4,6 +4,27 @@ Mọi thay đổi, bản vá bảo mật, tối ưu hiệu năng và tính năng
 
 ---
 
+## [v1.3.0] — 2026-12-18
+
+Bản phát hành hoàn tất toàn bộ **Giai đoạn 3 (Tính năng Thương mại & Cạnh tranh: Telemetry 30 ngày, Cảnh báo chủ động, Nginx HTTP/3 + Brotli + 1-Click Page Cache, PostgreSQL & Per-User Redis ACL)** ([PR #64](https://github.com/shostwp-byte/spanel/pull/64) – [PR #67](https://github.com/shostwp-byte/spanel/pull/67)):
+
+### 📊 Lịch sử Tài nguyên 7–30 ngày ([PR #64](https://github.com/shostwp-byte/spanel/pull/64))
+- **Kho lưu trữ SQLite WAL Rollup độc lập (`telemetry_history.py`):** Lưu mẫu rollup siêu nhẹ ở 3 mức độ phân giải (`1m` cho 24 giờ, `15m` cho 7 ngày, `1h` cho 30 ngày) kèm tự động dọn dữ liệu quá hạn, tách hoàn toàn khỏi cơ sở dữ liệu vận hành chính `spanel.db`.
+- **API & Biểu đồ chọn khoảng thời gian (`GET /api/resources/telemetry/history`, `TelemetryChart.jsx`):** Khóa chặt quyền RBAC theo Admin/Reseller/User và bổ sung thanh chọn nhanh `Live · 1h · 24h · 7d · 30d` ngay trên biểu đồ Tổng quan.
+
+### 🔔 Cảnh báo chủ động theo ngưỡng & Lịch sử gửi ([PR #65](https://github.com/shostwp-byte/spanel/pull/65))
+- **5 sự kiện cảnh báo vận hành thiết yếu (`alert_webhooks.py`):** Bổ sung `disk_usage_high` (ngưỡng cảnh báo / nguy kịch), `ssl_expiring_soon` (số ngày báo trước), `malware_detected`, `brute_force_spike` (lượt chặn/giờ) và `backup_failed` kèm cơ chế cooldown chống spam và đánh giá tự động trong `resource_monitor.py`.
+- **Lịch sử 50 cảnh báo gần nhất & Giao diện cấu hình (`GET /api/services/alert-webhook/history`, `AlertWebhookCard.jsx`):** Tùy chỉnh trực tiếp ngưỡng cảnh báo, xem lịch sử gửi và phản hồi trạng thái HTTP khi bấm **Send test**.
+
+### ⚡ Nginx Modern Performance Stack: HTTP/3, Brotli & 1-Click Page Cache ([PR #66](https://github.com/shostwp-byte/spanel/pull/66))
+- **Tối ưu tầng Nginx an toàn (`nginx.py` + `GET/PUT /api/websites/{id}/performance` + `POST .../purge-cache`):** Tự động nhận diện module `ngx_brotli` và HTTP/3 QUIC, bật/tắt Brotli theo từng tên miền, bật nhanh **1-Click FastCGI Page Cache** hỗ trợ 2 preset bỏ qua cache chuẩn cho **WordPress / WooCommerce** và **Laravel (Session / CSRF / Livewire)**, kèm kiểm tra `nginx -t` + rollback tự động và xóa cache tách biệt theo tên miền ngay trong **Site Workspace**.
+
+### 🐘 PostgreSQL & Per-User Redis ACL cách ly ([PR #67](https://github.com/shostwp-byte/spanel/pull/67))
+- **Helper module mới (`installer/files/helper.d/60-pg-redis.sh`):** Bổ sung các tác vụ quản lý PostgreSQL (`pg-db-create/password/drop`) và Redis 6+ ACL (`redis-acl-set/del`) truyền mật khẩu an toàn qua `stdin` (không lộ qua argv/`ps`).
+- **Tách biệt hoàn toàn theo Tenant (`pg_redis.py`, `api/pg_redis.py`, `PgRedisSection.jsx`):** Quản lý cơ sở dữ liệu PostgreSQL (áp dụng hạn mức gói) và cấp tài khoản **Per-User Redis ACL** khóa cứng tiền tố khóa `user:<username>:*` cùng vô hiệu hóa toàn bộ lệnh nguy hiểm/quản trị (`-@dangerous -@admin -@blocking`), tích hợp trực tiếp trong trang **Databases**.
+
+---
+
 ## [v1.2.0] — 2026-12-18
 
 Bản phát hành hoàn tất toàn bộ **Giai đoạn 2 (Tái cấu trúc Hệ thống, Kiến trúc Helper Module hóa, Hàng đợi tác vụ nền thống nhất & Cổng kiểm thử Playwright E2E CI)** ([PR #58](https://github.com/shostwp-byte/spanel/pull/58) – [PR #62](https://github.com/shostwp-byte/spanel/pull/62)):
