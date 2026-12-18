@@ -842,6 +842,33 @@
   word-break: break-word;
 }
 
+/* --- Telemetry History Range Pills (.sp-ui-range-*) --- */
+.sp-ui-range-pills {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 8px;
+  border: 1px solid var(--border, #e2e8f0);
+  background: var(--surface-alt, #f8fafc);
+}
+.sp-ui-range-pill {
+  padding: 3px 8px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-secondary, #475569);
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color 0.14s ease, color 0.14s ease;
+}
+.sp-ui-range-pill:hover { color: var(--text, #0f172a); }
+.sp-ui-range-pill.is-active {
+  background: var(--primary, #4f46e5);
+  color: #ffffff;
+}
+
 @media (max-width: 900px) {
   .sp-ui-ws-grid,
   .sp-ui-ws-actions { grid-template-columns: minmax(0, 1fr); }
