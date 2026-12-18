@@ -283,4 +283,7 @@ PART18 = {
     'Rotate Redis ACL Password': 'Xoay mật khẩu Redis ACL',
     'Enable Per-User Redis ACL': 'Bật Redis ACL riêng',
     'Revoke': 'Thu hồi',
+    'Nginx Handlers': 'Trình xử lý Nginx',
+    'Customize Nginx virtual host directives and server rules': 'Tùy chỉnh chỉ thị máy chủ ảo Nginx và quy tắc server',
+    'Customize Nginx URL rewrite profiles, MIME types, and PHP handlers': 'Tùy chỉnh quy tắc rewrite URL Nginx, MIME types và bộ xử lý PHP',
 }

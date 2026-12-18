@@ -115,7 +115,7 @@ export const NAV_ITEM_META = {
     tone: 'indigo',
   },
   custom_httpd: {
-    desc: 'Customize Nginx, Apache, or OpenLiteSpeed vhost rules',
+    desc: 'Customize Nginx virtual host directives and server rules',
     tone: 'blue',
   },
   dns: {
@@ -298,8 +298,8 @@ export const NAV_ITEM_META = {
     desc: 'Protect your login with 2FA authenticator apps and passkeys',
     tone: 'violet',
   },
-  apache_handlers: {
-    desc: 'Customize MIME types and custom file extension handlers',
+  nginx_handlers: {
+    desc: 'Customize Nginx URL rewrite profiles, MIME types, and PHP handlers',
     tone: 'slate',
   },
 

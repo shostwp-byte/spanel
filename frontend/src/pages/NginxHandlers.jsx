@@ -50,7 +50,7 @@ const REWRITE_PROFILES = [
   },
 ];
 
-export function ApacheHandlersPage({ request, phpVersions: propPhpVersions }) {
+export function NginxHandlersPage({ request, phpVersions: propPhpVersions }) {
   const {
     websites = [], selectedWebsiteId, setSelectedWebsiteId,
     phpVersions: ctxPhpVersions, loadPhpVersions, loading, setLoading, setNotice, setError,
