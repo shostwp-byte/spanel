@@ -2027,7 +2027,7 @@ def restore_backup(
                 return tarfile.data_filter(member, dest_path)
 
             try:
-                tar.extractall(path=str(target_dir), filter=safe_filter)
+                tar.extractall(path=str(target_dir), filter=safe_filter)  # nosec B202 - guarded by tarfile.data_filter + safe_filter
             except TypeError:
                 _ensure_safe_tar(layer_arc, target_dir)
                 for member in members:

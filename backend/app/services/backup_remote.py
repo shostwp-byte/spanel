@@ -16,7 +16,7 @@ before any credential is sent (restore_sources._sftp).
 """
 from __future__ import annotations
 
-import ftplib
+import ftplib  # nosec B402 - optional legacy FTP/FTPS remote backup protocol
 import posixpath
 from pathlib import Path
 from typing import Optional
