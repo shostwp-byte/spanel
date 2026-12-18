@@ -1,4 +1,4 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Archive,
   ArrowLeft,
@@ -7,10 +7,12 @@ import {
   FolderOpen,
   Globe,
   LayoutGrid,
+  RefreshCw,
   ScrollText,
   Shield,
   ShieldCheck,
   Terminal as TerminalIcon,
+  Zap,
 } from 'lucide-react';
 import { t } from '../i18n.js';
 import { formatBytes } from '../utils/helpers.js';
@@ -53,15 +55,66 @@ export function SiteWorkspacePage({
   openWebsiteTerminal,
   navigateToPage,
   renderWorkspaceTab,
+  request,
+  setNotice,
 }) {
   const site = resolveWorkspaceSite(websites, workspaceDomain);
   const activeTab = WORKSPACE_TABS.includes(workspaceTab) ? workspaceTab : 'overview';
+  const [perf, setPerf] = useState(null);
+  const [perfBusy, setPerfBusy] = useState(false);
 
   useEffect(() => {
     if (site?.id && onSelectWebsiteId) {
       onSelectWebsiteId(String(site.id));
     }
   }, [site?.id, onSelectWebsiteId]);
+
+  useEffect(() => {
+    if (!site?.id || !request || activeTab !== 'overview') return undefined;
+    let cancelled = false;
+    request(`/websites/${site.id}/performance`, { silent: true })
+      .then(data => {
+        if (!cancelled && data) setPerf(data);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [site?.id, activeTab]);
+
+  async function savePerf(patch) {
+    if (!site?.id || !request) return;
+    setPerfBusy(true);
+    try {
+      const next = await request(`/websites/${site.id}/performance`, {
+        method: 'PUT',
+        body: JSON.stringify({
+          brotli_enabled: patch.brotli_enabled ?? perf?.brotli_enabled,
+          fastcgi_cache_enabled: patch.fastcgi_cache_enabled ?? perf?.fastcgi_cache_enabled,
+          cache_preset: patch.cache_preset ?? perf?.cache_preset ?? 'wordpress',
+        }),
+      });
+      if (next) {
+        setPerf(next);
+        setNotice?.(t('Performance stack updated.'));
+      }
+    } finally {
+      setPerfBusy(false);
+    }
+  }
+
+  async function purgeCache() {
+    if (!site?.id || !request) return;
+    setPerfBusy(true);
+    try {
+      const res = await request(`/websites/${site.id}/performance/purge-cache`, { method: 'POST' });
+      if (res) {
+        setNotice?.(t('FastCGI page cache purged ({n} file(s)).', { n: res.files_removed ?? 0 }));
+      }
+    } finally {
+      setPerfBusy(false);
+    }
+  }
 
   if (!site) {
     return (
@@ -229,6 +282,67 @@ export function SiteWorkspacePage({
                   <span>WordPress Manager</span>
                 </button>
               )}
+            </div>
+          </SectionCard>
+
+          <SectionCard
+            title={t('Nginx Performance & Page Cache')}
+            actions={
+              <button
+                type="button"
+                className="secondary-light"
+                disabled={perfBusy || !request}
+                onClick={purgeCache}
+              >
+                <RefreshCw size={14} className={perfBusy ? 'spin' : undefined} />
+                <span>{t('Purge Cache')}</span>
+              </button>
+            }
+          >
+            <div className="sp-ui-stack-sm">
+              <div className="sp-ui-kv-row">
+                <span className="sp-ui-inline-row">
+                  <Zap size={14} />
+                  <strong>HTTP/3 (QUIC)</strong>
+                </span>
+                <StatusBadge tone={perf?.http3_enabled ? 'success' : 'neutral'}>
+                  {perf?.http3_enabled ? t('Active') : sslEnabled ? t('Auto (if supported)') : t('Requires SSL')}
+                </StatusBadge>
+              </div>
+              <div className="sp-ui-kv-row">
+                <label className="sp-ui-inline-row">
+                  <input
+                    type="checkbox"
+                    disabled={perfBusy || !perf?.brotli_supported}
+                    checked={Boolean(perf?.brotli_enabled)}
+                    onChange={e => savePerf({ brotli_enabled: e.target.checked })}
+                  />
+                  <span>{t('Brotli Compression')}</span>
+                </label>
+                <StatusBadge tone={perf?.brotli_enabled ? 'success' : 'neutral'}>
+                  {perf?.brotli_supported ? (perf?.brotli_enabled ? t('Enabled') : t('Off')) : t('Module unavailable')}
+                </StatusBadge>
+              </div>
+              <div className="sp-ui-kv-row">
+                <label className="sp-ui-inline-row">
+                  <input
+                    type="checkbox"
+                    disabled={perfBusy || !request}
+                    checked={Boolean(perf?.fastcgi_cache_enabled)}
+                    onChange={e => savePerf({ fastcgi_cache_enabled: e.target.checked })}
+                  />
+                  <span>{t('1-Click FastCGI Page Cache')}</span>
+                </label>
+                <select
+                  aria-label={t('Cache Bypass Preset')}
+                  disabled={perfBusy || !request}
+                  value={perf?.cache_preset || (appType === 'php' ? 'laravel' : 'wordpress')}
+                  onChange={e => savePerf({ cache_preset: e.target.value, fastcgi_cache_enabled: true })}
+                >
+                  <option value="wordpress">WordPress / WooCommerce</option>
+                  <option value="laravel">Laravel (Session / CSRF)</option>
+                </select>
+              </div>
             </div>
           </SectionCard>
         </div>

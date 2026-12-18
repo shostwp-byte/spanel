@@ -2138,3 +2138,192 @@ def ensure_wordpress_fastcgi_cache(domain: str) -> str:
     target.write_text(new_content, encoding="utf-8")
     _test_and_reload(target, existing)
     return str(target)
+
+
+# ---------------------------------------------------------------------------
+# PR-13: Modern Nginx Performance Stack (HTTP/3 QUIC, Brotli, 1-Click Page Cache)
+# ---------------------------------------------------------------------------
+_NGINX_BROTLI_CACHE: Optional[bool] = None
+FASTCGI_CACHE_DIR = Path("/var/cache/nginx/spanel_fastcgi")
+
+BROTLI_SERVER_BLOCK = """    # SPANEL BROTLI BEGIN
+    brotli on;
+    brotli_comp_level 5;
+    brotli_min_length 1024;
+    brotli_types text/plain text/css application/json application/javascript application/xml text/xml image/svg+xml font/woff2;
+    # SPANEL BROTLI END"""
+
+LARAVEL_FASTCGI_BYPASS_BLOCK = """    # SPANEL LARAVEL CACHE BYPASS BEGIN
+    if ($request_uri ~* "^/(api|admin|nova|horizon|telescope|livewire|sanctum|broadcasting|login|register|logout|password)/?") { set $spanel_skip_cache 1; }
+    if ($http_cookie ~* "laravel_session|XSRF-TOKEN|remember_web_") { set $spanel_skip_cache 1; }
+    # SPANEL LARAVEL CACHE BYPASS END"""
+
+
+def _nginx_supports_brotli() -> bool:
+    """Return True if Nginx has ngx_brotli compiled in or enabled via dynamic module."""
+    global _NGINX_BROTLI_CACHE
+    import os
+    import subprocess
+
+    override = os.environ.get("SPANEL_ENABLE_BROTLI", "").strip().lower()
+    if override in ("1", "true", "yes"):
+        return True
+    if override in ("0", "false", "no"):
+        return False
+    if _NGINX_BROTLI_CACHE is not None:
+        return _NGINX_BROTLI_CACHE
+    try:
+        mod_dir = Path("/etc/nginx/modules-enabled")
+        if mod_dir.is_dir() and any("brotli" in p.name.lower() for p in mod_dir.glob("*.conf")):
+            _NGINX_BROTLI_CACHE = True
+            return True
+        proc = subprocess.run(["nginx", "-V"], capture_output=True, text=True, timeout=3, check=False)
+        combined = f"{proc.stdout or ''}\n{proc.stderr or ''}".lower()
+        _NGINX_BROTLI_CACHE = "brotli" in combined
+    except Exception:
+        _NGINX_BROTLI_CACHE = False
+    return _NGINX_BROTLI_CACHE
+
+
+def _replace_brotli_block(content: str, enabled: bool) -> str:
+    pattern = re.compile(
+        r"\n?    # SPANEL BROTLI BEGIN\n.*?\n    # SPANEL BROTLI END",
+        re.DOTALL,
+    )
+    cleaned = pattern.sub("", content)
+    if not enabled:
+        return cleaned
+    if "    client_max_body_size " in cleaned:
+        return re.sub(
+            r"(    client_max_body_size [^;]+;)",
+            lambda m: f"{m.group(1)}\n{BROTLI_SERVER_BLOCK}",
+            cleaned,
+            count=1,
+        )
+    return re.sub(
+        r"(    server_name [^;]+;)",
+        lambda m: f"{m.group(1)}\n{BROTLI_SERVER_BLOCK}",
+        cleaned,
+        count=1,
+    )
+
+
+def _replace_laravel_cache_bypass(content: str, enabled: bool) -> str:
+    pattern = re.compile(
+        r"\n?    # SPANEL LARAVEL CACHE BYPASS BEGIN\n.*?\n    # SPANEL LARAVEL CACHE BYPASS END",
+        re.DOTALL,
+    )
+    cleaned = pattern.sub("", content)
+    if not enabled:
+        return cleaned
+    marker = "    # SPANEL FASTCGI CACHE SERVER END"
+    if marker in cleaned:
+        return cleaned.replace(marker, f"{marker}\n{LARAVEL_FASTCGI_BYPASS_BLOCK}", 1)
+    return cleaned
+
+
+def get_site_performance_stack(domain: str, *, ssl_enabled: bool = False) -> dict:
+    """Inspect active HTTP/3, Brotli, and FastCGI Page Cache state for a domain."""
+    safe_domain = _safe_domain(domain)
+    http3_supported = _nginx_supports_http3()
+    brotli_supported = _nginx_supports_brotli()
+    target = _vhost_path(safe_domain)
+    content = ""
+    if not settings.command_dry_run and target.exists():
+        content = target.read_text(encoding="utf-8", errors="ignore")
+
+    fastcgi_enabled = "# SPANEL FASTCGI CACHE LOCATION BEGIN" in content
+    laravel_preset = "# SPANEL LARAVEL CACHE BYPASS BEGIN" in content
+    brotli_enabled = "# SPANEL BROTLI BEGIN" in content
+    http3_active = bool(ssl_enabled and http3_supported and ("443 quic" in content or settings.command_dry_run))
+    return {
+        "domain": safe_domain,
+        "http3_supported": http3_supported,
+        "http3_enabled": http3_active,
+        "brotli_supported": brotli_supported,
+        "brotli_enabled": brotli_enabled,
+        "fastcgi_cache_enabled": fastcgi_enabled,
+        "cache_preset": "laravel" if laravel_preset else "wordpress",
+    }
+
+
+def update_site_performance_stack(
+    domain: str,
+    *,
+    brotli_enabled: Optional[bool] = None,
+    fastcgi_cache_enabled: Optional[bool] = None,
+    cache_preset: str = "wordpress",
+    ssl_enabled: bool = False,
+) -> dict:
+    """Update Brotli and 1-Click FastCGI Page Cache with atomic nginx -t rollback."""
+    safe_domain = _safe_domain(domain)
+    preset = "laravel" if str(cache_preset or "").strip().lower() == "laravel" else "wordpress"
+    if brotli_enabled is True and not _nginx_supports_brotli():
+        raise ValueError("Nginx Brotli module (ngx_brotli) is not installed on this server.")
+
+    if settings.command_dry_run:
+        sample = (
+            f"server {{\n    server_name {safe_domain};\n    client_max_body_size 1100M;\n"
+            "    location ~ \\.php$ {\n        fastcgi_pass unix:/run/php/php8.3-fpm.sock;\n"
+            "        fastcgi_read_timeout 300;\n    }\n}\n"
+        )
+        updated = sample
+        if brotli_enabled is not None:
+            updated = _replace_brotli_block(updated, brotli_enabled)
+        if fastcgi_cache_enabled is not None:
+            updated = _replace_fastcgi_cache_blocks(updated, fastcgi_cache_enabled)
+            updated = _replace_laravel_cache_bypass(updated, fastcgi_cache_enabled and preset == "laravel")
+        return {
+            "domain": safe_domain,
+            "http3_supported": _nginx_supports_http3(),
+            "http3_enabled": bool(ssl_enabled and _nginx_supports_http3()),
+            "brotli_supported": _nginx_supports_brotli(),
+            "brotli_enabled": "# SPANEL BROTLI BEGIN" in updated,
+            "fastcgi_cache_enabled": "# SPANEL FASTCGI CACHE LOCATION BEGIN" in updated,
+            "cache_preset": "laravel" if "# SPANEL LARAVEL CACHE BYPASS BEGIN" in updated else "wordpress",
+        }
+
+    target = _vhost_path(safe_domain)
+    if not target.exists():
+        raise FileNotFoundError(str(target))
+    existing = target.read_text(encoding="utf-8")
+    updated = existing
+    if brotli_enabled is not None:
+        updated = _replace_brotli_block(updated, brotli_enabled)
+    if fastcgi_cache_enabled is not None:
+        updated = _replace_fastcgi_cache_blocks(updated, fastcgi_cache_enabled)
+        updated = _replace_laravel_cache_bypass(updated, fastcgi_cache_enabled and preset == "laravel")
+    elif "# SPANEL FASTCGI CACHE LOCATION BEGIN" in updated:
+        updated = _replace_laravel_cache_bypass(updated, preset == "laravel")
+
+    if updated != existing:
+        _write_backup(target, existing)
+        target.write_text(updated, encoding="utf-8")
+        _test_and_reload(target, existing)
+    return get_site_performance_stack(safe_domain, ssl_enabled=ssl_enabled)
+
+
+def purge_site_fastcgi_cache(domain: str, *, cache_dir: Optional[Path] = None) -> dict:
+    """Purge Nginx FastCGI page cache entries belonging to `domain`."""
+    safe_domain = _safe_domain(domain)
+    root = cache_dir if cache_dir is not None else FASTCGI_CACHE_DIR
+    removed = 0
+    if settings.command_dry_run and cache_dir is None:
+        return {"purged": True, "domain": safe_domain, "files_removed": 0}
+    if root.is_dir():
+        needle = f"KEY: httpsGET{safe_domain}".encode("utf-8")
+        needle_http = f"KEY: httpGET{safe_domain}".encode("utf-8")
+        needle_head = f"KEY: httpsHEAD{safe_domain}".encode("utf-8")
+        needle_http_head = f"KEY: httpHEAD{safe_domain}".encode("utf-8")
+        for path in root.rglob("*"):
+            if not path.is_file():
+                continue
+            try:
+                with path.open("rb") as fh:
+                    head = fh.read(512)
+                if any(n in head for n in (needle, needle_http, needle_head, needle_http_head)):
+                    path.unlink(missing_ok=True)
+                    removed += 1
+            except OSError:
+                continue
+    return {"purged": True, "domain": safe_domain, "files_removed": removed}

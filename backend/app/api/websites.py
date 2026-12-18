@@ -2626,3 +2626,69 @@ def _transfer_website_owner_locked(
         request=request,
     )
     return website
+
+
+class SitePerformanceUpdate(BaseModel):
+    brotli_enabled: Optional[bool] = None
+    fastcgi_cache_enabled: Optional[bool] = None
+    cache_preset: str = Field(default="wordpress", pattern="^(wordpress|laravel)$")
+
+
+@router.get("/{website_id}/performance")
+def get_website_performance_stack(
+    website_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    website = _get_authorized_website(db, website_id, current_user)
+    return nginx.get_site_performance_stack(website.domain, ssl_enabled=bool(website.ssl_enabled))
+
+
+@router.put("/{website_id}/performance")
+def update_website_performance_stack(
+    website_id: int,
+    payload: SitePerformanceUpdate,
+    request: Request,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    website = _get_authorized_website(db, website_id, current_user)
+    try:
+        res = nginx.update_site_performance_stack(
+            website.domain,
+            brotli_enabled=payload.brotli_enabled,
+            fastcgi_cache_enabled=payload.fastcgi_cache_enabled,
+            cache_preset=payload.cache_preset,
+            ssl_enabled=bool(website.ssl_enabled),
+        )
+    except (ValueError, FileNotFoundError, RuntimeError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    log_action(
+        db,
+        current_user.id,
+        "update_site_performance",
+        website.domain,
+        detail=f"brotli={res['brotli_enabled']} fastcgi_cache={res['fastcgi_cache_enabled']} preset={res['cache_preset']}",
+        request=request,
+    )
+    return res
+
+
+@router.post("/{website_id}/performance/purge-cache")
+def purge_website_fastcgi_cache(
+    website_id: int,
+    request: Request,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    website = _get_authorized_website(db, website_id, current_user)
+    res = nginx.purge_site_fastcgi_cache(website.domain)
+    log_action(
+        db,
+        current_user.id,
+        "purge_site_fastcgi_cache",
+        website.domain,
+        detail=f"files_removed={res['files_removed']}",
+        request=request,
+    )
+    return res
