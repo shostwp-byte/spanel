@@ -654,6 +654,103 @@ _PHP_SMART_CACHE_TTL = 3600  # 1 hour cache for non-forced checks
 _php_smart_bg_lock = threading.Lock()
 _php_smart_bg_running = False
 
+PHP_CONTROLLABLE_DANGEROUS_FUNCTIONS: tuple[str, ...] = (
+    "exec",
+    "passthru",
+    "shell_exec",
+    "system",
+    "proc_open",
+    "popen",
+    "pcntl_exec",
+    "pcntl_fork",
+    "pcntl_signal",
+    "pcntl_alarm",
+    "pcntl_waitpid",
+    "posix_kill",
+    "posix_mkfifo",
+    "posix_setpgid",
+    "posix_setsid",
+    "posix_setuid",
+    "show_source",
+    "highlight_file",
+)
+_PHP_CONTROLLABLE_SET = frozenset(PHP_CONTROLLABLE_DANGEROUS_FUNCTIONS)
+
+
+def normalize_site_disabled_functions(functions: list[str] | None) -> str | None:
+    """Validate and normalize a per-site list of disabled PHP functions.
+
+    Returns None when caller requests server defaults (functions is None),
+    "" when caller explicitly enables all controllable functions, or a
+    canonical comma-separated string otherwise.
+    """
+    if functions is None:
+        return None
+    cleaned: list[str] = []
+    seen: set[str] = set()
+    for raw in functions:
+        name = str(raw or "").strip().lower()
+        if not name:
+            continue
+        if name not in _PHP_CONTROLLABLE_SET:
+            raise ValueError(f"Unsupported or disallowed PHP function name: {name}")
+        if name not in seen:
+            seen.add(name)
+            cleaned.append(name)
+    return ",".join(cleaned)
+
+
+def apply_site_php_security(
+    php_version: str,
+    linux_user: str,
+    site_root: str | Path,
+    *,
+    open_basedir_enabled: bool = True,
+    disabled_functions: list[str] | None = None,
+) -> dict:
+    """Apply per-site open_basedir and disable_functions overrides to its PHP-FPM pool."""
+    if php_version not in SUPPORTED_PHP_VERSIONS:
+        allowed = ", ".join(sorted(SUPPORTED_PHP_VERSIONS))
+        raise ValueError(f"Unsupported PHP version. Allowed: {allowed}")
+    normalized_csv = normalize_site_disabled_functions(disabled_functions)
+    if normalized_csv is None:
+        helper_df_arg = "__default__"
+    elif normalized_csv == "":
+        helper_df_arg = "__none__"
+    else:
+        helper_df_arg = normalized_csv
+
+    if not settings.command_dry_run:
+        res = shell.privileged(
+            "php-pool-security-set",
+            helper_args=[
+                php_version,
+                linux_user,
+                str(site_root),
+                "1" if open_basedir_enabled else "0",
+                helper_df_arg,
+            ],
+            check=False,
+            timeout=30,
+            fallback=["true"],
+        )
+        if res.returncode != 0:
+            raise RuntimeError(
+                (res.stderr or res.stdout or "Failed to update PHP-FPM pool security settings").strip()[-300:]
+            )
+
+    default_list = [f for f in PHP2SHELL_STRICT_DISABLED_FUNCTIONS.split(",") if f]
+    effective_list = default_list if normalized_csv is None else ([f for f in normalized_csv.split(",") if f])
+    return {
+        "open_basedir_enabled": bool(open_basedir_enabled),
+        "disabled_functions": effective_list,
+        "using_default_disabled_functions": normalized_csv is None,
+        "default_disabled_functions": default_list,
+        "controllable_functions": list(PHP_CONTROLLABLE_DANGEROUS_FUNCTIONS),
+        "stored_disabled_functions": normalized_csv,
+    }
+
+
 PHP2SHELL_STRICT_DISABLED_FUNCTIONS = (
     "exec,passthru,shell_exec,system,proc_open,popen,"
     "pcntl_exec,pcntl_fork,posix_kill,posix_mkfifo,posix_setpgid,posix_setsid,posix_setuid,"

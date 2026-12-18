@@ -5968,6 +5968,36 @@ render_php_pool_conf() {
   # boundary - and, being owned by that user, counts against its disk quota.
   local sess_dir="/var/lib/php/sessions/${user}"
   local upload_dir="/var/lib/php/uploads/${user}"
+  local sec_file="/etc/spanel/php-pool-security/${pool_name}.env"
+  local open_basedir_enabled="1"
+  local custom_df_mode="default"
+  local custom_df_val=""
+  if [[ -f "$sec_file" && ! -L "$sec_file" ]]; then
+    local _k _v
+    while IFS='=' read -r _k _v; do
+      case "$_k" in
+        OPEN_BASEDIR_ENABLED)
+          [[ "$_v" == "0" || "$_v" == "1" ]] && open_basedir_enabled="$_v"
+          ;;
+        DISABLE_FUNCTIONS_MODE)
+          [[ "$_v" == "default" || "$_v" == "custom" || "$_v" == "none" ]] && custom_df_mode="$_v"
+          ;;
+        DISABLE_FUNCTIONS)
+          custom_df_val="$_v"
+          ;;
+      esac
+    done < "$sec_file"
+  fi
+  local open_basedir_line="php_admin_value[open_basedir] = ${target}:${sess_dir}:${upload_dir}:/usr/share/php"
+  if [[ "$open_basedir_enabled" == "0" ]]; then
+    open_basedir_line="; open_basedir disabled by SPanel per-site policy"
+  fi
+  local disable_funcs_line=""
+  if [[ "$custom_df_mode" == "none" ]]; then
+    disable_funcs_line="php_admin_value[disable_functions] = "
+  elif [[ "$custom_df_mode" == "custom" && -n "$custom_df_val" ]]; then
+    disable_funcs_line="php_admin_value[disable_functions] = ${custom_df_val}"
+  fi
   cat <<POOL
 [${pool_name}]
 user = ${user}
@@ -5989,9 +6019,10 @@ request_terminate_timeout = ${PHP_FPM_REQUEST_TERMINATE_TIMEOUT}s
 request_slowlog_timeout = 5s
 slowlog = /var/log/php/spanel-slow-${pool_name}.log
 chdir = /
-php_admin_value[open_basedir] = ${target}:${sess_dir}:${upload_dir}:/usr/share/php
+${open_basedir_line}
 php_admin_value[upload_tmp_dir] = ${upload_dir}
 php_admin_value[session.save_path] = ${sess_dir}
+${disable_funcs_line}
 POOL
 }
 
@@ -7820,6 +7851,50 @@ PY
   php-tune-write)
     [[ $# -eq 1 ]] || deny "usage: php-tune-write <php-version>"
     write_php_tune "$1"
+    ;;
+
+  php-pool-security-set)
+    # PR-20: Per-site open_basedir toggle and granular disable_functions override.
+    [[ $# -eq 5 ]] || deny "usage: php-pool-security-set <php-ver> <linux-user> <site-root> <open-basedir:0|1> <disabled-csv|__default__|__none__>"
+    _php_ver="$1"; _u="$2"; _root_arg="$3"; _ob="$4"; _df_arg="$5"
+    require_php_version "$_php_ver"
+    require_linux_user "$_u"
+    _root_target=$(require_managed_path "$_root_arg" "$_u")
+    [[ "$_ob" == "0" || "$_ob" == "1" ]] || deny "open_basedir must be 0 or 1"
+    _df_mode="custom"
+    _df_clean=""
+    if [[ "$_df_arg" == "__default__" ]]; then
+      _df_mode="default"
+    elif [[ "$_df_arg" == "__none__" ]]; then
+      _df_mode="none"
+    else
+      IFS=',' read -r -a _df_items <<< "$_df_arg"
+      for _fn in "${_df_items[@]}"; do
+        case "$_fn" in
+          exec|passthru|shell_exec|system|proc_open|popen|pcntl_exec|pcntl_fork|pcntl_signal|pcntl_alarm|pcntl_waitpid|posix_kill|posix_mkfifo|posix_setpgid|posix_setsid|posix_setuid|show_source|highlight_file)
+            _df_clean="${_df_clean:+${_df_clean},}${_fn}"
+            ;;
+          *)
+            deny "unsupported disable_functions entry: $_fn"
+            ;;
+        esac
+      done
+    fi
+    _pool_name="$(php_pool_name "$_u" "$_root_target" "$_php_ver")"
+    install -d -o root -g root -m 0755 /etc/spanel/php-pool-security
+    _sec_file="/etc/spanel/php-pool-security/${_pool_name}.env"
+    [[ ! -L "$_sec_file" ]] || deny "refusing symlink at $_sec_file"
+    _sec_tmp="$(mktemp "/etc/spanel/php-pool-security/.${_pool_name}.XXXXXX")"
+    {
+      printf 'OPEN_BASEDIR_ENABLED=%s\n' "$_ob"
+      printf 'DISABLE_FUNCTIONS_MODE=%s\n' "$_df_mode"
+      printf 'DISABLE_FUNCTIONS=%s\n' "$_df_clean"
+    } > "$_sec_tmp"
+    chown root:root "$_sec_tmp"
+    chmod 0644 "$_sec_tmp"
+    mv -f "$_sec_tmp" "$_sec_file"
+    ensure_php_pool "$_u" "$_root_target" "$_php_ver"
+    echo "php_pool_security_updated=${_pool_name}"
     ;;
 
   php-pools-retune)
