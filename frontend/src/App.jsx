@@ -11,6 +11,8 @@ import './theme.css';
 import './ui.css';
 // Scoped v2 responsive shell & dashboard layer (`.sp2-*` only, zero legacy overrides).
 import './redesign-shell.css';
+// Scoped UI Primitives Kit (`.sp-ui-*` only, zero legacy overrides).
+import './ui-kit.css';
 import { formatBytes, roleLabel } from './utils/helpers.js';
 import { AppContext, AppProvider, useAppContext, dnsTtlLabel } from './contexts/AppContext.jsx';
 import { WebsiteSelect } from './components/WebsiteSelect.jsx';
@@ -25,6 +27,7 @@ import { ShellBanners } from './components/shell/ShellBanners.jsx';
 import { CommandPaletteModal } from './components/shell/CommandPaletteModal.jsx';
 import { DashboardView } from './components/dashboard/DashboardView.jsx';
 import { LoginView } from './components/auth/LoginView.jsx';
+import { ConfirmProvider } from './components/ui/ConfirmDialog.jsx';
 import {
   getNotificationMessages,
   resolveSyncedPreferences,
@@ -5490,7 +5493,9 @@ function AppContent() {
 function App() {
   return (
     <AppProvider>
-      <AppContent />
+      <ConfirmProvider>
+        <AppContent />
+      </ConfirmProvider>
     </AppProvider>
   );
 }
