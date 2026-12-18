@@ -111,7 +111,7 @@ def test_r25_v9_vhost_render_preserves_perf_settings_and_skips_auth_header(monke
     # V9: WordPress with fastcgi_cache_enabled=False omits cache blocks on render
     wp_no_cache = nginx.render_vhost(
         domain="wp.example.com",
-        root_path="/home/u1/domains/wp.example.com",
+        root_path="/home/u1/wp.example.com",
         app_type="wordpress",
         php_version="8.3",
         waf_enabled=False,
@@ -124,7 +124,7 @@ def test_r25_v9_vhost_render_preserves_perf_settings_and_skips_auth_header(monke
     # V9 + P3 #1: Laravel PHP site keeps FastCGI cache, Laravel bypass, Brotli, and skips Authorization header
     laravel_perf = nginx.render_vhost(
         domain="api.example.com",
-        root_path="/home/u1/domains/api.example.com",
+        root_path="/home/u1/api.example.com",
         app_type="php",
         rewrite_mode="laravel",
         php_version="8.3",

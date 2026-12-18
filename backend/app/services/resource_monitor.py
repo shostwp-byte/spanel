@@ -1256,14 +1256,24 @@ def _collect_fail2ban_active_bans() -> int:
         return 0
 
 
-def _collect_recent_malware_infected() -> tuple[int, str]:
+def _collect_recent_malware_infected() -> int:
     try:
         from app.services import panel_settings
 
         latest = panel_settings.get_latest_malware_scan_job() or {}
-        return int(latest.get("infected") or 0), str(latest.get("id") or "")
+        return int(latest.get("infected") or 0)
     except Exception:
-        return 0, ""
+        return 0
+
+
+def _collect_recent_malware_scan_id() -> str:
+    try:
+        from app.services import panel_settings
+
+        latest = panel_settings.get_latest_malware_scan_job() or {}
+        return str(latest.get("id") or "")
+    except Exception:
+        return ""
 
 
 def start_resource_monitor_daemon() -> None:
@@ -1318,7 +1328,8 @@ def start_resource_monitor_daemon() -> None:
                             disk_pct = float((usage.get("disk") or {}).get("percent") or 0.0)
                             expiring_ssl = _collect_expiring_ssl_domains(db)
                             f2b_bans = _collect_fail2ban_active_bans()
-                            malware_infected, malware_scan_id = _collect_recent_malware_infected()
+                            malware_infected = _collect_recent_malware_infected()
+                            malware_scan_id = _collect_recent_malware_scan_id()
                             alert_webhooks.evaluate_proactive_thresholds(
                                 disk_percent=disk_pct if disk_pct > 0 else None,
                                 expiring_ssl_domains=expiring_ssl,
