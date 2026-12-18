@@ -34,7 +34,7 @@ export function WebsitesPage({
   createSslMode, setCreateSslMode, createSslToken, setCreateSslToken, 
   createSiteAppId, setCreateSiteAppId, wordpressInstaller, setWordpressInstaller, 
   aliasDrafts, setAliasDrafts, aliasModes, setAliasModes, 
-  createWordPress, refreshAll, navigateToPage, WEBSITE_MODES, appsFeatureEnabled, 
+  createWordPress, refreshAll, navigateToPage, openSiteWorkspace, WEBSITE_MODES, appsFeatureEnabled, 
   siteApps, websiteUrl, openWebsiteFileManager, loadSiteApps
 }) {
   const {
@@ -2453,21 +2453,27 @@ export function WebsitesPage({
                           </td>
                           <td style={{ padding: '12px 14px' }}>
                             <div className="da-toolbar-controls" style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                              {openSiteWorkspace ? (
+                                <button
+                                  type="button"
+                                  className="sp-ui-ws-domain-trigger"
+                                  onClick={() => openSiteWorkspace(site, 'overview')}
+                                  title={t('Open Workspace')}
+                                >
+                                  <span>{site.domain}</span>
+                                </button>
+                              ) : (
+                                <span>{site.domain}</span>
+                              )}
                               <a
                                 href={websiteUrl(site)}
                                 target="_blank"
                                 rel="noopener noreferrer"
-                                style={{
-                                  fontWeight: 600,
-                                  color: 'var(--primary)',
-                                  textDecoration: 'none',
-                                  display: 'inline-flex',
-                                  alignItems: 'center',
-                                  gap: '5px',
-                                }}
+                                className="sp-ui-ws-ext-link"
+                                title={t('Open Website')}
+                                aria-label={`${t('Open Website')} ${site.domain}`}
                               >
-                                <span>{site.domain}</span>
-                                <ExternalLink size={12} style={{ opacity: 0.65 }} />
+                                <ExternalLink size={12} />
                               </a>
                               {isDefault && (
                                 <span
