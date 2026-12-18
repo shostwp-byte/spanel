@@ -1,0 +1,45 @@
+SPanel — Server Hosting Control Panel
+Copyright (C) 2026 SPanel Contributors (https://github.com/shostwp-byte/spanel)
+
+This program is free software licensed under the GNU Affero General Public
+License v3.0 (AGPL-3.0). See the LICENSE file in this repository for the full
+license text.
+
+================================================================================
+UPSTREAM ATTRIBUTION & DERIVATIVE NOTICE (AGPL-3.0 Sections 4, 5 & 13)
+================================================================================
+
+This project is a derivative work originally forked from BPanel:
+
+  Upstream Project : BPanel (https://github.com/BNIX-VN/bpanel)
+  Upstream Notice  : Copyright (C) 2026 BNIX
+  Upstream License : GNU Affero General Public License v3.0 (AGPL-3.0)
+
+Pursuant to Section 5(a) of the GNU AGPL-3.0, this work has been substantially
+modified and extended by SPanel Contributors since October 2026, including:
+
+  - October–November 2026:
+      * React 19 + Vite 8 code-split frontend architecture (47+ lazy pages),
+        Command Palette, White-label Reseller branding & role view switcher
+      * Dedicated Laravel Manager & Node.js Manager (multi-version Node,
+        systemd worker isolation, symlink-safe .env handling)
+      * Linux Kernel Disk & Inode Quota enforcement (setquota / usrjquota)
+      * MySQL Governor (hourly limits, slow query sniping, write-lock quota)
+      * Remote MySQL over TLS & HMAC-SHA256 Multi-Server DNS Cluster
+      * WHMCS provisioning module (modules/servers/spanel)
+
+  - December 2026 (v1.1.0 – v1.4.0):
+      * Scoped UI Primitives Kit (.sp-ui-*), ConfirmDialog replacement of all
+        131 native browser dialogs, Deep-Link URL routing & Site-Centric Workspace
+      * Modular allowlisted spanel-helper loader (helper.d/*.sh) & atomic deploy
+      * Unified Background Job Queue (Redis/in-memory) & Live Task Drawer
+      * Telemetry History 7–30 day SQLite WAL rollups & Proactive Threshold Alerts
+      * Nginx Modern Performance Stack (HTTP/3 QUIC, Brotli, FastCGI Page Cache,
+        upstream-aware Permissions-Policy across WordPress/Laravel/Node.js/Docker)
+      * Managed PostgreSQL databases & Per-User Redis Unix Socket / ACL isolation
+      * Interactive PTY Web Terminal in systemd Mount Namespace & live CI gates
+        (Playwright E2E, live nginx -t, shellcheck, bandit, pip-audit)
+
+Pursuant to Section 13 of the GNU AGPL-3.0, the complete Corresponding Source
+for this version is publicly available at:
+  https://github.com/shostwp-byte/spanel
