@@ -4,6 +4,7 @@ import { EmptyState } from '../components/EmptyState.jsx';
 import { PermissionsPolicyPanel } from '../components/PermissionsPolicyPanel.jsx';
 import { useAppContext } from '../contexts/AppContext.jsx';
 import { t } from '../i18n.js';
+import { confirmDialog, promptDialog } from '../components/ui/ConfirmDialog.jsx';
 
 export function ApplicationsPage({ request, API, setPage, isReseller, fileAppId, setFileAppId, setFileListPath, EMPTY_SITE_APP_DRAFT, loadSiteApps }) {
   const {
@@ -220,7 +221,7 @@ export function ApplicationsPage({ request, API, setPage, isReseller, fileAppId,
   }
 
   async function deleteSiteApp(app) {
-    if (!confirm(`Delete application ${app.name}? Its files stay on disk; only the runtime is removed.`)) return;
+    if (!(await confirmDialog(`Delete application ${app.name}? Its files stay on disk; only the runtime is removed.`))) return;
     const data = await request(`/site-apps/${app.id}`, { method: 'DELETE' }, t('Deleting application...'));
     if (data) {
       setNotice(`Deleted ${app.name}.`);
@@ -286,7 +287,7 @@ export function ApplicationsPage({ request, API, setPage, isReseller, fileAppId,
           <span>{t('Docker:')}{' '}<strong>{dockerReady ? (siteRuntimes.docker.version || 'installed') : 'not installed'}</strong></span>
           <span>{t('Node:')}{' '}<strong>{siteRuntimes.node_majors?.length ? siteRuntimes.node_majors.map(major => `v${major}`).join(', ') : 'system version only'}</strong></span>
           {isAdmin && !dockerReady && <button className="mini secondary-light" disabled={!!loading} onClick={installDockerEngine}>{t('Install Docker')}</button>}
-          {isAdmin && <button className="mini secondary-light" disabled={!!loading} onClick={() => { const major = prompt('Install which Node major version?', '22'); if (major) installNodeMajor(major.trim()); }}>{t('Add Node version')}</button>}
+          {isAdmin && <button className="mini secondary-light" disabled={!!loading} onClick={async () => { const major = await promptDialog('Install which Node major version?', '22'); if (major) installNodeMajor(major.trim()); }}>{t('Add Node version')}</button>}
         </div>
         {isAdmin && dockerReady && siteRuntimes.docker?.disk?.length > 0 && <div className="site-runtime-strip">
           <span>{t('Docker disk (whole server, not counted against customer quotas):')}</span>

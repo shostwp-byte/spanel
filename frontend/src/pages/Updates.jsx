@@ -7,6 +7,7 @@ import {
 import { useAppContext } from '../contexts/AppContext.jsx';
 import { t } from '../i18n.js';
 import { MaintenanceWindowCard } from '../components/MaintenanceWindowCard.jsx';
+import { confirmDialog } from '../components/ui/ConfirmDialog.jsx';
 
 const UPDATE_STEPS = [
   { key: 'snapshot', label: '1. Tạo Snapshot Dự phòng', minPct: 10 },
@@ -180,12 +181,12 @@ export function UpdatesPage({ request, isAdmin }) {
 
   async function handleRestoreSnapshot(snap) {
     if (
-      !window.confirm(
+      !(await confirmDialog(
         t(
           'Rollback Panel to snapshot {id} ({ver})? The panel will restore code & frontend assets and restart automatically.',
           { id: snap.id, ver: fmtVer(snap.version) }
         )
-      )
+      ))
     ) {
       return;
     }
@@ -193,11 +194,11 @@ export function UpdatesPage({ request, isAdmin }) {
     // Restoring it undoes them, and loses what changed in the panel since.
     const restoreDb =
       snap.has_db !== false &&
-      window.confirm(
+      (await confirmDialog(
         t(
           'Also restore the panel database as it was when this snapshot was taken? Choose this when rolling back across a schema change. Changes made in the panel since then are lost (the current database is kept on the server as spanel.db.pre-restore-*).'
         )
-      );
+      ));
     setRollingBackId(snap.id);
     const res = await request(
       `/updates/snapshots/${encodeURIComponent(snap.id)}/restore`,
@@ -218,7 +219,7 @@ export function UpdatesPage({ request, isAdmin }) {
   }
 
   async function handleDeleteSnapshot(snap) {
-    if (!window.confirm(t('Delete recovery snapshot {id}?', { id: snap.id }))) return;
+    if (!(await confirmDialog(t('Delete recovery snapshot {id}?', { id: snap.id })))) return;
     const res = await request(
       `/updates/snapshots/${encodeURIComponent(snap.id)}`,
       { method: 'DELETE' },
@@ -232,11 +233,11 @@ export function UpdatesPage({ request, isAdmin }) {
 
   async function runPanelUpdate() {
     if (
-      !window.confirm(
+      !(await confirmDialog(
         t(
           'Start safe online update now? System will automatically create a recovery snapshot before updating and auto-rollback if any error occurs.'
         )
-      )
+      ))
     ) {
       return;
     }
@@ -290,7 +291,7 @@ export function UpdatesPage({ request, isAdmin }) {
   }
 
   async function runOsUpdate() {
-    if (!window.confirm(t('Run apt-get update && apt-get upgrade now?'))) return;
+    if (!(await confirmDialog(t('Run apt-get update && apt-get upgrade now?')))) return;
     setOsUpdating(true);
     const data = await request('/updates/os/run', { method: 'POST' }, t('Updating OS packages...'));
     setOsUpdating(false);
@@ -334,12 +335,12 @@ export function UpdatesPage({ request, isAdmin }) {
   async function handleRunPhpPatch(branch = null) {
     const label = branch ? `PHP ${branch}` : t('tất cả các phiên bản PHP');
     if (
-      !window.confirm(
+      !(await confirmDialog(
         t(
           'Thực hiện cập nhật bản vá bảo mật cho {label} ngay bây giờ? Hệ thống chỉ nâng cấp trong cùng nhánh major.minor, kiểm tra cú pháp php-fpm -t và reload mượt mà (Zero-Downtime, không làm gián đoạn website).',
           { label }
         )
-      )
+      ))
     ) {
       return;
     }
@@ -379,12 +380,12 @@ export function UpdatesPage({ request, isAdmin }) {
   async function handleRunCoreStackPatch(pkg = null) {
     const label = pkg || t('tất cả dịch vụ Core Stack (Nginx, MariaDB, Redis, PowerDNS, Mail, OpenSSL, Fail2ban)');
     if (
-      !window.confirm(
+      !(await confirmDialog(
         t(
           'Thực hiện cập nhật bản vá bảo mật cho {label} ngay bây giờ? Hệ thống chỉ nâng cấp gói hiện có (--only-upgrade), giữ nguyên cấu hình (confold) và reload mượt mà (Zero-Downtime).',
           { label }
         )
-      )
+      ))
     ) {
       return;
     }

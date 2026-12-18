@@ -6,6 +6,7 @@ import {
 } from 'lucide-react';
 import { useAppContext } from '../contexts/AppContext.jsx';
 import { t } from '../i18n.js';
+import { confirmDialog } from '../components/ui/ConfirmDialog.jsx';
 
 const LOCAL_META_KEY = 'spanel_ip_meta_cache';
 
@@ -260,7 +261,7 @@ export function IpManager({ request, isAdmin, isReseller, users = [] }) {
   async function handleBatchAction(action) {
     if (selectedIps.length === 0) return;
     if (action === 'delete') {
-      if (!confirm(t('Delete {n} selected IP address(es) from the pool?', { n: selectedIps.length }))) return;
+      if (!(await confirmDialog(t('Delete {n} selected IP address(es) from the pool?', { n: selectedIps.length })))) return;
       setLoading(t('Deleting IP(s)...'));
       try {
         for (const id of selectedIps) {
@@ -530,7 +531,7 @@ export function IpManager({ request, isAdmin, isReseller, users = [] }) {
                         type="button"
                         className="mini danger"
                         onClick={async () => {
-                          if (!confirm(t('Delete IP {ip}?', { ip: ip.ip_address }))) return;
+                          if (!(await confirmDialog(t('Delete IP {ip}?', { ip: ip.ip_address })))) return;
                           await request(`/ips/${ip.id}`, { method: 'DELETE' }, t('Deleting IP...'));
                           await loadIps();
                         }}

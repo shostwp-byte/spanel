@@ -5,6 +5,7 @@ import {
 import { EmptyState } from '../components/EmptyState.jsx';
 import { useAppContext } from '../contexts/AppContext.jsx';
 import { t } from '../i18n.js';
+import { confirmDialog } from '../components/ui/ConfirmDialog.jsx';
 
 const ADDON_OPEN_TARGETS = {
   application: 'applications',
@@ -53,12 +54,12 @@ export function AddonsPage({ request, isAdmin, addons, setAddons, loadAddons: lo
     const label = addon?.name || slug;
     if (
       !install &&
-      !confirm(
+      !(await confirmDialog(
         t(
           'Remove the {name} addon? Anything it runs is stopped; its data stays where it is, and installing it again picks up from there.',
           { name: t(label) }
         )
-      )
+      ))
     ) {
       return;
     }

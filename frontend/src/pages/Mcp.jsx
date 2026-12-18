@@ -3,6 +3,7 @@ import { Archive, ArchiveRestore, ArrowLeft, Ban, Bot, Boxes, Check, ChevronDown
 import { EmptyState } from '../components/EmptyState.jsx';
 import { useAppContext } from '../contexts/AppContext.jsx';
 import { t } from '../i18n.js';
+import { confirmDialog } from '../components/ui/ConfirmDialog.jsx';
 
 export function McpPage({ request, API, isAdmin, currentUser, setNotice, mcpAddonInstalled: mcpAddonInstalledProp }) {
   const {
@@ -44,7 +45,7 @@ export function McpPage({ request, API, isAdmin, currentUser, setNotice, mcpAddo
   }
 
   async function revokeMcpToken(token) {
-    if (!window.confirm(`Revoke "${token.name}"? Any assistant using it stops working immediately.`)) return;
+    if (!(await confirmDialog(`Revoke "${token.name}"? Any assistant using it stops working immediately.`))) return;
     const data = await request(`/mcp/tokens/${token.id}`, { method: 'DELETE' }, t('Revoking...'));
     if (data) {
       setNotice(t('Token revoked.'));

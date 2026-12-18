@@ -3,6 +3,7 @@ import { HelpCircle, Plus, Search, ChevronDown, RefreshCw, Trash2, Pencil, X, Sa
 import { useAppContext } from '../contexts/AppContext.jsx';
 import { t } from '../i18n.js';
 import { EmptyState } from '../components/EmptyState.jsx';
+import { confirmDialog } from '../components/ui/ConfirmDialog.jsx';
 
 export function MailForwardersPage({ request, isAdmin }) {
   const { loading, setLoading, setError, setNotice } = useAppContext();
@@ -40,7 +41,7 @@ export function MailForwardersPage({ request, isAdmin }) {
   };
 
   const handleDelete = async (item) => {
-    if (!confirm(t('Delete the forwarder {address}?', { address: item.address }))) return;
+    if (!(await confirmDialog(t('Delete the forwarder {address}?', { address: item.address })))) return;
     try {
       const res = await request(`/mail/forwarders/${item.id}`, { method: 'DELETE' }, t('Deleting...'));
       if (res) {

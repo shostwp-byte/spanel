@@ -9,6 +9,7 @@ import { useAppContext } from '../contexts/AppContext.jsx';
 import { t } from '../i18n.js';
 import { matchesUserStatusFilter } from '../utils/uiGuards.js';
 import { roleLabel } from '../utils/helpers.js';
+import { confirmDialog, promptDialog } from '../components/ui/ConfirmDialog.jsx';
 
 const DOMAIN_VALID_RE = /^(?!-)([a-z0-9-]{1,63}\.)+[a-z]{2,}$/;
 
@@ -417,7 +418,7 @@ export function UsersPage({
 
   async function deletePanelUser(user) {
     if (!user || user.id === currentUser?.id) return;
-    if (!confirm(`Delete panel user ${user.username} and permanently delete all owned websites, files, databases, SSL certificates, and Linux user data?`)) return;
+    if (!(await confirmDialog(`Delete panel user ${user.username} and permanently delete all owned websites, files, databases, SSL certificates, and Linux user data?`))) return;
     const data = await request(`/users/${user.id}`, { method: 'DELETE' }, `Deleting user ${user.username}...`);
     if (data) {
       const count = data.deleted_websites?.length || 0;
@@ -434,7 +435,7 @@ export function UsersPage({
   async function suspendUser(user) {
     if (!user || user.id === currentUser?.id) return;
     const siteCount = getUserDomains(user).length;
-    if (!confirm(t('Suspend user {name}? This will block login, disable all {n} website(s), lock SFTP, and kill active sessions.', { name: user.username, n: siteCount }))) return;
+    if (!(await confirmDialog(t('Suspend user {name}? This will block login, disable all {n} website(s), lock SFTP, and kill active sessions.', { name: user.username, n: siteCount })))) return;
     const data = await request(`/users/${user.id}/suspend`, { method: 'POST' }, `Suspending user ${user.username}...`);
     if (data) {
       await loadUsers();
@@ -444,7 +445,7 @@ export function UsersPage({
 
   async function unsuspendUser(user) {
     if (!user || user.id === currentUser?.id) return;
-    if (!confirm(`Unsuspend user ${user.username}? This will restore login, websites, and SFTP access.`)) return;
+    if (!(await confirmDialog(`Unsuspend user ${user.username}? This will restore login, websites, and SFTP access.`))) return;
     const data = await request(`/users/${user.id}/unsuspend`, { method: 'POST' }, `Unsuspending user ${user.username}...`);
     if (data) {
       await loadUsers();
@@ -455,10 +456,10 @@ export function UsersPage({
   async function quickLoginUser(user) {
     if (!user) return;
     const suspendedNote = user.is_active ? '' : ' This user is SUSPENDED — websites and SFTP are disabled.';
-    if (!confirm(`Login as ${user.username}?${suspendedNote}`)) return;
+    if (!(await confirmDialog(`Login as ${user.username}?${suspendedNote}`))) return;
     let body;
     if (currentUser?.totp_enabled) {
-      const code = prompt(`Enter the 6-digit code from your authenticator to confirm impersonation of ${user.username}:`);
+      const code = (await promptDialog(`Enter the 6-digit code from your authenticator to confirm impersonation of ${user.username}:`));
       if (!code) return;
       body = new URLSearchParams({ otp: code.trim() });
     }
@@ -470,7 +471,7 @@ export function UsersPage({
       `Logging in as ${user.username}...`
     );
     if (data?.requires_2fa) {
-      const code = prompt(`Enter the 6-digit code from your authenticator to confirm impersonation of ${user.username}:`);
+      const code = (await promptDialog(`Enter the 6-digit code from your authenticator to confirm impersonation of ${user.username}:`));
       if (!code) return;
       const retryBody = new URLSearchParams({ otp: code.trim() });
       const retryData = await request(
@@ -495,7 +496,7 @@ export function UsersPage({
   }
 
   async function resetUserTwoFactor(user) {
-    if (!confirm(`Reset 2FA for ${user.username}?`)) return;
+    if (!(await confirmDialog(`Reset 2FA for ${user.username}?`))) return;
     const data = await request(`/users/${user.id}/2fa/reset`, { method: 'POST' }, `Resetting 2FA for ${user.username}...`);
     if (data?.message) {
       setNotice(data.message);

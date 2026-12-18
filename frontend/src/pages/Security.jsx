@@ -5,6 +5,7 @@ import { useAppContext } from '../contexts/AppContext.jsx';
 import { t } from '../i18n.js';
 import { NoAutofillInput } from '../components/NoAutofillInput.jsx';
 import { passkeySupported, b64urlToBytes, bytesToB64url, decodeCreationOptions, decodeRequestOptions, encodeRegistration, encodeAssertion } from '../utils/passkey.js';
+import { confirmDialog, promptDialog } from '../components/ui/ConfirmDialog.jsx';
 
 
 export function SecurityPage({ request, currentUser, setCurrentUser }) {
@@ -62,7 +63,7 @@ export function SecurityPage({ request, currentUser, setCurrentUser }) {
   }
 
   async function removePasskey(credential) {
-    if (!confirm(`Delete passkey ${credential.name}? That device will no longer be able to sign in.`)) return;
+    if (!(await confirmDialog(`Delete passkey ${credential.name}? That device will no longer be able to sign in.`))) return;
     await request(`/auth/passkey/credentials/${credential.id}`, { method: 'DELETE' }, t('Deleting passkey...'));
     await loadPasskeyStatus();
   }
@@ -73,11 +74,14 @@ export function SecurityPage({ request, currentUser, setCurrentUser }) {
   }
 
   async function setupTwoFactorAuth() {
-    const currentPassword = prompt('Enter your current password to generate a new 2FA secret:');
+    const currentPassword = await promptDialog({
+      message: 'Enter your current password to generate a new 2FA secret:',
+      inputType: 'password',
+    });
     if (!currentPassword) return;
     const payload = { current_password: currentPassword };
     if (currentUser?.totp_enabled) {
-      const code = prompt('Enter the 6-digit code from your authenticator:');
+      const code = await promptDialog('Enter the 6-digit code from your authenticator:');
       if (!code) return;
       payload.code = code.trim();
     }
@@ -100,7 +104,10 @@ export function SecurityPage({ request, currentUser, setCurrentUser }) {
   }
 
   async function disableTwoFactorAuth() {
-    const currentPassword = prompt('Enter your current password to disable 2FA:');
+    const currentPassword = await promptDialog({
+      message: 'Enter your current password to disable 2FA:',
+      inputType: 'password',
+    });
     if (!currentPassword) return;
     const data = await request(
       '/auth/2fa/disable',

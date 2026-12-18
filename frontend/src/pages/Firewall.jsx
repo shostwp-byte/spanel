@@ -3,6 +3,7 @@ import { Archive, ArchiveRestore, ArrowLeft, Ban, Bot, Boxes, Check, ChevronDown
 import { EmptyState } from '../components/EmptyState.jsx';
 import { useAppContext } from '../contexts/AppContext.jsx';
 import { t } from '../i18n.js';
+import { confirmDialog } from '../components/ui/ConfirmDialog.jsx';
 
 export function FirewallPage({ request, isAdmin, addons }) {
   const { loading, setLoading, setError, setNotice } = useAppContext();
@@ -63,12 +64,12 @@ export function FirewallPage({ request, isAdmin, addons }) {
   }
 
   async function enableFirewall() {
-    if (!confirm(t('Enable the firewall now? SSH, the panel port and 80/443/465/587 stay open automatically.'))) return;
+    if (!(await confirmDialog(t('Enable the firewall now? SSH, the panel port and 80/443/465/587 stay open automatically.')))) return;
     await runFirewallAction('/firewall/enable', { method: 'POST' }, t('Enabling firewall...'));
   }
 
   async function disableFirewall() {
-    if (!confirm(t('Disable the firewall? Every port will be reachable again.'))) return;
+    if (!(await confirmDialog(t('Disable the firewall? Every port will be reachable again.')))) return;
     await runFirewallAction('/firewall/disable', { method: 'POST' }, t('Disabling firewall...'));
   }
 
@@ -81,14 +82,14 @@ export function FirewallPage({ request, isAdmin, addons }) {
   async function allowFirewallIp() { await runFirewallAction('/firewall/allow-ip', { method: 'POST', body: JSON.stringify({ ip: firewallAllowIp, port: firewallAllowPort || null, protocol: firewallAllowProtocol }) }, t('Allowing IP...')); }
 
   async function blockFirewallIp() {
-    if (!confirm(`Block ${firewallBlockIp || 'this IP'}?`)) return;
+    if (!(await confirmDialog(`Block ${firewallBlockIp || 'this IP'}?`))) return;
     await runFirewallAction('/firewall/block-ip', { method: 'POST', body: JSON.stringify({ ip: firewallBlockIp, port: firewallBlockPort || null, protocol: firewallBlockProtocol }) }, t('Blocking IP...'));
   }
 
   async function deleteFirewallRule(numberOverride = firewallDeleteNumber) {
     const ruleNumber = String(numberOverride || '').trim();
     if (!ruleNumber) return;
-    if (!confirm(`Delete firewall rule #${ruleNumber}?`)) return;
+    if (!(await confirmDialog(`Delete firewall rule #${ruleNumber}?`))) return;
     await runFirewallAction(`/firewall/rules/${encodeURIComponent(ruleNumber)}`, { method: 'DELETE' }, t('Deleting rule...'));
     setFirewallDeleteNumber('');
   }
@@ -136,7 +137,7 @@ export function FirewallPage({ request, isAdmin, addons }) {
   }
 
   async function deleteFirewallBlocklistUrl(url) {
-    if (!confirm(`Delete blocklist URL?\n${url}`)) return;
+    if (!(await confirmDialog(`Delete blocklist URL?\n${url}`))) return;
     const data = await request('/firewall/blocklists/delete', { method: 'POST', body: JSON.stringify({ url }) }, t('Deleting IP blocklist URL...'));
     if (data) {
       setNotice((data.stdout || data.stderr || 'IP blocklist URL removed.').trim());

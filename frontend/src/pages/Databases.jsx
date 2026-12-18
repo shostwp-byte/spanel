@@ -5,6 +5,7 @@ import { PasswordField, PasswordResultBox } from '../components/PasswordField.js
 import { useAppContext } from '../contexts/AppContext.jsx';
 import { t } from '../i18n.js';
 import { NoAutofillInput } from '../components/NoAutofillInput.jsx';
+import { confirmDialog } from '../components/ui/ConfirmDialog.jsx';
 
 export function DatabasesPage({ request, API, navigateToPage, refreshAll }) {
   const {
@@ -102,7 +103,7 @@ export function DatabasesPage({ request, API, navigateToPage, refreshAll }) {
   }
 
   async function deleteDatabase(id, dbName) {
-    if (!confirm(`Delete database "${dbName}"? This action cannot be undone.`)) return;
+    if (!(await confirmDialog(`Delete database "${dbName}"? This action cannot be undone.`))) return;
     const data = await request(`/databases/${id}`, { method: 'DELETE' }, t('Deleting database...'));
     if (data) {
       setNotice(`Database "${dbName}" deleted successfully.`);

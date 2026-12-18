@@ -2,6 +2,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import { Ban, Check, Cpu, Play, RotateCcw, Trash2, AlertCircle, Plus, RefreshCw } from 'lucide-react';
 import { useAppContext } from '../contexts/AppContext.jsx';
 import { t } from '../i18n.js';
+import { confirmDialog } from '../components/ui/ConfirmDialog.jsx';
 
 export function PhpConfigPage({ request, isAdmin, loadServiceNames, loadPhpVersions, refreshAll, sortPhpVersions }) {
   const { loading, setNotice, phpVersions } = useAppContext();
@@ -150,7 +151,7 @@ export function PhpConfigPage({ request, isAdmin, loadServiceNames, loadPhpVersi
 
   async function restorePhpDefaults() {
     if (busyRef.current) return;
-    if (!confirm(`Restore default PHP ${phpConfig.php_version} values?`)) return;
+    if (!(await confirmDialog(`Restore default PHP ${phpConfig.php_version} values?`))) return;
     await runLocked('restore-defaults', async () => {
       const data = await request(
         '/maintenance/php-config/defaults',
@@ -194,7 +195,7 @@ export function PhpConfigPage({ request, isAdmin, loadServiceNames, loadPhpVersi
 
   async function installPhpVersion(version) {
     if (busyRef.current) return;
-    if (!confirm(t('Install PHP {version}? This will install php{version}-fpm via apt.', { version }))) return;
+    if (!(await confirmDialog(t('Install PHP {version}? This will install php{version}-fpm via apt.', { version })))) return;
     await runLocked(`install-php-${version}`, async () => {
       const data = await request(
         `/maintenance/php-versions/${version}/install`,
@@ -212,7 +213,7 @@ export function PhpConfigPage({ request, isAdmin, loadServiceNames, loadPhpVersi
   async function uninstallPhpVersion(version) {
     if (busyRef.current) return;
     if (version === '8.4') return;
-    if (!confirm(t('Uninstall PHP {version}? This will stop php{version}-fpm and remove all php{version}-* packages from the server.', { version }))) return;
+    if (!(await confirmDialog(t('Uninstall PHP {version}? This will stop php{version}-fpm and remove all php{version}-* packages from the server.', { version })))) return;
     await runLocked(`uninstall-php-${version}`, async () => {
       const data = await request(
         `/maintenance/php-versions/${version}/uninstall`,

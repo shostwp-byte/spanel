@@ -16,7 +16,8 @@ export default [
       "react/prop-types": "off",
       "react/react-in-jsx-scope": "off",
       "no-unused-vars": "warn",
-      "no-undef": "error"
+      "no-undef": "error",
+      "no-restricted-globals": ["error", "alert", "confirm", "prompt"]
     }
   }
 ];

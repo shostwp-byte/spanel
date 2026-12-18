@@ -53,6 +53,7 @@ import { useAppContext } from '../contexts/AppContext.jsx';
 import { PasswordField, CopyPasswordButton } from '../components/PasswordField.jsx';
 import { PermissionsPolicyPanel } from '../components/PermissionsPolicyPanel.jsx';
 import { t } from '../i18n.js';
+import { confirmDialog } from '../components/ui/ConfirmDialog.jsx';
 
 function LaravelBrandIcon({ size = 18 }) {
   return (
@@ -829,9 +830,9 @@ export function LaravelManagerPage({
 
   async function handleDetachSite(inst) {
     if (
-      !window.confirm(
+      !(await confirmDialog(
         `Ngắt liên kết ${inst.domain} khỏi Laravel Manager? (Toàn bộ mã nguồn và Database vẫn được giữ nguyên)`
-      )
+      ))
     ) {
       return;
     }

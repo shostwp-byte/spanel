@@ -9,6 +9,7 @@ import { EmptyState } from '../components/EmptyState.jsx';
 import { useAppContext } from '../contexts/AppContext.jsx';
 import { t } from '../i18n.js';
 import { roleLabel } from '../utils/helpers.js';
+import { confirmDialog } from '../components/ui/ConfirmDialog.jsx';
 
 function fmtBytes(bytes) {
   const num = Number(bytes) || 0;
@@ -162,7 +163,7 @@ export function ResourceMonitorPage({ request, isAdmin, isReseller }) {
     const msg = nextLocked
       ? t('Lock write privileges (INSERT/UPDATE/CREATE) for database "{db}"? Website will remain readable (SELECT) and user can still DELETE/TRUNCATE old data.', { db: dbItem.db_name })
       : t('Restore full Read/Write privileges for database "{db}"?', { db: dbItem.db_name });
-    if (!confirm(msg)) return;
+    if (!(await confirmDialog(msg))) return;
 
     const res = await request(
       `/resources/databases/${dbItem.id}/write-lock`,
@@ -205,7 +206,7 @@ export function ResourceMonitorPage({ request, isAdmin, isReseller }) {
     const msg = nextEnabled
       ? t('Enable 5-Layer Anti-DDoS & MySQL Anti-Scraping Shield for user "{user}"? All domains of this user will activate JS Browser Challenge, strict per-vhost connection caps, and MariaDB Governor limits (8 conns, 3s query timeout) so other users on the VPS remain 100% unaffected.', { user: userRow.username })
       : t('Disable Anti-DDoS & Anti-Scraping Shield for user "{user}" and restore normal website traffic settings?', { user: userRow.username });
-    if (!confirm(msg)) return;
+    if (!(await confirmDialog(msg))) return;
 
     const res = await request(
       `/resources/users/${userRow.id}/attack-mode`,

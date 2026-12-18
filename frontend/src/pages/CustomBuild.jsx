@@ -6,6 +6,7 @@ import {
 } from 'lucide-react';
 import { useAppContext } from '../contexts/AppContext.jsx';
 import { t } from '../i18n.js';
+import { confirmDialog, alertDialog } from '../components/ui/ConfirmDialog.jsx';
 
 const LOG_STORAGE_KEY = 'spanel_custombuild_logs';
 
@@ -196,7 +197,7 @@ export function CustomBuildPage({ request, isAdmin, loadPhpVersions, loadService
 
   async function handleInstallPhp(version) {
     if (busyRef.current) return;
-    if (!confirm(t('Install PHP {v} via CustomBuild (apt)?', { v: version }))) return;
+    if (!(await confirmDialog(t('Install PHP {v} via CustomBuild (apt)?', { v: version })))) return;
     await runLocked(`install-php-${version}`, async () => {
       const res = await request(
         `/maintenance/php-versions/${version}/install`,
@@ -216,10 +217,10 @@ export function CustomBuildPage({ request, isAdmin, loadPhpVersions, loadService
     if (busyRef.current) return;
     if (version === '8.4') return;
     if (sitesCount > 0) {
-      alert(t('Cannot uninstall PHP {v}: {n} website(s) are currently assigned to it. Please switch those websites to another PHP version first.', { v: version, n: sitesCount }));
+      await alertDialog(t('Cannot uninstall PHP {v}: {n} website(s) are currently assigned to it. Please switch those websites to another PHP version first.', { v: version, n: sitesCount }));
       return;
     }
-    if (!confirm(t('Uninstall PHP {v}? This will stop php{v}-fpm and remove all php{v}-* packages from the server.', { v: version }))) return;
+    if (!(await confirmDialog(t('Uninstall PHP {v}? This will stop php{v}-fpm and remove all php{v}-* packages from the server.', { v: version })))) return;
     await runLocked(`uninstall-php-${version}`, async () => {
       const res = await request(
         `/maintenance/php-versions/${version}/uninstall`,
@@ -295,12 +296,12 @@ export function CustomBuildPage({ request, isAdmin, loadPhpVersions, loadService
     if (busyRef.current) return;
     const label = branch ? `PHP ${branch}` : t('tất cả các phiên bản PHP');
     if (
-      !confirm(
+      !(await confirmDialog(
         t(
           'Thực hiện cập nhật bản vá bảo mật cho {label} thông qua Smart PHP Auto-Patch (Zero-Downtime Reload)?',
           { label }
         )
-      )
+      ))
     ) {
       return;
     }
@@ -324,7 +325,7 @@ export function CustomBuildPage({ request, isAdmin, loadPhpVersions, loadService
   async function handleToggleAddon(addon, install) {
     if (busyRef.current) return;
     const label = addon.name || addon.slug;
-    if (!install && !confirm(t('Remove {name}? Its data stays intact and can be re-enabled anytime.', { name: label }))) {
+    if (!install && !(await confirmDialog(t('Remove {name}? Its data stays intact and can be re-enabled anytime.', { name: label })))) {
       return;
     }
     await runLocked(`addon-${addon.slug}`, async () => {
@@ -344,7 +345,7 @@ export function CustomBuildPage({ request, isAdmin, loadPhpVersions, loadService
 
   async function handleInstallDocker() {
     if (busyRef.current) return;
-    if (!confirm(t('Install Docker Engine for containerized applications?'))) return;
+    if (!(await confirmDialog(t('Install Docker Engine for containerized applications?')))) return;
     await runLocked('docker', async () => {
       if (!addonItems.some(a => a.slug === 'application' && a.installed)) {
         await request('/addons/application/install', { method: 'POST', silent: true });
@@ -360,7 +361,7 @@ export function CustomBuildPage({ request, isAdmin, loadPhpVersions, loadService
 
   async function handleInstallNode(major) {
     if (busyRef.current) return;
-    if (!confirm(t('Install Node.js {v}.x LTS runtime?', { v: major }))) return;
+    if (!(await confirmDialog(t('Install Node.js {v}.x LTS runtime?', { v: major })))) return;
     await runLocked(`node-${major}`, async () => {
       if (!addonItems.some(a => a.slug === 'application' && a.installed)) {
         await request('/addons/application/install', { method: 'POST', silent: true });
@@ -379,7 +380,7 @@ export function CustomBuildPage({ request, isAdmin, loadPhpVersions, loadService
 
   async function handleOsUpdate() {
     if (busyRef.current) return;
-    if (!confirm(t('Run system package update (apt-get update && apt-get upgrade) now?'))) return;
+    if (!(await confirmDialog(t('Run system package update (apt-get update && apt-get upgrade) now?')))) return;
     await runLocked('os-update', async () => {
       const res = await request('/updates/os/run', { method: 'POST' });
       if (res) {

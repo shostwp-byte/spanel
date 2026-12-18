@@ -7,6 +7,7 @@ import {
 import { EmptyState } from '../components/EmptyState.jsx';
 import { useAppContext } from '../contexts/AppContext.jsx';
 import { t } from '../i18n.js';
+import { confirmDialog } from '../components/ui/ConfirmDialog.jsx';
 
 export const DEFAULT_PKG_STATE = {
   name: '',
@@ -359,7 +360,7 @@ export function PackagesPage({ mode = 'users' }) {
   }
 
   async function deletePackage(pkg) {
-    if (!confirm(t('Delete package "{name}"?', { name: pkg.name }))) return;
+    if (!(await confirmDialog(t('Delete package "{name}"?', { name: pkg.name })))) return;
     const res = await request(`/packages/${pkg.id}`, { method: 'DELETE' }, t('Deleting package...'));
     if (res) {
       await loadPackages();

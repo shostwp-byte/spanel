@@ -19,10 +19,16 @@ import {
 
 describe('SPanel UI Primitives Kit', () => {
   it('normalizeDialogRequest handles string, options, tones, and requireText elevation', () => {
-    const simple = normalizeDialogRequest('confirm', 'Delete this site?');
+    const simple = normalizeDialogRequest('confirm', 'Proceed with sync?');
     expect(simple.mode).toBe('confirm');
-    expect(simple.message).toBe('Delete this site?');
+    expect(simple.message).toBe('Proceed with sync?');
     expect(simple.tone).toBe('default');
+
+    const autoDanger = normalizeDialogRequest('confirm', 'Delete this site?');
+    expect(autoDanger.tone).toBe('danger');
+
+    const autoWarning = normalizeDialogRequest('confirm', 'Restore default PHP 8.4 values?');
+    expect(autoWarning.tone).toBe('warning');
 
     const dangerous = normalizeDialogRequest('confirm', {
       message: 'Delete domain forever',

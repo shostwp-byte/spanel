@@ -47,6 +47,7 @@ import { useAppContext, WordPressIcon } from '../contexts/AppContext.jsx';
 import { PasswordField, PasswordResultBox, CopyPasswordButton } from '../components/PasswordField.jsx';
 import { PermissionsPolicyPanel } from '../components/PermissionsPolicyPanel.jsx';
 import { t } from '../i18n.js';
+import { confirmDialog } from '../components/ui/ConfirmDialog.jsx';
 
 const DEFAULT_MAINTENANCE_TITLE = 'Website đang được bảo trì & nâng cấp';
 const DEFAULT_MAINTENANCE_MESSAGE =
@@ -728,7 +729,7 @@ export function WordPressManagerPage({ request, websites = [], openWebsiteFileMa
     if (
       action === 'delete' &&
       !skipConfirm &&
-      !window.confirm(`Xác nhận xóa vĩnh viễn Plugin "${slug}" khỏi ${inst.domain}${inst.subpath || ''}?`)
+      !(await confirmDialog(`Xác nhận xóa vĩnh viễn Plugin "${slug}" khỏi ${inst.domain}${inst.subpath || ''}?`))
     ) {
       return null;
     }
@@ -765,7 +766,7 @@ export function WordPressManagerPage({ request, websites = [], openWebsiteFileMa
     if (
       action === 'delete' &&
       !skipConfirm &&
-      !window.confirm(`Xác nhận xóa vĩnh viễn Theme "${slug}" khỏi ${inst.domain}${inst.subpath || ''}?`)
+      !(await confirmDialog(`Xác nhận xóa vĩnh viễn Theme "${slug}" khỏi ${inst.domain}${inst.subpath || ''}?`))
     ) {
       return null;
     }
@@ -829,16 +830,16 @@ export function WordPressManagerPage({ request, websites = [], openWebsiteFileMa
     if (!skipConfirm) {
       if (
         action === 'reinstall_core' &&
-        !window.confirm(
+        !(await confirmDialog(
           `Xác nhận tải lại bộ mã nguồn WordPress Core sạch (v${inst.wp_version || 'mới nhất'}) cho ${inst.domain}${inst.subpath || ''}?\n\nThư mục wp-content và Database MySQL được giữ nguyên.`
-        )
+        ))
       ) {
         return null;
       }
       if (
         action === 'revert' &&
         checkIds.length > 1 &&
-        !window.confirm(`Xác nhận tắt toàn bộ ${checkIds.length} lớp bảo vệ Hardening trên ${inst.domain}${inst.subpath || ''}?`)
+        !(await confirmDialog(`Xác nhận tắt toàn bộ ${checkIds.length} lớp bảo vệ Hardening trên ${inst.domain}${inst.subpath || ''}?`))
       ) {
         return null;
       }
@@ -939,9 +940,9 @@ export function WordPressManagerPage({ request, websites = [], openWebsiteFileMa
 
   async function handleDetachInstance(inst) {
     if (
-      !window.confirm(
+      !(await confirmDialog(
         `Ngắt liên kết ${inst.domain}${inst.subpath || ''} khỏi WordPress Manager?\n\nLưu ý: Detach chỉ ẩn website khỏi danh sách quản lý — toàn bộ mã nguồn trong public_html và Database vẫn giữ nguyên 100% (có thể bấm Scan để nhận lại). Nếu muốn xóa hẳn mã nguồn & Database, hãy dùng nút Remove.`
-      )
+      ))
     ) {
       return;
     }
@@ -998,9 +999,9 @@ export function WordPressManagerPage({ request, websites = [], openWebsiteFileMa
 
     if (kind === 'updates') {
       if (
-        !window.confirm(
+        !(await confirmDialog(
           `Xác nhận kiểm tra và cập nhật đồng loạt WordPress Core, Plugins và Themes cho ${targets.length} website${selectedIds.length > 0 ? ' đã chọn' : ''}?`
-        )
+        ))
       ) {
         return;
       }
@@ -1012,9 +1013,9 @@ export function WordPressManagerPage({ request, websites = [], openWebsiteFileMa
       setNotice(`Đã hoàn tất cập nhật Core, Plugins & Themes cho ${targets.length} website WordPress.`);
     } else if (kind === 'security') {
       if (
-        !window.confirm(
+        !(await confirmDialog(
           `Xác nhận áp dụng toàn bộ 9 lớp bảo mật Hardening cho ${targets.length} website${selectedIds.length > 0 ? ' đã chọn' : ''}?`
-        )
+        ))
       ) {
         return;
       }
@@ -1028,9 +1029,9 @@ export function WordPressManagerPage({ request, websites = [], openWebsiteFileMa
         return;
       }
       if (
-        !window.confirm(
+        !(await confirmDialog(
           `Ngắt liên kết ${targets.length} website đã chọn khỏi WordPress Manager? (Mã nguồn public_html và Database vẫn giữ nguyên 100%)`
-        )
+        ))
       ) {
         return;
       }
@@ -1078,7 +1079,7 @@ export function WordPressManagerPage({ request, websites = [], openWebsiteFileMa
 
   async function handleDeletePackageSet(pkgSet) {
     if (!pkgSet || pkgSet.is_builtin) return;
-    if (!window.confirm(`Xác nhận xóa bộ cài mẫu "${pkgSet.name}"?`)) return;
+    if (!(await confirmDialog(`Xác nhận xóa bộ cài mẫu "${pkgSet.name}"?`))) return;
     setBusyAction(`del-set-${pkgSet.id}`);
     try {
       const res = await request(`/wordpress-manager/sets/${pkgSet.id}`, { method: 'DELETE' }, 'Đang xóa bộ cài mẫu...');
@@ -4644,11 +4645,11 @@ export function WordPressManagerPage({ request, websites = [], openWebsiteFileMa
                                 type="button"
                                 className="secondary-light"
                                 disabled={!!busyAction}
-                                onClick={() => {
+                                onClick={async () => {
                                   if (
-                                    !window.confirm(
+                                    !(await confirmDialog(
                                       `Xác nhận khôi phục bản sao lưu "${sn.label || sn.id}" cho ${snapshotModalInst.domain}?\n\nMã nguồn và Database hiện tại sẽ được ghi đè bằng thời điểm tạo Snapshot này.`
-                                    )
+                                    ))
                                   ) {
                                     return;
                                   }
@@ -4666,7 +4667,7 @@ export function WordPressManagerPage({ request, websites = [], openWebsiteFileMa
                                 className="secondary-light"
                                 disabled={!!busyAction}
                                 onClick={async () => {
-                                  if (!window.confirm(`Xóa vĩnh viễn bản sao lưu "${sn.label || sn.id}"?`)) {
+                                  if (!(await confirmDialog(`Xóa vĩnh viễn bản sao lưu "${sn.label || sn.id}"?`))) {
                                     return;
                                   }
                                   await handleToolAction(snapshotModalInst, {

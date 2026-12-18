@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { Check, Database, Edit2, Plus, ShieldCheck, Trash2, Wifi, X } from 'lucide-react';
 import { EmptyState } from './EmptyState.jsx';
 import { t } from '../i18n.js';
+import { confirmDialog } from './ui/ConfirmDialog.jsx';
 
 // Remote MySQL / MariaDB hosts: the Multi-Server page's "Remote MySQL" tab.
 // Customers pick one of these on the Databases page; the admin adds, edits
@@ -78,7 +79,7 @@ export function RemoteDbHostsPanel({ request, hosts, loading, onChanged }) {
   }
 
   async function removeHost(host) {
-    if (!confirm(t('Remove database host {name} ({address})?', { name: host.name, address: `${host.host}:${host.port}` }))) return;
+    if (!(await confirmDialog(t('Remove database host {name} ({address})?', { name: host.name, address: `${host.host}:${host.port}` })))) return;
     const res = await request(`/multi-server/remote-db/${host.id}`, { method: 'DELETE' }, t('Removing...'));
     if (res) await onChanged();
   }
