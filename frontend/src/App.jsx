@@ -77,485 +77,106 @@ import {
   shouldPersistPreferences,
   shouldRedirectRestrictedPage,
 } from './utils/uiGuards.js';
-
-const CHUNK_RELOAD_KEY = 'spanel_chunk_reload_ts';
-
-function isChunkLoadError(err) {
-  const msg = String(err?.message || err || '');
-  return (
-    err?.name === 'ChunkLoadError' ||
-    /Failed to fetch dynamically imported module|Importing a module script failed|error loading dynamically imported module|Unable to preload CSS/i.test(msg)
-  );
-}
-
-function tryReloadOnceForChunkError() {
-  try {
-    const last = Number(sessionStorage.getItem(CHUNK_RELOAD_KEY) || '0');
-    const now = Date.now();
-    if (!last || now - last > 15000) {
-      sessionStorage.setItem(CHUNK_RELOAD_KEY, String(now));
-      window.location.reload();
-      return true;
-    }
-  } catch {
-    // ignore storage errors
-  }
-  return false;
-}
-
-if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
-  window.addEventListener('vite:preloadError', event => {
-    if (tryReloadOnceForChunkError()) {
-      event?.preventDefault?.();
-    }
-  });
-}
-
-class ChunkErrorBoundary extends React.Component {
-  constructor(props) {
-    super(props);
-    this.state = { error: null, isChunkError: false };
-  }
-
-  static getDerivedStateFromError(error) {
-    return { error, isChunkError: isChunkLoadError(error) };
-  }
-
-  componentDidCatch(error) {
-    if (isChunkLoadError(error)) {
-      tryReloadOnceForChunkError();
-    }
-  }
-
-  componentDidUpdate(prevProps) {
-    if (this.state.error && prevProps.resetKey !== this.props.resetKey) {
-      this.setState({ error: null, isChunkError: false });
-    }
-  }
-
-  render() {
-    if (this.state.error) {
-      if (this.state.isChunkError) {
-        return (
-          <div className="section" style={{ padding: '24px', textAlign: 'center' }}>
-            <h3>{t('Page update available')}</h3>
-            <p className="hint" style={{ marginBottom: '12px' }}>
-              {t('A newer panel build was deployed. Please reload the page to continue.')}
-            </p>
-            <button
-              type="button"
-              onClick={() => {
-                try { sessionStorage.removeItem(CHUNK_RELOAD_KEY); } catch {}
-                window.location.reload();
-              }}
-            >
-              <RefreshCw size={14} />
-              {t('Reload page')}
-            </button>
-          </div>
-        );
-      }
-      return (
-        <div className="section" style={{ padding: '24px', textAlign: 'center' }}>
-          <h3>{t('Something went wrong on this page')}</h3>
-          <p className="hint" style={{ marginBottom: '12px' }}>
-            {String(this.state.error?.message || this.state.error || t('An unexpected rendering error occurred.'))}
-          </p>
-          <button
-            type="button"
-            onClick={() => this.setState({ error: null, isChunkError: false })}
-          >
-            <RefreshCw size={14} />
-            {t('Try again')}
-          </button>
-        </div>
-      );
-    }
-    return this.props.children;
-  }
-}
-
-const lazyNamed = (loader, exportName) =>
-  React.lazy(() =>
-    loader()
-      .then(mod => ({ default: mod[exportName] || mod.default }))
-      .catch(err => {
-        if (isChunkLoadError(err) && tryReloadOnceForChunkError()) {
-          return new Promise(() => {});
-        }
-        throw err;
-      })
-  );
-
-const Migration = lazyNamed(() => import('./pages/Migration.jsx'), 'Migration');
-const Packages = lazyNamed(() => import('./pages/Packages.jsx'), 'Packages');
-const IpManager = lazyNamed(() => import('./pages/IpManager.jsx'), 'IpManager');
-const WordPressManagerPage = lazyNamed(() => import('./pages/WordPressManager.jsx'), 'WordPressManagerPage');
-const NodejsManagerPage = lazyNamed(() => import('./pages/NodejsManager.jsx'), 'NodejsManagerPage');
-const LaravelManagerPage = lazyNamed(() => import('./pages/LaravelManager.jsx'), 'LaravelManagerPage');
-const ResellerSettingsPage = lazyNamed(() => import('./pages/ResellerSettings.jsx'), 'ResellerSettingsPage');
-const UsersPage = lazyNamed(() => import('./pages/Users.jsx'), 'UsersPage');
-const MoveUsersPage = lazyNamed(() => import('./pages/MoveUsers.jsx'), 'MoveUsersPage');
-const ChangePasswords = lazyNamed(() => import('./pages/ChangePasswords.jsx'), 'ChangePasswords');
-const SettingsPage = lazyNamed(() => import('./pages/Settings.jsx'), 'SettingsPage');
-const FirewallPage = lazyNamed(() => import('./pages/Firewall.jsx'), 'FirewallPage');
-const SecurityPage = lazyNamed(() => import('./pages/Security.jsx'), 'SecurityPage');
-const UpdatesPage = lazyNamed(() => import('./pages/Updates.jsx'), 'UpdatesPage');
-const ServicesPage = lazyNamed(() => import('./pages/Services.jsx'), 'ServicesPage');
-const DatabasesPage = lazyNamed(() => import('./pages/Databases.jsx'), 'DatabasesPage');
-const BackupsPage = lazyNamed(() => import('./pages/Backups.jsx'), 'BackupsPage');
-const CronPage = lazyNamed(() => import('./pages/Cron.jsx'), 'CronPage');
-const PhpConfigPage = lazyNamed(() => import('./pages/PhpConfig.jsx'), 'PhpConfigPage');
-const SslPage = lazyNamed(() => import('./pages/Ssl.jsx'), 'SslPage');
-const FilesPage = lazyNamed(() => import('./pages/Files.jsx'), 'FilesPage');
-const SftpPage = lazyNamed(() => import('./pages/Sftp.jsx'), 'SftpPage');
-const ApplicationsPage = lazyNamed(() => import('./pages/Applications.jsx'), 'ApplicationsPage');
-const DnsPage = lazyNamed(() => import('./pages/Dns.jsx'), 'DnsPage');
-const MailPage = lazyNamed(() => import('./pages/Mail.jsx'), 'MailPage');
-const WebsitesPage = lazyNamed(() => import('./pages/Websites.jsx'), 'WebsitesPage');
-const SiteWorkspacePage = lazyNamed(() => import('./pages/SiteWorkspace.jsx'), 'SiteWorkspacePage');
-const ServerTlsPage = lazyNamed(() => import('./pages/ServerTls.jsx'), 'ServerTlsPage');
-const BruteForceMonitorPage = lazyNamed(() => import('./pages/BruteForceMonitor.jsx'), 'BruteForceMonitorPage');
-const ProcessMonitorPage = lazyNamed(() => import('./pages/ProcessMonitor.jsx'), 'ProcessMonitorPage');
-const NameServersPage = lazyNamed(() => import('./pages/NameServers.jsx'), 'NameServersPage');
-const MessageAllPage = lazyNamed(() => import('./pages/MessageAll.jsx'), 'MessageAllPage');
-const WafPage = lazyNamed(() => import('./pages/Waf.jsx'), 'WafPage');
-const MalwarePage = lazyNamed(() => import('./pages/Malware.jsx'), 'MalwarePage');
-const AddonsPage = lazyNamed(() => import('./pages/Addons.jsx'), 'AddonsPage');
-const MailForwardersPage = lazyNamed(() => import('./pages/MailForwarders.jsx'), 'MailForwardersPage');
-const MailAutorespondersPage = lazyNamed(() => import('./pages/MailAutoresponders.jsx'), 'MailAutorespondersPage');
-const McpPage = lazyNamed(() => import('./pages/Mcp.jsx'), 'McpPage');
-const MessageTemplates = lazyNamed(() => import('./pages/MessageTemplates.jsx'), 'default');
-const CustomHttpdPage = lazyNamed(() => import('./pages/CustomHttpd.jsx'), 'CustomHttpdPage');
-const CustomBuildPage = lazyNamed(() => import('./pages/CustomBuild.jsx'), 'CustomBuildPage');
-const MaintenancePage = lazyNamed(() => import('./pages/Maintenance.jsx'), 'MaintenancePage');
-const ServerStatisticsPage = lazyNamed(() => import('./pages/ServerStatistics.jsx'), 'ServerStatisticsPage');
-const RedirectsPage = lazyNamed(() => import('./pages/Redirects.jsx'), 'RedirectsPage');
-const NginxHandlersPage = lazyNamed(() => import('./pages/NginxHandlers.jsx'), 'NginxHandlersPage');
-const ResourceMonitorPage = lazyNamed(() => import('./pages/ResourceMonitor.jsx'), 'ResourceMonitorPage');
-const MultiServerPage = lazyNamed(() => import('./pages/MultiServer.jsx'), 'MultiServerPage');
-const LicensingPage = lazyNamed(() => import('./pages/Licensing.jsx'), 'LicensingPage');
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+import {
+  ChunkErrorBoundary,
+  isChunkLoadError,
+  tryReloadOnceForChunkError,
+} from './components/shell/ChunkErrorBoundary.jsx';
+import {
+  Migration,
+  Packages,
+  IpManager,
+  WordPressManagerPage,
+  NodejsManagerPage,
+  LaravelManagerPage,
+  ResellerSettingsPage,
+  UsersPage,
+  MoveUsersPage,
+  ChangePasswords,
+  SettingsPage,
+  FirewallPage,
+  SecurityPage,
+  UpdatesPage,
+  ServicesPage,
+  DatabasesPage,
+  BackupsPage,
+  CronPage,
+  PhpConfigPage,
+  SslPage,
+  FilesPage,
+  SftpPage,
+  ApplicationsPage,
+  DnsPage,
+  MailPage,
+  WebsitesPage,
+  SiteWorkspacePage,
+  ServerTlsPage,
+  BruteForceMonitorPage,
+  ProcessMonitorPage,
+  NameServersPage,
+  MessageAllPage,
+  WafPage,
+  MalwarePage,
+  AddonsPage,
+  MailForwardersPage,
+  MailAutorespondersPage,
+  McpPage,
+  MessageTemplates,
+  CustomHttpdPage,
+  CustomBuildPage,
+  MaintenancePage,
+  ServerStatisticsPage,
+  RedirectsPage,
+  NginxHandlersPage,
+  ResourceMonitorPage,
+  MultiServerPage,
+  LicensingPage,
+} from './utils/lazyPages.js';
 import { passkeySupported, b64urlToBytes, bytesToB64url, decodeCreationOptions, decodeRequestOptions, encodeRegistration, encodeAssertion } from './utils/passkey.js';
-
-
-
-
-
-
 import { EmptyState } from './components/EmptyState.jsx';
-
-
+import {
+  CRON_SCHEDULE_PRESETS,
+  BACKUP_SCHEDULE_PRESETS,
+  APP_TYPE_LABELS,
+  NGINX_REWRITE_MODES,
+  composeWebPorts,
+  EDITOR_FONT_FAMILY,
+  WAF_ACCESS_LOG_DEFAULTS,
+  EMPTY_SITE_APP_DRAFT,
+  SITE_APP_KIND_LABELS,
+  DNS_TYPES,
+  DNS_TTLS,
+  DNS_PLACEHOLDERS,
+  emptyDnsRecord,
+  MAIL_SPF_INCLUDES,
+  SITE_APP_KINDS,
+  WEBSITE_MODES,
+  editorParamsFromLocation,
+  WEEKDAY_LABELS,
+  MALWARE_SCHEDULES_DEFAULT,
+  MALWARE_SCHEDULE_LABELS,
+} from './utils/appConstants.js';
+import {
+  WordPressIcon,
+  LaravelIcon,
+  NodejsIcon,
+  NotificationToast,
+} from './components/shell/BrandIcons.jsx';
+import { CodeEditor } from './components/CodeEditor.jsx';
+import {
+  parentFilePath,
+  fileBreadcrumbs,
+  isTextEditable,
+  isArchiveFile,
+  editorLanguage,
+  formatFileTime,
+  formatPercent,
+  clampPercent,
+  storageLimitBytes,
+  storageUsageText,
+} from './utils/fileHelpers.js';
 
 const API = import.meta.env.VITE_API_URL || '/api';
-// Schedules offered by name; anything else is "Custom". A cron expression is
-// the one field most people get wrong, so it is picked rather than typed.
-const CRON_SCHEDULE_PRESETS = [
-  ['* * * * *', 'Every minute'],
-  ['*/5 * * * *', 'Every 5 minutes'],
-  ['*/15 * * * *', 'Every 15 minutes'],
-  ['*/30 * * * *', 'Every 30 minutes'],
-  ['0 * * * *', 'Every hour'],
-  ['0 */6 * * *', 'Every 6 hours'],
-  ['0 0 * * *', 'Every day at 00:00'],
-  ['0 2 * * *', 'Every day at 02:00'],
-  ['0 0 * * 0', 'Every Sunday at 00:00'],
-  ['0 0 1 * *', 'On the 1st of every month'],
-];
-const BACKUP_SCHEDULE_PRESETS = [
-  ['0 2 * * *', 'Every day at 02:00'],
-  ['0 3 * * *', 'Every day at 03:00'],
-  ['0 */12 * * *', 'Every 12 hours'],
-  ['0 2 * * 0', 'Every Sunday at 02:00'],
-  ['0 2 1 * *', 'On the 1st of every month at 02:00'],
-];
-// How a site's app_type is written wherever a person reads it.
-const APP_TYPE_LABELS = { wordpress: 'WordPress', php: 'PHP', static: 'Static', application: 'App' };
-const NGINX_REWRITE_MODES = [
-  { value: 'none', label: 'None / static PHP' },
-  { value: 'front_controller', label: 'PHP front controller' },
-  { value: 'laravel', label: 'Laravel' },
-  { value: 'codeigniter', label: 'CodeIgniter' },
-  { value: 'seohburl', label: 'SEO HB URL' },
-];
-function composeWebPorts(plan, wanted) {
-  // Which ports the service behind the domain listens on. More than one means
-  // the customer has to say which, rather than the panel guessing.
-  const name = wanted || plan?.web_service;
-  const service = plan?.services?.find(item => item.name === name);
-  return service?.container_ports || [];
-}
-
-function WordPressIcon({ size = 14 }) {
-  return (
-    <svg width={size} height={size} viewBox="0 0 24 24" aria-hidden="true" focusable="false" className="lucide">
-      <circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" strokeWidth="2" />
-      <text x="12" y="16" textAnchor="middle" fontSize="11" fontWeight="700" fontFamily="Georgia, serif" fill="currentColor">W</text>
-    </svg>
-  );
-}
-function LaravelIcon({ size = 14 }) {
-  return (
-    <svg width={size} height={size} viewBox="0 0 24 24" aria-hidden="true" focusable="false" className="lucide">
-      <rect x="3.5" y="3.5" width="17" height="17" rx="4.5" fill="none" stroke="currentColor" strokeWidth="2" />
-      <text x="12" y="16" textAnchor="middle" fontSize="11" fontWeight="800" fontFamily="Georgia, serif" fill="currentColor">L</text>
-    </svg>
-  );
-}
-function NodejsIcon({ size = 14 }) {
-  return (
-    <svg width={size} height={size} viewBox="0 0 24 24" aria-hidden="true" focusable="false" className="lucide">
-      <polygon points="12,2.5 20.2,7.25 20.2,16.75 12,21.5 3.8,16.75 3.8,7.25" fill="none" stroke="currentColor" strokeWidth="2" strokeLinejoin="round" />
-      <text x="12" y="16" textAnchor="middle" fontSize="10.5" fontWeight="800" fontFamily="Georgia, serif" fill="currentColor">N</text>
-    </svg>
-  );
-}
-const EDITOR_FONT_FAMILY = "Consolas, 'SFMono-Regular', 'Liberation Mono', Menlo, monospace";
-const WAF_ACCESS_LOG_DEFAULTS = {
-  websiteId: '',
-  verdict: 'all',
-  query: '',
-  limit: 50,
-  refresh: 0,
-};
-const EMPTY_SITE_APP_DRAFT = {
-  name: 'app',
-  kind: 'node',
-  port: '',
-  memory_limit_mb: '',
-  compose_source: '',
-  web_service: '',
-  start_kind: 'npm',
-  start_arg: 'start',
-  node_major: '22',
-  image: '',
-  container_port: '3000',
-  cpu_limit: '1',
-  env: '',
-};
-const SITE_APP_KIND_LABELS = { node: 'Node.js', docker: 'Container', compose: 'Compose' };
-// DNS Manager addon, laid out like OPanel's: the record types, the TTLs the
-// form offers, and an example value for each type.
-const DNS_TYPES = ['A', 'AAAA', 'CNAME', 'MX', 'TXT', 'NS', 'SRV', 'CAA'];
-const DNS_TTLS = [60, 300, 900, 1800, 3600, 14400, 43200, 86400];
-const DNS_PLACEHOLDERS = {
-  A: '203.0.113.10', AAAA: '2001:db8::10', CNAME: 'target.example.com', MX: 'mail.example.com',
-  TXT: 'v=spf1 mx -all', NS: 'ns1.example.net', SRV: '5 5060 sip.example.com', CAA: '0 issue letsencrypt.org',
-};
-const emptyDnsRecord = () => ({ type: 'A', name: '', value: '', priority: '', ttl: '' });
-// The SPF part of the smarthosts customers use most.
-const MAIL_SPF_INCLUDES = ['include:spf.smtp2go.com', 'include:mailgun.org', 'include:sendgrid.net', 'include:amazonses.com',
-  'include:spf.brevo.com', 'include:spf.mandrillapp.com', 'include:_spf.google.com', 'include:spf.protection.outlook.com'];
-
-
-const SITE_APP_KINDS = [
-  ['node', 'Node.js', 'spanel installs dependencies and keeps the process running under systemd.'],
-  ['docker', 'Container', 'spanel pulls the image and runs it, published on loopback only.'],
-  ['compose', 'Docker Compose', 'Paste your project\u2019s docker-compose.yml. spanel checks it and runs a file it generates from what it accepted.'],
-];
-const WEBSITE_MODES = [
-  ['wordpress', 'WordPress'],
-  ['php', 'PHP'],
-  ['static', 'Static'],
-  ['application', 'Application'],
-];
-
-function editorParamsFromLocation() {
-  const params = new URLSearchParams(window.location.search);
-  if (params.get('view') !== 'editor') return null;
-  const websiteId = params.get('website_id');
-  const appId = params.get('app_id');
-  const path = params.get('path') || 'public_html/index.html';
-  if (!websiteId && !appId) return null;
-  return { websiteId: websiteId ? String(websiteId) : '', appId: appId ? String(appId) : '', path };
-}
-
-const WEEKDAY_LABELS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
-const MALWARE_SCHEDULES_DEFAULT = {
-  websites: { enabled: false, weekday: 6, hour: 3, weekday_label: '', next_run_at: '', last_run_at: '', last_status: '' },
-  server: { enabled: false, weekday: 6, hour: 4, weekday_label: '', next_run_at: '', last_run_at: '', last_status: '' },
-};
-const MALWARE_SCHEDULE_LABELS = {
-  websites: 'All websites',
-  server: 'Whole server',
-};
-
-function NotificationToast({ type, message, onClose }) {
-  if (!message) return null;
-  const isError = type === 'error';
-  const Icon = isError ? AlertCircle : Check;
-  return <div className={`app-toast ${isError ? 'app-toast-error' : 'app-toast-success'}`} role={isError ? 'alert' : 'status'} aria-live={isError ? 'assertive' : 'polite'}>
-    <Icon className="app-toast-icon" size={18} />
-    <div className="app-toast-content">
-      <strong>{isError ? t('Action failed') : t('Completed')}</strong>
-      <span>{message}</span>
-    </div>
-    <button className="app-toast-close" onClick={onClose} aria-label={t('Dismiss notification')} title={t('Dismiss notification')}><X size={16} /></button>
-  </div>;
-}
-
-const ACE_THEMES = { light: 'ace/theme/textmate', dark: 'ace/theme/tomorrow_night' };
-const aceThemeFor = theme => ACE_THEMES[theme] || ACE_THEMES.light;
-
-let _aceBundlePromise = null;
-function loadAceBundle() {
-  if (!_aceBundlePromise) {
-    _aceBundlePromise = (async () => {
-      const mod = await import('ace-builds/src-noconflict/ace');
-      const aceInstance = mod.default || mod;
-      await Promise.all([
-        import('ace-builds/src-noconflict/ext-language_tools'),
-        import('ace-builds/src-noconflict/ext-searchbox'),
-        import('ace-builds/src-noconflict/mode-css'),
-        import('ace-builds/src-noconflict/mode-html'),
-        import('ace-builds/src-noconflict/mode-ini'),
-        import('ace-builds/src-noconflict/mode-javascript'),
-        import('ace-builds/src-noconflict/mode-json'),
-        import('ace-builds/src-noconflict/mode-php'),
-        import('ace-builds/src-noconflict/mode-text'),
-        import('ace-builds/src-noconflict/mode-yaml'),
-        import('ace-builds/src-noconflict/theme-textmate'),
-        import('ace-builds/src-noconflict/theme-tomorrow_night'),
-      ]);
-      return aceInstance;
-    })().catch(err => {
-      _aceBundlePromise = null;
-      throw err;
-    });
-  }
-  return _aceBundlePromise;
-}
-
-function CodeEditor({ value, mode, disabled, onChange, onCursorChange }) {
-  const hostRef = useRef(null);
-  const editorRef = useRef(null);
-  const suppressChangeRef = useRef(false);
-  const onChangeRef = useRef(onChange);
-  const onCursorChangeRef = useRef(onCursorChange);
-  const valueRef = useRef(value);
-  const modeRef = useRef(mode);
-  const disabledRef = useRef(disabled);
-  const themeName = useThemeName();
-  const themeRef = useRef(themeName);
-
-  useEffect(() => { onChangeRef.current = onChange; }, [onChange]);
-  useEffect(() => { onCursorChangeRef.current = onCursorChange; }, [onCursorChange]);
-  useEffect(() => { valueRef.current = value; }, [value]);
-  useEffect(() => { modeRef.current = mode; }, [mode]);
-  useEffect(() => { disabledRef.current = disabled; }, [disabled]);
-  useEffect(() => {
-    themeRef.current = themeName;
-    editorRef.current?.setTheme(aceThemeFor(themeName));
-  }, [themeName]);
-
-  useEffect(() => {
-    if (!hostRef.current) return undefined;
-    let cancelled = false;
-    let cleanupEditor = null;
-    loadAceBundle().then(ace => {
-      if (cancelled || !hostRef.current) return;
-      const editor = ace.edit(hostRef.current, {
-        mode: `ace/mode/${aceModeName(modeRef.current)}`,
-        theme: aceThemeFor(themeRef.current),
-        value: valueRef.current || '',
-        readOnly: !!disabledRef.current,
-        showPrintMargin: false,
-        highlightActiveLine: true,
-        fontSize: 13,
-        tabSize: 2,
-        useSoftTabs: true,
-        wrap: false,
-        selectionStyle: 'text',
-      });
-
-      editor.setOptions({
-        enableBasicAutocompletion: true,
-        enableLiveAutocompletion: true,
-        enableMatchBrackets: true,
-        enableSnippets: false,
-        fontFamily: EDITOR_FONT_FAMILY,
-      });
-      editor.session.setUseWorker(false);
-      editor.session.setNewLineMode('unix');
-
-      let destroyed = false;
-      const reportCursor = () => {
-        if (destroyed || !editorRef.current || !onCursorChangeRef.current) return;
-        const pos = editorRef.current.getCursorPosition();
-        onCursorChangeRef.current({ line: pos.row + 1, column: pos.column + 1 });
-      };
-      const handleChange = () => {
-        if (destroyed || !editorRef.current) return;
-        if (!suppressChangeRef.current) {
-          if (onChangeRef.current) onChangeRef.current(editorRef.current.getValue());
-        }
-        // Only report cursor on explicit cursor moves, not on every content change
-      };
-
-      editor.session.on('change', handleChange);
-      editor.selection.on('changeCursor', reportCursor);
-      editorRef.current = editor;
-      reportCursor();
-
-      cleanupEditor = () => {
-        destroyed = true;
-        editor.session.off('change', handleChange);
-        editor.selection.off('changeCursor', reportCursor);
-        editor.destroy();
-        editorRef.current = null;
-        if (hostRef.current) hostRef.current.textContent = '';
-      };
-    }).catch(() => {});
-
-    return () => {
-      cancelled = true;
-      if (cleanupEditor) cleanupEditor();
-    };
-  }, []);
-
-  useEffect(() => {
-    const editor = editorRef.current;
-    if (!editor) return;
-    const nextValue = value || '';
-    if (nextValue === editor.getValue()) return;
-    const cursor = editor.getCursorPosition();
-    suppressChangeRef.current = true;
-    editor.setValue(nextValue, -1);
-    const newRow = Math.max(0, Math.min(cursor.row, editor.session.getLength() - 1));
-    editor.moveCursorTo(newRow, cursor.column);
-    suppressChangeRef.current = false;
-  }, [value]);
-
-  useEffect(() => {
-    const editor = editorRef.current;
-    if (!editor) return;
-    editor.session.setMode(`ace/mode/${aceModeName(mode)}`);
-  }, [mode]);
-
-  useEffect(() => {
-    const editor = editorRef.current;
-    if (!editor) return;
-    editor.setReadOnly(!!disabled);
-  }, [disabled]);
-
-  return <div className="code-editor-host" ref={hostRef}></div>;
-}
 
 function AppContent() {
   const baseContext = useAppContext();
@@ -3520,95 +3141,12 @@ function AppContent() {
     </select>;
   }
 
-  function parentFilePath(path) {
-    const parts = String(path || '').split('/').filter(Boolean);
-    parts.pop();
-    return parts.join('/');
-  }
-
-  function fileBreadcrumbs(path) {
-    const parts = String(path || '').split('/').filter(Boolean);
-    let current = '';
-    return parts.map(part => {
-      current = current ? `${current}/${part}` : part;
-      return { label: part, path: current };
-    });
-  }
-
-  function isTextEditable(item) {
-    if (!item || item.is_dir) return false;
-    const name = (item.name || '').toLowerCase();
-    const editableDotfiles = new Set(['.env', '.env.example', '.htaccess', '.user.ini', '.gitignore', '.gitattributes']);
-    return editableDotfiles.has(name) || /\.(txt|md|json|css|js|jsx|ts|tsx|html|htm|xml|yml|yaml|ini|conf|log|php|env|htaccess)$/.test(name) || !name.includes('.');
-  }
-
-  function isArchiveFile(item) {
-    if (!item || item.is_dir) return false;
-    const name = (item.name || '').toLowerCase();
-    return name.endsWith('.zip') || name.endsWith('.tar.gz') || name.endsWith('.tgz');
-  }
-
   function toggleFileSelection(path) {
     setSelectedFilePaths(prev => prev.includes(path) ? prev.filter(item => item !== path) : [...prev, path]);
   }
 
   function toggleAllFiles() {
     setSelectedFilePaths(prev => prev.length === files.length ? [] : files.map(item => item.path));
-  }
-
-  function editorLanguage(path) {
-    const name = String(path || '').toLowerCase();
-    if (/\.php\d?$/.test(name) || name.endsWith('.phtml')) return 'PHP';
-    if (/\.(js|jsx|ts|tsx)$/.test(name)) return 'JavaScript';
-    if (/\.css$/.test(name)) return 'CSS';
-    if (/\.html?$/.test(name)) return 'HTML';
-    if (/\.json$/.test(name)) return 'JSON';
-    if (/\.ya?ml$/.test(name)) return 'YAML';
-    if (/\.(conf|ini|env|htaccess)$/.test(name)) return 'Config';
-    return 'Text';
-  }
-
-  // dd/mm/yyyy hh:mm in the reader's clock; with seconds for a tooltip.
-  // The API sends Unix seconds.
-  function formatFileTime(seconds, withSeconds = false) {
-    const d = new Date(Number(seconds) * 1000);
-    if (!seconds || Number.isNaN(d.getTime())) return '';
-    const two = n => String(n).padStart(2, '0');
-    const stamp = `${two(d.getDate())}/${two(d.getMonth() + 1)}/${d.getFullYear()} ${two(d.getHours())}:${two(d.getMinutes())}`;
-    return withSeconds ? `${stamp}:${two(d.getSeconds())}` : stamp;
-  }
-
-  function formatPercent(value) {
-    const amount = Number(value);
-    if (!Number.isFinite(amount)) return '--';
-    return `${Math.round(amount)}%`;
-  }
-
-  function clampPercent(value) {
-    const amount = Number(value);
-    if (!Number.isFinite(amount)) return 0;
-    return Math.max(0, Math.min(100, amount));
-  }
-
-  function storageLimitBytes(user) {
-    if (!user) return null;
-    if (user.storage_limit_bytes === null) return null;
-    if (user.storage_limit_bytes !== undefined) {
-      const b = Number(user.storage_limit_bytes);
-      return b > 0 ? b : null;
-    }
-    const mb = Number(user.storage_limit_mb || 0);
-    return mb > 0 ? mb * 1024 * 1024 : null;
-  }
-
-  function storageUsageText(user) {
-    // -1 means the panel has not measured this account yet and did not hold
-    // the list up to do it. Saying so beats drawing a zero that reads as fact.
-    if (Number(user?.storage_used_bytes) < 0) return t('measuring...');
-    const used = Number(user?.storage_used_bytes || 0);
-    const limit = storageLimitBytes(user);
-    if (limit === null) return formatBytes(used);
-    return `${formatBytes(used)} / ${formatBytes(limit)}`;
   }
 
   function ResourceCard({ icon: Icon, label, value, detail, percent }) {

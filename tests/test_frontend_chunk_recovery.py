@@ -8,26 +8,31 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 APP_JSX = ROOT / "frontend" / "src" / "App.jsx"
+CHUNK_BOUNDARY_JSX = ROOT / "frontend" / "src" / "components" / "shell" / "ChunkErrorBoundary.jsx"
+CODE_EDITOR_JSX = ROOT / "frontend" / "src" / "components" / "CodeEditor.jsx"
+LAZY_PAGES_JS = ROOT / "frontend" / "src" / "utils" / "lazyPages.js"
 WEBSITES_JSX = ROOT / "frontend" / "src" / "pages" / "Websites.jsx"
 
 
 def test_chunk_recovery_and_ace_bundle_reset_runtime():
-    """Execute the actual chunk-recovery functions and loadAceBundle reset logic from App.jsx in Node."""
+    """Execute the actual chunk-recovery functions and loadAceBundle reset logic in Node."""
     app_src = APP_JSX.read_text(encoding="utf-8")
+    chunk_src = CHUNK_BOUNDARY_JSX.read_text(encoding="utf-8")
+    editor_src = CODE_EDITOR_JSX.read_text(encoding="utf-8")
     websites_src = WEBSITES_JSX.read_text(encoding="utf-8")
 
     assert "ChunkErrorBoundary" in app_src
-    assert "vite:preloadError" in app_src
+    assert "vite:preloadError" in chunk_src
     assert "<ChunkErrorBoundary resetKey={page}>" in app_src
-    assert "_aceBundlePromise = null;" in app_src
+    assert "_aceBundlePromise = null;" in editor_src
     assert "spanel_chunk_reload_ts" in websites_src
 
     chunk_block_match = re.search(
-        r"(const CHUNK_RELOAD_KEY = 'spanel_chunk_reload_ts';[\s\S]*?function tryReloadOnceForChunkError\(\) \{[\s\S]*?\n\})",
-        app_src,
+        r"(export const CHUNK_RELOAD_KEY = 'spanel_chunk_reload_ts';[\s\S]*?export function tryReloadOnceForChunkError\(\) \{[\s\S]*?\n\})",
+        chunk_src,
     )
-    assert chunk_block_match is not None, "Chunk reload helpers not found in App.jsx"
-    chunk_helpers_js = chunk_block_match.group(1)
+    assert chunk_block_match is not None, "Chunk reload helpers not found in ChunkErrorBoundary.jsx"
+    chunk_helpers_js = chunk_block_match.group(1).replace("export ", "")
 
     node_bin = shutil.which("node")
     assert node_bin is not None, "node binary required to execute frontend runtime test"
@@ -209,8 +214,10 @@ def test_panel_cors_gzip_app_installer_and_login_role_ordering(monkeypatch):
     assert "const isAppsPage = ['applications', 'docker_manager'].includes(page);" in guards_src
     assert "if (isAuthenticated && currentUser)" in app_src
     assert "if (activeUser && activeRole && !headers['X-Access-Role'])" in app_src
-    assert "isChunkError: isChunkLoadError(error)" in app_src
-    assert "const MessageTemplates = lazyNamed(() => import('./pages/MessageTemplates.jsx'), 'default');" in app_src
+    chunk_src = CHUNK_BOUNDARY_JSX.read_text(encoding="utf-8")
+    lazy_src = LAZY_PAGES_JS.read_text(encoding="utf-8")
+    assert "isChunkError: isChunkLoadError(error)" in chunk_src
+    assert "export const MessageTemplates = lazyNamed(() => import('../pages/MessageTemplates.jsx'), 'default');" in lazy_src
 
 
 def test_all_frontend_modules_import_every_react_hook_they_call():

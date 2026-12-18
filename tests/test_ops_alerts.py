@@ -203,6 +203,10 @@ def test_restore_endpoint_checks_then_hands_over_to_the_helper(tmp_path, monkeyp
 def test_helper_db_restore_name_rule_matches_the_api():
     from app.core.database import DB_BACKUP_NAME_RE
 
-    helper = (REPO_ROOT / "installer" / "files" / "spanel-helper.sh").read_text(encoding="utf-8")
+    helper_dir = REPO_ROOT / "installer" / "files"
+    helper = "\n".join(
+        [(helper_dir / "spanel-helper.sh").read_text(encoding="utf-8")]
+        + [p.read_text(encoding="utf-8") for p in sorted((helper_dir / "helper.d").glob("*.sh"))]
+    )
     assert "^spanel-[0-9]{8}T[0-9]{6}Z-[a-z0-9_-]{1,24}\\.db$" in helper
     assert DB_BACKUP_NAME_RE.pattern == r"^spanel-[0-9]{8}T[0-9]{6}Z-[a-z0-9_-]{1,24}\.db$"

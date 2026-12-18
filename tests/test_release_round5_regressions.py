@@ -147,9 +147,14 @@ needs_linux_tools = pytest.mark.skipif(
 
 
 def _helper_function(name: str) -> str:
-    text = HELPER.read_text(encoding="utf-8")
+    parts = [HELPER.read_text(encoding="utf-8")]
+    helper_d = HELPER.parent / "helper.d"
+    if helper_d.is_dir():
+        for mod in sorted(helper_d.glob("*.sh")):
+            parts.append(mod.read_text(encoding="utf-8"))
+    text = "\n".join(parts)
     match = re.search(rf"^{re.escape(name)}\(\) \{{\n.*?^\}}\n", text, re.M | re.S)
-    assert match, f"function {name} not found in spanel-helper.sh"
+    assert match, f"function {name} not found in spanel-helper.sh or helper.d"
     return match.group(0)
 
 
@@ -239,7 +244,10 @@ def test_db_swap_refuses_a_symlinked_source(tmp_path):
 def test_panel_snapshots_live_outside_the_accounts_backup_root():
     """/var/backups/spanel is spanel's: it could swap panel-snapshots/ for its
     own, and panel-snapshot-restore installed the spanel-helper it found."""
-    helper = HELPER.read_text(encoding="utf-8")
+    helper = "\n".join(
+        [HELPER.read_text(encoding="utf-8")]
+        + [p.read_text(encoding="utf-8") for p in sorted((HELPER.parent / "helper.d").glob("*.sh"))]
+    )
     assert 'PANEL_SNAPSHOT_DIR="/var/backups/spanel-panel-snapshots"' in helper
     assert 'PANEL_DB_PRE_RESTORE_DIR="/var/backups/spanel-panel-snapshots/db-pre-restore"' in helper
     update = (REPO_ROOT / "installer" / "files" / "spanel-update").read_text(encoding="utf-8")

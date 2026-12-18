@@ -194,7 +194,9 @@ def test_helper_validate_php_config_file_rules(tmp_path):
     if not bash:
         pytest.skip("bash not available on this host")
 
-    helper_text = HELPER_SH.read_text(encoding="utf-8")
+    helper_parts = [HELPER_SH.read_text(encoding="utf-8")]
+    helper_parts.extend(p.read_text(encoding="utf-8") for p in sorted((HELPER_SH.parent / "helper.d").glob("*.sh")))
+    helper_text = "\n".join(helper_parts)
     start = helper_text.index("validate_php_config_file() {")
     end = helper_text.index("\nvalidate_php_tune_file() {", start)
     fn_src = helper_text[start:end]

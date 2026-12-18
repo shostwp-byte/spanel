@@ -56,13 +56,11 @@ def test_pillar5_slow_query_and_php_slowlog_inspector():
     assert "php_slow_traces" in report
     assert report["summary"]["php_slowlog_timeout_sec"] == 5
 
-    helper_path = (
-        Path(__file__).resolve().parents[1]
-        / "installer"
-        / "files"
-        / "spanel-helper.sh"
+    helper_dir = Path(__file__).resolve().parents[1] / "installer" / "files"
+    helper_text = "\n".join(
+        [(helper_dir / "spanel-helper.sh").read_text(encoding="utf-8")]
+        + [p.read_text(encoding="utf-8") for p in sorted((helper_dir / "helper.d").glob("*.sh"))]
     )
-    helper_text = helper_path.read_text(encoding="utf-8")
     assert "request_slowlog_timeout = 5s" in helper_text
     assert "slowlog = /var/log/php/spanel-slow-${pool_name}.log" in helper_text
 
@@ -294,12 +292,11 @@ def test_phase3_dnssec_malware_shield_backup_aes256_and_core_autopatch(tmp_path)
     assert "services" in cs_status and len(cs_status["services"]) == len(CORE_STACK_SERVICES)
 
     # 5. Helper script regressions check
-    helper_text = (
-        Path(__file__).resolve().parents[1]
-        / "installer"
-        / "files"
-        / "spanel-helper.sh"
-    ).read_text(encoding="utf-8")
+    helper_dir = Path(__file__).resolve().parents[1] / "installer" / "files"
+    helper_text = "\n".join(
+        [(helper_dir / "spanel-helper.sh").read_text(encoding="utf-8")]
+        + [p.read_text(encoding="utf-8") for p in sorted((helper_dir / "helper.d").glob("*.sh"))]
+    )
     assert '"${terminal_runner[@]}"' in helper_text
     assert "rm -rf /var/lib/spanel/update-state" in helper_text
     assert "updates-core-stack-patch)" in helper_text
