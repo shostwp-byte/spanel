@@ -23,7 +23,13 @@ BASH = shutil.which("bash")
 
 
 def _helper_function(name: str, source: Path = HELPER) -> str:
-    text = source.read_text(encoding="utf-8")
+    parts = [source.read_text(encoding="utf-8")]
+    if source == HELPER:
+        helper_d = HELPER.parent / "helper.d"
+        if helper_d.is_dir():
+            for mod in sorted(helper_d.glob("*.sh")):
+                parts.append(mod.read_text(encoding="utf-8"))
+    text = "\n".join(parts)
     start = text.index(f"{name}() {{")
     # The function's closing brace, not the "}" that ends a JSON heredoc.
     end = re.compile(r"\n}\n(?!EOF)").search(text, start).end()

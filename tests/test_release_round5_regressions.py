@@ -147,9 +147,14 @@ needs_linux_tools = pytest.mark.skipif(
 
 
 def _helper_function(name: str) -> str:
-    text = HELPER.read_text(encoding="utf-8")
+    parts = [HELPER.read_text(encoding="utf-8")]
+    helper_d = HELPER.parent / "helper.d"
+    if helper_d.is_dir():
+        for mod in sorted(helper_d.glob("*.sh")):
+            parts.append(mod.read_text(encoding="utf-8"))
+    text = "\n".join(parts)
     match = re.search(rf"^{re.escape(name)}\(\) \{{\n.*?^\}}\n", text, re.M | re.S)
-    assert match, f"function {name} not found in spanel-helper.sh"
+    assert match, f"function {name} not found in spanel-helper.sh or helper.d"
     return match.group(0)
 
 

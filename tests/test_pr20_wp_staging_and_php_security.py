@@ -213,7 +213,11 @@ def test_helper_render_php_pool_conf_honors_security_override(tmp_path):
     if not bash:
         pytest.skip("bash not available on this host")
 
-    helper_text = (REPO_ROOT / "installer" / "files" / "spanel-helper.sh").read_text(encoding="utf-8")
+    helper_dir = REPO_ROOT / "installer" / "files"
+    helper_text = "\n".join(
+        [(helper_dir / "spanel-helper.sh").read_text(encoding="utf-8")]
+        + [p.read_text(encoding="utf-8") for p in sorted((helper_dir / "helper.d").glob("*.sh"))]
+    )
     start = helper_text.index("render_php_pool_conf() {")
     end = helper_text.index("\nensure_php_fpm_logrotate() {", start)
     fn_src = helper_text[start:end].replace("/etc/spanel/php-pool-security", str(tmp_path))

@@ -21,11 +21,21 @@ BASH = shutil.which("bash")
 OPENSSL = shutil.which("openssl")
 
 
+def _all_helper_text(source: Path = HELPER) -> str:
+    parts = [source.read_text(encoding="utf-8")]
+    if source == HELPER:
+        helper_d = HELPER.parent / "helper.d"
+        if helper_d.is_dir():
+            for mod in sorted(helper_d.glob("*.sh")):
+                parts.append(mod.read_text(encoding="utf-8"))
+    return "\n".join(parts)
+
+
 def _function(name: str, source: Path = HELPER) -> str:
     """A shell function's text, skipping heredoc bodies (their "}" lines)."""
     import re
 
-    lines = source.read_text(encoding="utf-8").split("\n")
+    lines = _all_helper_text(source).split("\n")
     start = lines.index(f"{name}() {{")
     terminator = None
     for index in range(start + 1, len(lines)):
@@ -43,7 +53,7 @@ def _function(name: str, source: Path = HELPER) -> str:
 
 
 def _array(name: str) -> str:
-    text = HELPER.read_text(encoding="utf-8")
+    text = _all_helper_text(HELPER)
     start = text.index(f"{name}=(")
     return text[start:text.index("\n)\n", start) + 3]
 

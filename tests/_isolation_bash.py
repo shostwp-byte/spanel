@@ -32,7 +32,12 @@ BASH = _find_working_bash()
 
 
 def helper_text() -> str:
-    return HELPER.read_text(encoding="utf-8")
+    parts = [HELPER.read_text(encoding="utf-8")]
+    helper_d = HELPER.parent / "helper.d"
+    if helper_d.is_dir():
+        for mod in sorted(helper_d.glob("*.sh")):
+            parts.append(mod.read_text(encoding="utf-8"))
+    return "\n".join(parts)
 
 
 def helper_functions(*names: str) -> str:
