@@ -19,9 +19,13 @@ back for `cooldown_minutes`.
 """
 from __future__ import annotations
 
+from contextlib import contextmanager
+import ipaddress
 import json
 import logging
 import os
+import socket
+import threading
 import time
 import urllib.error
 import urllib.parse
@@ -31,9 +35,15 @@ from pathlib import Path
 from tempfile import NamedTemporaryFile
 from typing import Optional
 
+try:
+    import fcntl
+except ImportError:  # pragma: no cover - Windows dev host
+    fcntl = None  # type: ignore[assignment]
+
 from app.core import secrets as secret_box
 
 logger = logging.getLogger("spanel.alerts")
+_config_thread_lock = threading.Lock()
 
 DATA_DIR = Path(os.environ.get("SPANEL_DATA_DIR") or os.environ.get("spanel_DATA_DIR") or "/var/lib/spanel")
 CONFIG_FILE = DATA_DIR / "alert-webhooks.json"
@@ -95,9 +105,49 @@ def _write(config: dict) -> None:
     path.replace(CONFIG_FILE)
 
 
+@contextmanager
+def _config_file_lock():
+    """Serialize read-modify-write of alert-webhooks.json across threads & workers."""
+    with _config_thread_lock:
+        if fcntl is None:
+            yield
+            return
+        lock_path = CONFIG_FILE.with_suffix(".lock")
+        lock_path.parent.mkdir(parents=True, exist_ok=True)
+        with open(lock_path, "a+", encoding="utf-8") as lock_fh:
+            fcntl.flock(lock_fh.fileno(), fcntl.LOCK_EX)
+            try:
+                yield
+            finally:
+                fcntl.flock(lock_fh.fileno(), fcntl.LOCK_UN)
+
+
+def _is_blocked_ip(ip_str: str) -> bool:
+    try:
+        addr = ipaddress.ip_address(ip_str)
+    except ValueError:
+        return False
+    return bool(
+        addr.is_private
+        or addr.is_loopback
+        or addr.is_link_local
+        or addr.is_multicast
+        or addr.is_reserved
+        or addr.is_unspecified
+    )
+
+
+def _ensure_public_host(hostname: str) -> None:
+    low = (hostname or "").strip().lower().rstrip(".")
+    if not low or low == "localhost" or low.endswith(".local") or low.endswith(".internal"):
+        raise ValueError("Webhook URL must not target local or internal hosts")
+    if _is_blocked_ip(low):
+        raise ValueError("Webhook URL must not target private or loopback IP addresses")
+
+
 def validate_url(raw: str) -> str:
-    """An https URL with a host and nothing that would leak or surprise:
-    no credentials in it, no control characters, a sane length."""
+    """An https URL with a public host and nothing that would leak or surprise:
+    no credentials in it, no control characters, no private/loopback literals, a sane length."""
     url = (raw or "").strip()
     if len(url) > 500 or any(ord(ch) < 33 for ch in url):
         raise ValueError("The webhook URL is not valid")
@@ -106,6 +156,7 @@ def validate_url(raw: str) -> str:
         raise ValueError("The webhook URL must start with https://")
     if parsed.username or parsed.password:
         raise ValueError("Put no user name or password in the webhook URL")
+    _ensure_public_host(parsed.hostname)
     return url
 
 
@@ -165,30 +216,31 @@ def _append_history(config: dict, *, event: str, title: str, delivered: int, sta
 
 
 def save_config(changes: dict) -> dict:
-    config = load_config()
-    if changes.get("url"):
-        url = validate_url(changes["url"])
-        config["url_enc"] = secret_box.encrypt(url)
-        config["url_host"] = urllib.parse.urlsplit(url).hostname or ""
-    if changes.get("clear_url"):
-        config["url_enc"], config["url_host"] = "", ""
-    if changes.get("format") is not None:
-        if changes["format"] not in FORMATS:
-            raise ValueError("Format must be slack, discord or generic")
-        config["format"] = changes["format"]
-    for key in ("enabled", "endpoints_enabled"):
-        if changes.get(key) is not None:
-            config[key] = bool(changes[key])
-    if changes.get("events") is not None:
-        config["events"] = [e for e in EVENTS if e in changes["events"]]
-    if changes.get("cooldown_minutes") is not None:
-        config["cooldown_minutes"] = max(0, min(1440, int(changes["cooldown_minutes"])))
-    if changes.get("thresholds") is not None:
-        merged = dict(config.get("thresholds") or DEFAULT_THRESHOLDS)
-        merged.update(changes["thresholds"] or {})
-        config["thresholds"] = _normalize_thresholds(merged)
-    _write(config)
-    return public_config(config)
+    with _config_file_lock():
+        config = load_config()
+        if changes.get("url"):
+            url = validate_url(changes["url"])
+            config["url_enc"] = secret_box.encrypt(url)
+            config["url_host"] = urllib.parse.urlsplit(url).hostname or ""
+        if changes.get("clear_url"):
+            config["url_enc"], config["url_host"] = "", ""
+        if changes.get("format") is not None:
+            if changes["format"] not in FORMATS:
+                raise ValueError("Format must be slack, discord or generic")
+            config["format"] = changes["format"]
+        for key in ("enabled", "endpoints_enabled"):
+            if changes.get(key) is not None:
+                config[key] = bool(changes[key])
+        if changes.get("events") is not None:
+            config["events"] = [e for e in EVENTS if e in changes["events"]]
+        if changes.get("cooldown_minutes") is not None:
+            config["cooldown_minutes"] = max(0, min(1440, int(changes["cooldown_minutes"])))
+        if changes.get("thresholds") is not None:
+            merged = dict(config.get("thresholds") or DEFAULT_THRESHOLDS)
+            merged.update(changes["thresholds"] or {})
+            config["thresholds"] = _normalize_thresholds(merged)
+        _write(config)
+        return public_config(config)
 
 
 def chat_payload(fmt: str, event: str, title: str, text: str, data: dict, host: str) -> dict:
@@ -202,11 +254,33 @@ def chat_payload(fmt: str, event: str, title: str, text: str, data: dict, host: 
             "timestamp": datetime.now(timezone.utc).isoformat()}
 
 
+class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        raise urllib.error.HTTPError(
+            req.full_url,
+            code,
+            "Redirects are disabled for alert webhooks",
+            headers,
+            fp,
+        )
+
+
 def _post_json(url: str, payload: dict) -> int:
+    safe_url = validate_url(url)
+    parsed = urllib.parse.urlsplit(safe_url)
+    host = parsed.hostname or ""
+    try:
+        infos = socket.getaddrinfo(host, parsed.port or 443, type=socket.SOCK_STREAM)
+        for _fam, _type, _proto, _canon, sockaddr in infos:
+            if sockaddr and _is_blocked_ip(str(sockaddr[0])):
+                raise ValueError("Webhook target resolves to a private or loopback IP address")
+    except socket.gaierror:
+        pass
     body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
-    request = urllib.request.Request(url, data=body, method="POST", headers={
+    request = urllib.request.Request(safe_url, data=body, method="POST", headers={
         "Content-Type": "application/json", "User-Agent": "SPanel-Alerts/1.0"})
-    with urllib.request.urlopen(request, timeout=TIMEOUT) as response:  # noqa: S310 - https enforced in validate_url
+    opener = urllib.request.build_opener(_NoRedirectHandler)
+    with opener.open(request, timeout=TIMEOUT) as response:
         return int(getattr(response, "status", 200) or 200)
 
 
@@ -262,19 +336,20 @@ def alert(event: str, title: str, text: str, data: Optional[dict] = None, *,
                 logger.warning("chat webhook to %s failed: %s", config.get("url_host"), type(exc).__name__)
         if config["endpoints_enabled"]:
             sent += _send_to_endpoints(event, title, text, data, host, db)
-        fresh = load_config()
-        if dedupe_key:
-            fresh["sent"] = {k: v for k, v in (fresh.get("sent") or {}).items() if now - float(v) < 86400}
-            fresh["sent"][dedupe_key] = now
-        _append_history(
-            fresh,
-            event=event,
-            title=title,
-            delivered=sent,
-            status="delivered" if sent > 0 else "no_target",
-            dedupe_key=dedupe_key,
-        )
-        _write(fresh)
+        with _config_file_lock():
+            fresh = load_config()
+            if dedupe_key:
+                fresh["sent"] = {k: v for k, v in (fresh.get("sent") or {}).items() if now - float(v) < 86400}
+                fresh["sent"][dedupe_key] = now
+            _append_history(
+                fresh,
+                event=event,
+                title=title,
+                delivered=sent,
+                status="delivered" if sent > 0 else "no_target",
+                dedupe_key=dedupe_key,
+            )
+            _write(fresh)
         return sent
     except Exception as exc:  # noqa: BLE001 - see the docstring
         logger.warning("alert %s not sent: %s", event, exc)
@@ -320,9 +395,10 @@ def send_test() -> dict:
         raise ValueError(f"Could not reach {config.get('url_host')} ({type(exc).__name__})") from None
     if not 200 <= status < 300:
         raise ValueError(f"The webhook answered HTTP {status}")
-    fresh = load_config()
-    _append_history(fresh, event="test", title="SPanel alert test", delivered=1, status="delivered")
-    _write(fresh)
+    with _config_file_lock():
+        fresh = load_config()
+        _append_history(fresh, event="test", title="SPanel alert test", delivered=1, status="delivered")
+        _write(fresh)
     return {"ok": True, "status": status}
 
 
@@ -331,6 +407,7 @@ def evaluate_proactive_thresholds(
     disk_percent: Optional[float] = None,
     expiring_ssl_domains: Optional[list[dict]] = None,
     malware_infected: int = 0,
+    malware_scan_id: Optional[str] = None,
     brute_force_bans: int = 0,
     backup_failed_label: Optional[str] = None,
     db=None,
@@ -384,22 +461,26 @@ def evaluate_proactive_thresholds(
 
         if int(malware_infected or 0) > 0:
             count = int(malware_infected)
-            alert(
-                "malware_detected",
-                f"Malware detected: {count} infected file(s)",
-                f"ClamAV/YARA scanner detected {count} malicious file(s). Inspect Malware Scanner immediately.",
-                {"infected_count": count},
-                dedupe_key="malware_detected",
-                db=db,
-            )
-            triggered.append("malware_detected")
+            scan_key = f"malware_detected:{malware_scan_id}" if malware_scan_id else "malware_detected"
+            # Avoid repeating the same scan alert every cooldown window when scan_id is unchanged
+            sent_map = config.get("sent") or {}
+            if not (malware_scan_id and scan_key in sent_map):
+                alert(
+                    "malware_detected",
+                    f"Malware detected: {count} infected file(s)",
+                    f"ClamAV/YARA scanner detected {count} malicious file(s). Inspect Malware Scanner immediately.",
+                    {"infected_count": count, "scan_id": malware_scan_id or ""},
+                    dedupe_key=scan_key,
+                    db=db,
+                )
+                triggered.append("malware_detected")
 
         if int(brute_force_bans or 0) >= th["brute_force_bans_per_hour"]:
             bans = int(brute_force_bans)
             alert(
                 "brute_force_spike",
-                f"Brute-force spike: {bans} IP bans/hr",
-                f"Fail2ban recorded {bans} bans (threshold: {th['brute_force_bans_per_hour']}/hr).",
+                f"Brute-force spike: {bans} active IP bans",
+                f"Fail2ban currently holds {bans} active banned IP(s) (threshold: {th['brute_force_bans_per_hour']}).",
                 {"bans": bans},
                 dedupe_key="brute_force_spike",
                 db=db,

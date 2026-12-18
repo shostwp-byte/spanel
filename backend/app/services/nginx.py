@@ -304,6 +304,7 @@ FASTCGI_CACHE_SERVER_BLOCK = """    # SPANEL FASTCGI CACHE SERVER BEGIN
     if ($query_string ~* "add-to-cart=|wc-ajax=| nocache=") { set $spanel_skip_cache 1; }
     if ($http_cache_control ~* "no-cache|no-store|max-age=0") { set $spanel_skip_cache 1; }
     if ($http_pragma = "no-cache") { set $spanel_skip_cache 1; }
+    if ($http_authorization != "") { set $spanel_skip_cache 1; }
     if ($request_uri ~* "/wp-admin/|/wp-login.php|/xmlrpc.php|wp-.*.php|/feed/|sitemap(_index)?\\.xml|/cart/|/checkout/|/my-account/|/wc-api/|/addons/") { set $spanel_skip_cache 1; }
     if ($http_cookie ~* "comment_author|wordpress_[a-f0-9]+|wordpress_logged_in|wp-postpass|woocommerce_items_in_cart|woocommerce_cart_hash|wp_woocommerce_session|edd_items_in_cart") { set $spanel_skip_cache 1; }
     add_header X-FastCGI-Cache $upstream_cache_status always;
@@ -1680,6 +1681,9 @@ def render_vhost(
     blocked_bots=None,
     bind_address: Optional[str] = None,
     permissions_policy: str = "",
+    brotli_enabled: Optional[bool] = None,
+    fastcgi_cache_enabled: Optional[bool] = None,
+    fastcgi_cache_preset: str = "wordpress",
 ) -> str:
     server_names = _server_names(domain, aliases)
     safe_domain = server_names[0]
@@ -1740,6 +1744,14 @@ def render_vhost(
     # exactly the same thing. Done before the redirect vhosts are appended so
     # it lands in the primary server block, which is the one that serves.
     rendered = _replace_bot_block(rendered, blocked_bots)
+    if app_type in ("wordpress", "php") and fastcgi_cache_enabled is not None:
+        rendered = _replace_fastcgi_cache_blocks(rendered, bool(fastcgi_cache_enabled))
+        preset = "laravel" if str(fastcgi_cache_preset or "").strip().lower() == "laravel" else "wordpress"
+        rendered = _replace_laravel_cache_bypass(rendered, bool(fastcgi_cache_enabled) and preset == "laravel")
+    elif app_type == "wordpress" and str(fastcgi_cache_preset or "").strip().lower() == "laravel":
+        rendered = _replace_laravel_cache_bypass(rendered, True)
+    if brotli_enabled is True and _nginx_supports_brotli():
+        rendered = _replace_brotli_block(rendered, True)
     if ssl_cert_path or ssl_key_path:
         rendered = apply_manual_ssl_config(rendered, ssl_cert_path or "", ssl_key_path or "", ssl_ca_path)
     return _append_redirect_vhosts(rendered, domain, redirects, ssl_cert_path, ssl_key_path, ssl_ca_path)
@@ -1841,16 +1853,29 @@ def rewrite_vhost(
     blocked_bots=None,
     bind_address: Optional[str] = None,
     permissions_policy: str = "",
+    brotli_enabled: Optional[bool] = None,
+    fastcgi_cache_enabled: Optional[bool] = None,
+    fastcgi_cache_preset: Optional[str] = None,
 ) -> str:
     target = _vhost_path(domain)
     resolved_ip = bind_address or get_website_ip(_safe_domain(domain))
     if app_type in PROXIED_APP_TYPES:
         ensure_proxy_upgrade_map()
-    if blocked_bots is None and not settings.command_dry_run and target.exists():
+    existing_disk = None
+    if not settings.command_dry_run and target.exists():
         try:
-            blocked_bots = blocked_bots_in_vhost(target.read_text(encoding="utf-8"))
+            existing_disk = target.read_text(encoding="utf-8")
         except OSError:
-            blocked_bots = None
+            existing_disk = None
+    if blocked_bots is None and existing_disk is not None:
+        blocked_bots = blocked_bots_in_vhost(existing_disk)
+    if existing_disk is not None:
+        if brotli_enabled is None:
+            brotli_enabled = "# SPANEL BROTLI BEGIN" in existing_disk
+        if fastcgi_cache_enabled is None and app_type in ("wordpress", "php"):
+            fastcgi_cache_enabled = "# SPANEL FASTCGI CACHE LOCATION BEGIN" in existing_disk
+        if fastcgi_cache_preset is None:
+            fastcgi_cache_preset = "laravel" if "# SPANEL LARAVEL CACHE BYPASS BEGIN" in existing_disk else "wordpress"
     content = render_vhost(
         domain,
         root_path,
@@ -1872,6 +1897,9 @@ def rewrite_vhost(
         app_port=app_port,
         blocked_bots=blocked_bots,
         permissions_policy=permissions_policy,
+        brotli_enabled=brotli_enabled,
+        fastcgi_cache_enabled=fastcgi_cache_enabled,
+        fastcgi_cache_preset=fastcgi_cache_preset or "wordpress",
     )
     if settings.command_dry_run:
         return _append_redirect_vhosts(content, domain, redirects, ssl_cert_path, ssl_key_path, ssl_ca_path)
@@ -2144,7 +2172,7 @@ def ensure_wordpress_fastcgi_cache(domain: str) -> str:
 # PR-13: Modern Nginx Performance Stack (HTTP/3 QUIC, Brotli, 1-Click Page Cache)
 # ---------------------------------------------------------------------------
 _NGINX_BROTLI_CACHE: Optional[bool] = None
-FASTCGI_CACHE_DIR = Path("/var/cache/nginx/spanel_fastcgi")
+FASTCGI_CACHE_DIR = Path("/var/cache/nginx/spanel-fastcgi")
 
 BROTLI_SERVER_BLOCK = """    # SPANEL BROTLI BEGIN
     brotli on;
@@ -2222,19 +2250,33 @@ def _replace_laravel_cache_bypass(content: str, enabled: bool) -> str:
     return cleaned
 
 
-def get_site_performance_stack(domain: str, *, ssl_enabled: bool = False) -> dict:
+def get_site_performance_stack(
+    domain: str,
+    *,
+    ssl_enabled: bool = False,
+    db_brotli_enabled: Optional[bool] = None,
+    db_fastcgi_cache_enabled: Optional[bool] = None,
+    db_cache_preset: Optional[str] = None,
+) -> dict:
     """Inspect active HTTP/3, Brotli, and FastCGI Page Cache state for a domain."""
     safe_domain = _safe_domain(domain)
     http3_supported = _nginx_supports_http3()
     brotli_supported = _nginx_supports_brotli()
     target = _vhost_path(safe_domain)
     content = ""
+    has_live_file = False
     if not settings.command_dry_run and target.exists():
         content = target.read_text(encoding="utf-8", errors="ignore")
+        has_live_file = True
 
-    fastcgi_enabled = "# SPANEL FASTCGI CACHE LOCATION BEGIN" in content
-    laravel_preset = "# SPANEL LARAVEL CACHE BYPASS BEGIN" in content
-    brotli_enabled = "# SPANEL BROTLI BEGIN" in content
+    if has_live_file:
+        fastcgi_enabled = "# SPANEL FASTCGI CACHE LOCATION BEGIN" in content
+        laravel_preset = "# SPANEL LARAVEL CACHE BYPASS BEGIN" in content
+        brotli_enabled = "# SPANEL BROTLI BEGIN" in content
+    else:
+        fastcgi_enabled = bool(db_fastcgi_cache_enabled) if db_fastcgi_cache_enabled is not None else False
+        laravel_preset = str(db_cache_preset or "").strip().lower() == "laravel"
+        brotli_enabled = bool(db_brotli_enabled) if db_brotli_enabled is not None else False
     http3_active = bool(ssl_enabled and http3_supported and ("443 quic" in content or settings.command_dry_run))
     return {
         "domain": safe_domain,
@@ -2303,27 +2345,67 @@ def update_site_performance_stack(
     return get_site_performance_stack(safe_domain, ssl_enabled=ssl_enabled)
 
 
-def purge_site_fastcgi_cache(domain: str, *, cache_dir: Optional[Path] = None) -> dict:
-    """Purge Nginx FastCGI page cache entries belonging to `domain`."""
+def _build_fastcgi_key_regex(hosts: list[str]) -> re.Pattern[bytes]:
+    encoded = [re.escape(h.encode("ascii")) for h in hosts if h]
+    return re.compile(
+        b"KEY:[ \\t]*(?:https?)(?:GET|HEAD)(?:"
+        + b"|".join(encoded)
+        + b")(?:/|\\r|\\n|$)"
+    )
+
+
+def purge_site_fastcgi_cache(
+    domain: str,
+    *,
+    aliases: list[str] | tuple[str, ...] | None = None,
+    cache_dir: Optional[Path] = None,
+) -> dict:
+    """Purge Nginx FastCGI page cache entries belonging strictly to `domain` and its aliases.
+
+    Uses privileged `fastcgi-cache-purge-domain` in production because Nginx cache files under
+    `/var/cache/nginx/spanel-fastcgi` are owned by `www-data` with mode 0600.
+    """
     safe_domain = _safe_domain(domain)
-    root = cache_dir if cache_dir is not None else FASTCGI_CACHE_DIR
-    removed = 0
+    hosts: list[str] = [safe_domain]
+    for alias in (aliases or ()):
+        try:
+            a = _safe_domain(alias)
+            if a not in hosts:
+                hosts.append(a)
+        except ValueError:
+            continue
+
     if settings.command_dry_run and cache_dir is None:
-        return {"purged": True, "domain": safe_domain, "files_removed": 0}
+        return {"purged": True, "domain": safe_domain, "hosts": hosts, "files_removed": 0}
+
+    if cache_dir is None:
+        res = shell.privileged(
+            "fastcgi-cache-purge-domain",
+            helper_args=hosts,
+            check=False,
+            timeout=30,
+            fallback=["true"],
+        )
+        removed = 0
+        if res.returncode == 0:
+            m = re.search(r"files_removed=(\d+)", res.stdout or "")
+            if m:
+                removed = int(m.group(1))
+        return {"purged": res.returncode == 0, "domain": safe_domain, "hosts": hosts, "files_removed": removed}
+
+    root = cache_dir
+    removed = 0
     if root.is_dir():
-        needle = f"KEY: httpsGET{safe_domain}".encode("utf-8")
-        needle_http = f"KEY: httpGET{safe_domain}".encode("utf-8")
-        needle_head = f"KEY: httpsHEAD{safe_domain}".encode("utf-8")
-        needle_http_head = f"KEY: httpHEAD{safe_domain}".encode("utf-8")
+        pattern = _build_fastcgi_key_regex(hosts)
         for path in root.rglob("*"):
-            if not path.is_file():
+            if not path.is_file() or path.is_symlink():
                 continue
             try:
                 with path.open("rb") as fh:
                     head = fh.read(512)
-                if any(n in head for n in (needle, needle_http, needle_head, needle_http_head)):
+                if pattern.search(head):
                     path.unlink(missing_ok=True)
                     removed += 1
             except OSError:
                 continue
-    return {"purged": True, "domain": safe_domain, "files_removed": removed}
+    return {"purged": True, "domain": safe_domain, "hosts": hosts, "files_removed": removed}

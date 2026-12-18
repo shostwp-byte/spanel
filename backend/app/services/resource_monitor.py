@@ -1170,6 +1170,25 @@ def refresh_all_telemetry(db: Session | None = None, *, refresh_disk: bool = Fal
             db.close()
 
 
+def _days_from_not_after(raw: str) -> int | None:
+    if not raw or not raw.strip():
+        return None
+    try:
+        from datetime import timezone
+        from email.utils import parsedate_to_datetime
+
+        cleaned = raw.strip()
+        if cleaned.startswith("notAfter="):
+            cleaned = cleaned.split("=", 1)[1].strip()
+        exp = parsedate_to_datetime(cleaned)
+        if exp.tzinfo is None:
+            exp = exp.replace(tzinfo=timezone.utc)
+        delta = exp - datetime.now(timezone.utc)
+        return int(delta.total_seconds() // 86400)
+    except Exception:
+        return None
+
+
 def _cert_days_remaining(cert_path: Path) -> int | None:
     """Return days remaining before an X.509 PEM certificate expires, or None."""
     if not cert_path.is_file():
@@ -1184,34 +1203,39 @@ def _cert_days_remaining(cert_path: Path) -> int | None:
         )
         if proc.returncode != 0 or "=" not in (proc.stdout or ""):
             return None
-        raw = proc.stdout.strip().split("=", 1)[1].strip()
-        from email.utils import parsedate_to_datetime
-        from datetime import timezone
-
-        exp = parsedate_to_datetime(raw)
-        if exp.tzinfo is None:
-            exp = exp.replace(tzinfo=timezone.utc)
-        delta = exp - datetime.now(timezone.utc)
-        return int(delta.total_seconds() // 86400)
+        return _days_from_not_after(proc.stdout.strip().split("=", 1)[1].strip())
     except Exception:
         return None
 
 
 def _collect_expiring_ssl_domains(db: Session) -> list[dict[str, Any]]:
-    """Inspect active SSL websites and report domains with certificates nearing expiry."""
+    """Inspect active SSL websites and report domains with certificates nearing expiry.
+
+    Uses privileged `ssl.cert_info()` via helper for Let's Encrypt lineages under
+    root-only `/etc/letsencrypt/live/`, with direct PEM fallback for readable manual certs.
+    """
+    from app.services import ssl as ssl_svc
+
     items: list[dict[str, Any]] = []
     try:
         sites = db.query(Website).filter(Website.ssl_enabled.is_(True)).all()
         for site in sites:
-            candidates = []
-            if getattr(site, "ssl_cert_path", None):
-                candidates.append(Path(site.ssl_cert_path))
-            candidates.append(Path(f"/etc/letsencrypt/live/{site.domain}/fullchain.pem"))
-            for cpath in candidates:
-                days = _cert_days_remaining(cpath)
-                if days is not None:
-                    items.append({"domain": site.domain, "days_remaining": days})
-                    break
+            days: int | None = None
+            cert_path_str = getattr(site, "ssl_cert_path", None)
+            if cert_path_str:
+                days = _cert_days_remaining(Path(cert_path_str))
+            if days is None:
+                lineage = (getattr(site, "ssl_source_domain", None) or site.domain or "").strip()
+                if lineage:
+                    try:
+                        info = ssl_svc.cert_info(lineage)
+                        days = _days_from_not_after(str(info.get("not_after") or ""))
+                    except Exception:
+                        days = None
+            if days is None:
+                days = _cert_days_remaining(Path(f"/etc/letsencrypt/live/{site.domain}/fullchain.pem"))
+            if days is not None:
+                items.append({"domain": site.domain, "days_remaining": days})
     except Exception:
         pass
     return items
@@ -1236,10 +1260,20 @@ def _collect_recent_malware_infected() -> int:
     try:
         from app.services import panel_settings
 
-        latest = panel_settings.get_latest_malware_scan_job()
-        return int((latest or {}).get("infected") or 0)
+        latest = panel_settings.get_latest_malware_scan_job() or {}
+        return int(latest.get("infected") or 0)
     except Exception:
         return 0
+
+
+def _collect_recent_malware_scan_id() -> str:
+    try:
+        from app.services import panel_settings
+
+        latest = panel_settings.get_latest_malware_scan_job() or {}
+        return str(latest.get("id") or "")
+    except Exception:
+        return ""
 
 
 def start_resource_monitor_daemon() -> None:
@@ -1295,10 +1329,12 @@ def start_resource_monitor_daemon() -> None:
                             expiring_ssl = _collect_expiring_ssl_domains(db)
                             f2b_bans = _collect_fail2ban_active_bans()
                             malware_infected = _collect_recent_malware_infected()
+                            malware_scan_id = _collect_recent_malware_scan_id()
                             alert_webhooks.evaluate_proactive_thresholds(
                                 disk_percent=disk_pct if disk_pct > 0 else None,
                                 expiring_ssl_domains=expiring_ssl,
                                 malware_infected=malware_infected,
+                                malware_scan_id=malware_scan_id or None,
                                 brute_force_bans=f2b_bans,
                                 db=db,
                             )
