@@ -244,7 +244,10 @@ def test_db_swap_refuses_a_symlinked_source(tmp_path):
 def test_panel_snapshots_live_outside_the_accounts_backup_root():
     """/var/backups/spanel is spanel's: it could swap panel-snapshots/ for its
     own, and panel-snapshot-restore installed the spanel-helper it found."""
-    helper = HELPER.read_text(encoding="utf-8")
+    helper = "\n".join(
+        [HELPER.read_text(encoding="utf-8")]
+        + [p.read_text(encoding="utf-8") for p in sorted((HELPER.parent / "helper.d").glob("*.sh"))]
+    )
     assert 'PANEL_SNAPSHOT_DIR="/var/backups/spanel-panel-snapshots"' in helper
     assert 'PANEL_DB_PRE_RESTORE_DIR="/var/backups/spanel-panel-snapshots/db-pre-restore"' in helper
     update = (REPO_ROOT / "installer" / "files" / "spanel-update").read_text(encoding="utf-8")

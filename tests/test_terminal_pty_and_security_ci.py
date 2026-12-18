@@ -16,8 +16,12 @@ from app.services import job_queue, terminal
 
 
 def test_pty_helper_module_enforces_mount_namespace_isolation_and_blocks_system_users():
-    helper_text = (REPO_ROOT / "installer" / "files" / "spanel-helper.sh").read_text(encoding="utf-8")
-    mod_text = (REPO_ROOT / "installer" / "files" / "helper.d" / "70-terminal-pty.sh").read_text(encoding="utf-8")
+    helper_dir = REPO_ROOT / "installer" / "files"
+    helper_text = "\n".join(
+        [(helper_dir / "spanel-helper.sh").read_text(encoding="utf-8")]
+        + [p.read_text(encoding="utf-8") for p in sorted((helper_dir / "helper.d").glob("*.sh"))]
+    )
+    mod_text = (helper_dir / "helper.d" / "70-terminal-pty.sh").read_text(encoding="utf-8")
 
     assert '"70-terminal-pty.sh"' in helper_text
     assert "terminal-pty)" in helper_text

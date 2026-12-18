@@ -137,7 +137,10 @@ def test_snapshot_keeps_system_files_and_package_set():
     body = _helper_function("panel_snapshot_create")
     assert "system.tar" in body and "pip-freeze.txt" in body and "sqlite_online_copy" in body
     assert 'panel_snapshot_prune "$keep"' in body
-    text = HELPER.read_text(encoding="utf-8")
+    text = "\n".join(
+        [HELPER.read_text(encoding="utf-8")]
+        + [p.read_text(encoding="utf-8") for p in sorted((HELPER.parent / "helper.d").glob("*.sh"))]
+    )
     for glob in ("etc/systemd/system/spanel-*.service", "etc/nginx/conf.d/00-spanel-*.conf", "etc/sudoers.d/spanel"):
         assert f'"{glob}"' in text
     restore = _helper_function("panel_snapshot_restore_system")
