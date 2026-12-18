@@ -26,4 +26,4 @@ minio==7.2.10
 # The Email addon checks a mail domain's DNS records (also pulled in by email-validator).
 dnspython>=2.4
 yara-python==4.5.1
-pymysql==1.1.0
+pymysql==1.1.1

@@ -456,10 +456,10 @@ jobs:
                "-days", "1", "-nodes", "-subj", "/CN=wp.ci.example.com"],
               check=True, capture_output=True,
           )
-          for dom in ("wp.ci.example.com", "laravel.ci.example.com", "static.ci.example.com", "node.ci.example.com"):
+          for dom in ("wp.ci.example.com", "staging.wp.ci.example.com", "laravel.ci.example.com", "static.ci.example.com", "node.ci.example.com"):
               subprocess.run(["sudo", "touch", str(custom_dir / f"{dom}.conf")], check=True)
 
-          # Render ALL 4 representative vhosts (WordPress+SSL+FastCGI Cache, Laravel+Cache Bypass, Static, Node.js Proxy)
+          # Render ALL 5 representative vhosts (WordPress+SSL+FastCGI Cache, Staging WP, Laravel+Cache Bypass, Static, Node.js Proxy)
           wp_conf = nginx.render_vhost(
               domain="wp.ci.example.com",
               root_path="/home/ciuser/wp.ci.example.com",
@@ -471,6 +471,15 @@ jobs:
           )
           wp_conf = nginx._replace_fastcgi_cache_blocks(wp_conf, True)
           (sites_dir / "wp.conf").write_text(wp_conf, encoding="utf-8")
+
+          staging_conf = nginx.render_vhost(
+              domain="staging.wp.ci.example.com",
+              root_path="/home/ciuser/staging.wp.ci.example.com",
+              php_version="8.3",
+              app_type="wordpress",
+              waf_enabled=False,
+          )
+          (sites_dir / "wp-staging.conf").write_text(staging_conf, encoding="utf-8")
 
           laravel_conf = nginx.render_vhost(
               domain="laravel.ci.example.com",
@@ -501,6 +510,10 @@ jobs:
           )
           (sites_dir / "node.conf").write_text(node_conf, encoding="utf-8")
 
+          # Validate installer fastcgi_cache_path directive matches live nginx syntax
+          installer_sh = Path("installer/install.sh").read_text(encoding="utf-8")
+          assert "keys_zone=SPANEL_FASTCGI:" in installer_sh, "installer/install.sh missing SPANEL_FASTCGI cache zone"
+
           main_conf = tmp / "nginx.conf"
           main_conf.write_text(f"""
           worker_processes 1;
@@ -510,7 +523,7 @@ jobs:
               include /etc/nginx/mime.types;
               default_type application/octet-stream;
               map $http_upgrade $connection_upgrade {{ default upgrade; '' close; }}
-              fastcgi_cache_path {cache_dir} levels=1:2 keys_zone=SPANEL_FASTCGI:10m inactive=10m;
+              fastcgi_cache_path {cache_dir} levels=1:2 keys_zone=SPANEL_FASTCGI:32m inactive=2h max_size=1g use_temp_path=off;
               map $upstream_http_permissions_policy $spanel_pp_camera {{ default "camera=()"; ~*camera= ""; }}
               map $upstream_http_permissions_policy $spanel_pp_microphone {{ default "microphone=()"; ~*microphone= ""; }}
               map $upstream_http_permissions_policy $spanel_pp_geolocation {{ default "geolocation=()"; ~*geolocation= ""; }}
@@ -532,7 +545,7 @@ jobs:
           PY
 
   security-static:
-    name: Security Static Analysis (shellcheck, bandit, pip-audit)
+    name: Security Static Analysis (ruff, shellcheck, bandit, semgrep, pip-audit)
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -543,7 +556,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo DEBIAN_FRONTEND=noninteractive apt-get install -y shellcheck
-          pip install --quiet bandit pip-audit ruff
+          pip install --quiet bandit pip-audit ruff semgrep
       - name: Run ruff undefined-name check (F821) on backend/app
         run: |
           ruff check --select F821 backend/app
@@ -553,12 +566,23 @@ jobs:
       - name: Run Bandit high-severity security scan on backend/app
         run: |
           bandit -lll -ii -q -r backend/app --skip B105,B106,B107
-      - name: Audit Python requirements for known CVEs (report)
+      - name: Run Semgrep security ruleset on backend/app
         run: |
-          pip-audit -r backend/requirements.txt --progress-spinner off || echo "::warning::pip-audit reported upstream dependency advisories (review output above)"
+          semgrep scan --config .github/semgrep-rules.yml --error --metrics=off backend/app
+      - name: Audit Python requirements for known CVEs (strict gate)
+        run: |
+          # Tracked upstream advisories with no compatible fix in current pins:
+          # - PYSEC-2026-4298 (python-jose 3.5.0: no fix version published)
+          # - PYSEC-2026-1325 (ecdsa 0.19.2 transitive dep of python-jose: no fix version)
+          # - PYSEC-2026-2858 (paramiko 3.4.0: fix requires breaking 5.0.0 major bump)
+          # Any OTHER / newly introduced CVE immediately fails CI.
+          pip-audit -r backend/requirements.txt --progress-spinner off \
+            --ignore-vuln PYSEC-2026-4298 \
+            --ignore-vuln PYSEC-2026-1325 \
+            --ignore-vuln PYSEC-2026-2858
 
   helper-pg-redis-integration:
-    name: Helper integration (PostgreSQL & Redis live security)
+    name: Helper integration (PostgreSQL, Redis, FastCGI & strict helper.d)
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -649,7 +673,60 @@ jobs:
           REDISCLI_AUTH='SafeRedisPass123!' redis-cli --user citestuser RANDOMKEY 2>&1 | grep -qi 'NOPERM'
           REDISCLI_AUTH='SafeRedisPass123!' redis-cli --user citestuser CONFIG GET '*' 2>&1 | grep -qi 'NOPERM'
           helper redis-acl-del citestuser
-          echo "LIVE PG/REDIS HELPER SECURITY INTEGRATION PASSED!"
+
+          # --- PR-22: Strict helper.d root boundary (reject group-writable, non-root, symlink) ---
+          sudo chmod 0664 /usr/local/lib/spanel-helper.d/00-common.sh
+          if helper fastcgi-cache-purge-domain shop.example.com >/dev/null 2>&1; then
+            echo "FAIL: spanel-helper accepted group-writable helper.d module" >&2
+            exit 1
+          fi
+          sudo chmod 0644 /usr/local/lib/spanel-helper.d/00-common.sh
+
+          sudo chown citestuser:citestuser /usr/local/lib/spanel-helper.d/00-common.sh
+          if helper fastcgi-cache-purge-domain shop.example.com >/dev/null 2>&1; then
+            echo "FAIL: spanel-helper accepted non-root helper.d module" >&2
+            exit 1
+          fi
+          sudo chown root:root /usr/local/lib/spanel-helper.d/00-common.sh
+
+          sudo mv /usr/local/lib/spanel-helper.d/00-common.sh /tmp/00-common-moved.sh
+          sudo ln -s /tmp/00-common-moved.sh /usr/local/lib/spanel-helper.d/00-common.sh
+          if helper fastcgi-cache-purge-domain shop.example.com >/dev/null 2>&1; then
+            echo "FAIL: spanel-helper accepted symlinked helper.d module" >&2
+            exit 1
+          fi
+          sudo rm -f /usr/local/lib/spanel-helper.d/00-common.sh
+          sudo mv /tmp/00-common-moved.sh /usr/local/lib/spanel-helper.d/00-common.sh
+          sudo chown root:root /usr/local/lib/spanel-helper.d/00-common.sh
+          sudo chmod 0644 /usr/local/lib/spanel-helper.d/00-common.sh
+
+          # --- PR-22: Live fastcgi-cache-purge-domain exact host boundary on 0600 www-data files ---
+          sudo install -d -o www-data -g www-data -m 0755 /var/cache/nginx/spanel-fastcgi/a/01
+          printf 'HDR\nKEY: httpsGETshop.example.com/checkout\nBODY' | sudo -u www-data tee /var/cache/nginx/spanel-fastcgi/a/01/f_shop >/dev/null
+          printf 'HDR\nKEY: httpGETwww.shop.example.com/\nBODY' | sudo -u www-data tee /var/cache/nginx/spanel-fastcgi/a/01/f_www >/dev/null
+          printf 'HDR\nKEY: httpsGETsub.shop.example.com/\nBODY' | sudo -u www-data tee /var/cache/nginx/spanel-fastcgi/a/01/f_sub >/dev/null
+          printf 'HDR\nKEY: httpsGETshop.example.com.evil.com/\nBODY' | sudo -u www-data tee /var/cache/nginx/spanel-fastcgi/a/01/f_evil >/dev/null
+          printf 'HDR\nKEY: httpsGETother.example.com/\nBODY' | sudo -u www-data tee /var/cache/nginx/spanel-fastcgi/a/01/f_other >/dev/null
+          sudo chmod 0600 /var/cache/nginx/spanel-fastcgi/a/01/f_*
+          PURGE_OUT="$(helper fastcgi-cache-purge-domain shop.example.com www.shop.example.com)"
+          echo "$PURGE_OUT" | grep -q '^files_removed=2$'
+          test ! -e /var/cache/nginx/spanel-fastcgi/a/01/f_shop
+          test ! -e /var/cache/nginx/spanel-fastcgi/a/01/f_www
+          test -f /var/cache/nginx/spanel-fastcgi/a/01/f_sub
+          test -f /var/cache/nginx/spanel-fastcgi/a/01/f_evil
+          test -f /var/cache/nginx/spanel-fastcgi/a/01/f_other
+
+          # --- PR-22: php-pool-security-set input validation rejects injection/bad flags ---
+          sudo install -d -o citestuser -g citestuser -m 0755 /home/citestuser/site.example.com
+          if helper php-pool-security-set 8.3 citestuser /home/citestuser/site.example.com 1 'exec;id' >/dev/null 2>&1; then
+            echo "FAIL: php-pool-security-set accepted injected disable_functions" >&2
+            exit 1
+          fi
+          if helper php-pool-security-set 8.3 citestuser /home/citestuser/site.example.com 2 '__default__' >/dev/null 2>&1; then
+            echo "FAIL: php-pool-security-set accepted invalid open_basedir flag" >&2
+            exit 1
+          fi
+          echo "LIVE PG/REDIS/FASTCGI/HELPER.D SECURITY INTEGRATION PASSED!"
 
   large-deletion-guard:
     name: Large deletion guard

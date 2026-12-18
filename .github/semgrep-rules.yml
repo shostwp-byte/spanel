@@ -1,0 +1,57 @@
+rules:
+  - id: spanel-no-paramiko-autoadd-policy
+    patterns:
+      - pattern: paramiko.AutoAddPolicy(...)
+    message: >-
+      Never use paramiko.AutoAddPolicy(); pin SHA-256 host keys explicitly via
+      _PinnedHostKeyPolicy or RejectPolicy (Round 25 P3 #14).
+    languages: [python]
+    severity: ERROR
+
+  - id: spanel-no-subprocess-shell-true
+    pattern-either:
+      - pattern: subprocess.run(..., shell=True, ...)
+      - pattern: subprocess.Popen(..., shell=True, ...)
+      - pattern: subprocess.call(..., shell=True, ...)
+      - pattern: subprocess.check_call(..., shell=True, ...)
+      - pattern: subprocess.check_output(..., shell=True, ...)
+    message: >-
+      Never invoke subprocess with shell=True in backend/app; pass an explicit
+      argv list to avoid shell injection.
+    languages: [python]
+    severity: ERROR
+
+  - id: spanel-no-eval-exec
+    pattern-either:
+      - pattern: eval(...)
+      - pattern: exec(...)
+    message: >-
+      Raw eval()/exec() is forbidden in backend/app.
+    languages: [python]
+    severity: ERROR
+
+  - id: spanel-no-unsafe-yaml-load
+    patterns:
+      - pattern: yaml.load($DATA)
+    message: >-
+      Use yaml.safe_load() instead of yaml.load() without an explicit SafeLoader.
+    languages: [python]
+    severity: ERROR
+
+  - id: spanel-no-pickle-deserialization
+    pattern-either:
+      - pattern: pickle.load(...)
+      - pattern: pickle.loads(...)
+    message: >-
+      pickle deserialization is forbidden in backend/app; use JSON or explicit schemas.
+    languages: [python]
+    severity: ERROR
+
+  - id: spanel-no-os-system
+    pattern-either:
+      - pattern: os.system(...)
+      - pattern: os.popen(...)
+    message: >-
+      os.system()/os.popen() is forbidden in backend/app; use subprocess with an argv list.
+    languages: [python]
+    severity: ERROR
