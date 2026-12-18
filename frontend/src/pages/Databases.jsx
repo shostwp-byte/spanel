@@ -7,6 +7,7 @@ import { t } from '../i18n.js';
 import { NoAutofillInput } from '../components/NoAutofillInput.jsx';
 import { confirmDialog } from '../components/ui/ConfirmDialog.jsx';
 import { Modal } from '../components/ui/Modal.jsx';
+import { PgRedisSection } from '../components/PgRedisSection.jsx';
 
 export function DatabasesPage({ request, API, navigateToPage, refreshAll }) {
   const {
@@ -306,6 +307,7 @@ export function DatabasesPage({ request, API, navigateToPage, refreshAll }) {
         </div>})}
       </div>
       <p className="hint">{t('Click phpMyAdmin to sign in directly. Token expires after 60s.')}</p>
+      <PgRedisSection request={request} setNotice={setNotice} copyText={copyText} />
       <Modal
         open={Boolean(pwModalDb)}
         onClose={() => setPwModalDb(null)}

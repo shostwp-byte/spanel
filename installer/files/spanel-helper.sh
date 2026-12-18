@@ -27,7 +27,7 @@ cd /
 PYTHONSAFEPATH=1
 export PYTHONSAFEPATH
 
-ALLOWED_SERVICES=(nginx mariadb redis-server fail2ban clamav-daemon exim4 dovecot rspamd pdns maldet docker php5.6-fpm php7.4-fpm php8.0-fpm php8.1-fpm php8.2-fpm php8.3-fpm php8.4-fpm php8.5-fpm spanel-api)
+ALLOWED_SERVICES=(nginx mariadb postgresql redis-server fail2ban clamav-daemon exim4 dovecot rspamd pdns maldet docker php5.6-fpm php7.4-fpm php8.0-fpm php8.1-fpm php8.2-fpm php8.3-fpm php8.4-fpm php8.5-fpm spanel-api)
 ALLOWED_ACTIONS=(start stop restart reload status is-active is-enabled)
 HOME_ROOT="/home"
 CGROUP_ROOT="/sys/fs/cgroup"
@@ -90,6 +90,7 @@ HELPER_ALLOWED_MODULES=(
   "30-mail.sh"
   "40-firewall.sh"
   "50-maldet.sh"
+  "60-pg-redis.sh"
 )
 
 resolve_helper_module_dir() {
@@ -10040,6 +10041,26 @@ EOF
         ;;
     esac
     kill -9 "$target_pid"
+    ;;
+
+  pg-db-create)
+    pg_db_create "${1:-}" "${2:-}"
+    ;;
+
+  pg-db-password)
+    pg_db_password "${1:-}"
+    ;;
+
+  pg-db-drop)
+    pg_db_drop "${1:-}" "${2:-}"
+    ;;
+
+  redis-acl-set)
+    redis_acl_set "${1:-}" "${2:-}"
+    ;;
+
+  redis-acl-del)
+    redis_acl_del "${1:-}"
     ;;
 
   *)
