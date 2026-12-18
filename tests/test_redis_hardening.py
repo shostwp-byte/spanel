@@ -89,3 +89,89 @@ def test_laravel_env_never_emits_unauthenticated_redis_and_uses_isolated_config(
         assert "/wordpress-manager/{website_id}/redis-object-cache" in paths
     finally:
         pg_redis.set_state_path_for_tests(None)
+
+
+def test_wordpress_redis_object_cache_endpoint_dry_run_and_wp_config_block(tmp_path, monkeypatch):
+    """V4/V5/V6: Call POST /api/wordpress-manager/{id}/redis-object-cache via TestClient."""
+    from unittest.mock import MagicMock
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from app.api import deps
+    from app.core.database import get_db
+    from app.models.entities import User, Website
+
+    pg_redis.set_state_path_for_tests(tmp_path / "wp_redis.json")
+    monkeypatch.setattr(pg_redis.settings, "command_dry_run", True)
+    monkeypatch.setattr(wordpress_manager.settings, "command_dry_run", True)
+    try:
+        owner = User(username="customer1", email="c1@example.com", hashed_password="x", role="end_user")
+        owner.id = 42
+        site = Website(
+            domain="shop.example.com",
+            root_path="/home/customer1/domains/shop.example.com",
+            document_root="public_html",
+            linux_user="customer1",
+            php_version="8.3",
+            owner_id=42,
+        )
+        site.id = 7
+
+        fake_db = MagicMock()
+
+        def _query(model):
+            q = MagicMock()
+            if model is Website:
+                q.filter.return_value.first.return_value = site
+            elif model is User:
+                q.filter.return_value.first.return_value = owner
+            return q
+
+        fake_db.query.side_effect = _query
+
+        app = FastAPI()
+        app.include_router(wordpress_manager.router, prefix="/api")
+        app.dependency_overrides[get_db] = lambda: fake_db
+        app.dependency_overrides[deps.get_current_user] = lambda: owner
+        client = TestClient(app)
+
+        r_sock = client.post(
+            "/api/wordpress-manager/7/redis-object-cache",
+            json={"enabled": True, "use_unix_socket": True},
+        )
+        assert r_sock.status_code == 200, r_sock.text
+        assert r_sock.json()["mode"] == "unix_socket"
+        assert r_sock.json()["socket_path"] == "/home/customer1/.redis/redis.sock"
+
+        r_acl = client.post(
+            "/api/wordpress-manager/7/redis-object-cache",
+            json={"enabled": True, "use_unix_socket": False},
+        )
+        assert r_acl.status_code == 200, r_acl.text
+        assert r_acl.json()["mode"] == "acl"
+        assert r_acl.json()["prefix"] == "user:customer1:shop.example.com:"
+
+        r_off = client.post(
+            "/api/wordpress-manager/7/redis-object-cache",
+            json={"enabled": False},
+        )
+        assert r_off.status_code == 200, r_off.text
+        assert r_off.json()["enabled"] is False
+
+        # V6: WP Redis config block renders valid PHP constants and strips cleanly
+        sample_wp = "<?php\ndefine('DB_NAME', 'wp');\n/* That's all, stop editing! */\nrequire_once ABSPATH . 'wp-settings.php';\n"
+        block = wordpress_manager._render_wp_redis_block(
+            {
+                "WP_REDIS_SCHEME": "tcp",
+                "WP_REDIS_PORT": 6379,
+                "WP_REDIS_PASSWORD": ["customer1", "SafePass123456"],
+                "WP_CACHE": True,
+            }
+        )
+        merged = wordpress_manager._apply_wp_redis_block(sample_wp, block)
+        assert "define('WP_REDIS_PASSWORD', ['customer1', 'SafePass123456'])" in merged
+        assert merged.index("BEGIN SPANEL REDIS") < merged.index("That's all, stop editing")
+        stripped = wordpress_manager._strip_wp_redis_block(merged)
+        assert "WP_REDIS_PASSWORD" not in stripped
+    finally:
+        pg_redis.set_state_path_for_tests(None)

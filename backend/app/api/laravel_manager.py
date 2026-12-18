@@ -2460,13 +2460,19 @@ def install_laravel_instance(
         try:
             from app.services import pg_redis as pg_redis_svc
 
+            site_owner = db.query(User).filter(User.id == site.owner_id).first()
+            redis_owner_username = site_owner.username if site_owner else linux_user
             isolated_redis = pg_redis_svc.resolve_app_redis_config(
                 owner_id=site.owner_id,
-                owner_username=current_user.username,
+                owner_username=redis_owner_username,
                 linux_user=linux_user,
             )
-        except Exception:
-            isolated_redis = None
+        except Exception as exc:
+            _rollback_failed_install(purge_files=True)
+            raise HTTPException(
+                status_code=500,
+                detail=f"Failed to provision isolated Redis for Laravel: {exc}",
+            ) from exc
     env_content = _render_default_env(
         app_name=payload.app_name or site.domain,
         app_url=app_url,

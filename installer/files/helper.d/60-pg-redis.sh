@@ -1,4 +1,5 @@
-# PR-14: PostgreSQL database & Per-User Redis ACL privileged helper functions.
+# shellcheck shell=bash
+# PR-14 / Round 25 Hardening: PostgreSQL database & Per-User Redis ACL/Socket helper functions.
 # Sourced by spanel-helper.sh from /usr/local/lib/spanel-helper.d/60-pg-redis.sh.
 
 _pg_valid_ident() {
@@ -6,9 +7,35 @@ _pg_valid_ident() {
   [[ "$val" =~ ^[a-z][a-z0-9_]{1,62}$ ]]
 }
 
+_pg_valid_password() {
+  local val="${1:-}"
+  [[ "${#val}" -ge 12 && "${#val}" -le 128 ]] || return 1
+  # Disallow $, \, ', ", whitespace, control characters and semicolons to prevent
+  # SQL/meta-command/shell injection and redis-cli tokenizer ambiguity.
+  local re='^[A-Za-z0-9._~!@#%^&*()+=-]+$'
+  [[ "$val" =~ $re ]]
+}
+
 _redis_valid_user() {
   local val="${1:-}"
   [[ "$val" =~ ^[a-z][a-z0-9_-]{1,48}$ ]]
+}
+
+_redis_is_reserved_linux_user() {
+  case "${1:-}" in
+    root|daemon|bin|sys|sync|games|man|lp|mail|news|uucp|proxy|www-data|backup|list|irc|_apt|nobody|systemd-*|messagebus|syslog|sshd|postgres|mysql|mariadb|redis|pdns|dovecot|Debian-exim|spanel|SPanel-webmail)
+      return 0
+      ;;
+  esac
+  return 1
+}
+
+_run_as_postgres_psql() {
+  if command -v runuser >/dev/null 2>&1; then
+    runuser -u postgres -- psql "$@"
+  else
+    su -s /bin/bash postgres -c 'exec psql "$@"' -- _ "$@"
+  fi
 }
 
 _redis_cli_exec() {
@@ -36,24 +63,17 @@ pg_db_create() {
   _pg_valid_ident "$db_user" || deny "invalid postgres user"
   local pw=""
   IFS= read -r pw || true
-  [[ "${#pw}" -ge 12 ]] || deny "postgres password must be at least 12 characters"
+  _pg_valid_password "$pw" || deny "postgres password must be 12-128 safe ASCII characters (no $, \\, quotes, or spaces)"
   command -v psql >/dev/null 2>&1 || deny "postgresql client not installed"
 
-  local esc_pw="${pw//\'/\'\'}"
-  su - postgres -s /bin/bash -c "psql -v ON_ERROR_STOP=1" <<SQL
-DO \$\$
-BEGIN
-  IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = '${db_user}') THEN
-    EXECUTE format('CREATE ROLE %I LOGIN PASSWORD %L NOSUPERUSER NOCREATEDB NOCREATEROLE', '${db_user}', '${esc_pw}');
-  ELSE
-    EXECUTE format('ALTER ROLE %I WITH LOGIN PASSWORD %L', '${db_user}', '${esc_pw}');
-  END IF;
-END
-\$\$;
+  # Pass identifiers and password via psql -v variables into a single-quoted heredoc
+  # (zero shell expansion, zero DO $$ dollar-quoting, CREATE ROLE fails atomically if role exists).
+  _run_as_postgres_psql -X -v ON_ERROR_STOP=1 -v "u=${db_user}" -v "d=${db_name}" -v "pw=${pw}" <<'SQL'
+SELECT format('CREATE ROLE %I LOGIN PASSWORD %L NOSUPERUSER NOCREATEDB NOCREATEROLE', :'u', :'pw') \gexec
+SELECT format('CREATE DATABASE %I OWNER %I', :'d', :'u') \gexec
+SELECT format('REVOKE ALL ON DATABASE %I FROM PUBLIC', :'d') \gexec
+SELECT format('GRANT ALL PRIVILEGES ON DATABASE %I TO %I', :'d', :'u') \gexec
 SQL
-  su - postgres -s /bin/bash -c "psql -v ON_ERROR_STOP=1 -c \"CREATE DATABASE \\\"${db_name}\\\" OWNER \\\"${db_user}\\\";\""
-  su - postgres -s /bin/bash -c "psql -v ON_ERROR_STOP=1 -c \"REVOKE ALL ON DATABASE \\\"${db_name}\\\" FROM PUBLIC;\""
-  su - postgres -s /bin/bash -c "psql -v ON_ERROR_STOP=1 -c \"GRANT ALL PRIVILEGES ON DATABASE \\\"${db_name}\\\" TO \\\"${db_user}\\\";\""
   echo "pg_created=${db_name}"
 }
 
@@ -62,12 +82,11 @@ pg_db_password() {
   _pg_valid_ident "$db_user" || deny "invalid postgres user"
   local pw=""
   IFS= read -r pw || true
-  [[ "${#pw}" -ge 12 ]] || deny "postgres password must be at least 12 characters"
+  _pg_valid_password "$pw" || deny "postgres password must be 12-128 safe ASCII characters (no $, \\, quotes, or spaces)"
   command -v psql >/dev/null 2>&1 || deny "postgresql client not installed"
 
-  local esc_pw="${pw//\'/\'\'}"
-  su - postgres -s /bin/bash -c "psql -v ON_ERROR_STOP=1" <<SQL
-ALTER ROLE "${db_user}" WITH PASSWORD '${esc_pw}';
+  _run_as_postgres_psql -X -v ON_ERROR_STOP=1 -v "u=${db_user}" -v "pw=${pw}" <<'SQL'
+SELECT format('ALTER ROLE %I WITH PASSWORD %L', :'u', :'pw') \gexec
 SQL
   echo "pg_password_updated=${db_user}"
 }
@@ -79,10 +98,10 @@ pg_db_drop() {
   _pg_valid_ident "$db_user" || deny "invalid postgres user"
   command -v psql >/dev/null 2>&1 || deny "postgresql client not installed"
 
-  su - postgres -s /bin/bash -c "psql -v ON_ERROR_STOP=0" <<SQL
-SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = '${db_name}' AND pid <> pg_backend_pid();
-DROP DATABASE IF EXISTS "${db_name}";
-DROP ROLE IF EXISTS "${db_user}";
+  _run_as_postgres_psql -X -v ON_ERROR_STOP=0 -v "u=${db_user}" -v "d=${db_name}" <<'SQL'
+SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = :'d' AND pid <> pg_backend_pid();
+SELECT format('DROP DATABASE IF EXISTS %I', :'d') \gexec
+SELECT format('DROP ROLE IF EXISTS %I', :'u') \gexec
 SQL
   echo "pg_dropped=${db_name}"
 }
@@ -94,10 +113,18 @@ redis_acl_set() {
   [[ "$key_prefix" == "user:${username}:*" ]] || deny "redis key prefix must match user:<username>:*"
   local pw=""
   IFS= read -r pw || true
-  [[ "${#pw}" -ge 12 ]] || deny "redis password must be at least 12 characters"
+  _pg_valid_password "$pw" || deny "redis password must be 12-128 safe ASCII characters (no $, \\, quotes, or spaces)"
   command -v redis-cli >/dev/null 2>&1 || deny "redis-cli not installed"
 
-  _redis_cli_exec ACL SETUSER "$username" reset on ">${pw}" "~${key_prefix}" "+@all" "-@dangerous" "-@admin" "-@blocking" >/dev/null
+  # Feed ACL SETUSER via stdin so the password never appears in /proc/*/cmdline.
+  # Block -scan and -randomkey in addition to -@dangerous -@admin -@blocking so tenants
+  # cannot enumerate other users' key names on the shared system Redis instance.
+  local acl_out=""
+  acl_out="$(
+    printf 'ACL SETUSER %s reset on >%s ~%s +@all -@dangerous -@admin -@blocking -scan -randomkey\n' \
+      "$username" "$pw" "$key_prefix" | _redis_cli_exec
+  )" || deny "failed to execute redis-cli ACL SETUSER"
+  [[ "$acl_out" == "OK" ]] || deny "redis ACL SETUSER failed: ${acl_out}"
   _redis_cli_exec ACL SAVE >/dev/null || true
   echo "redis_acl_set=${username}"
 }
@@ -116,17 +143,50 @@ redis_socket_enable() {
   local linux_user="${1:-}"
   local memory_mb="${2:-128}"
   _redis_valid_user "$linux_user" || deny "invalid linux user for redis socket"
+  _redis_is_reserved_linux_user "$linux_user" && deny "refusing redis socket for system user: $linux_user"
   [[ "$memory_mb" =~ ^[0-9]+$ ]] || deny "invalid redis memory_mb"
   (( memory_mb < 32 )) && memory_mb=32
   (( memory_mb > 4096 )) && memory_mb=4096
   id "$linux_user" >/dev/null 2>&1 || deny "linux user does not exist: $linux_user"
+  local uid
+  uid="$(id -u "$linux_user")"
+  (( uid >= 1000 )) || deny "refusing redis socket for low-UID user: $linux_user ($uid)"
   command -v redis-server >/dev/null 2>&1 || deny "redis-server not installed"
 
-  local rdir="/home/${linux_user}/.redis"
+  local home_dir="/home/${linux_user}"
+  [[ ! -L "$home_dir" && -d "$home_dir" ]] || deny "invalid home directory for redis socket: $home_dir"
+
+  local rdir="${home_dir}/.redis"
   local sock="${rdir}/redis.sock"
-  local conf="${rdir}/redis.conf"
-  install -d -o "$linux_user" -g "$linux_user" -m 0700 "$rdir"
-  cat > "$conf" <<CONF
+  local legacy_conf="${rdir}/redis.conf"
+
+  # Reject symlinks anywhere in the user's .redis directory before and after creation.
+  [[ ! -L "$rdir" ]] || deny "refusing symlink at $rdir"
+  [[ ! -L "$legacy_conf" ]] || deny "refusing symlink at $legacy_conf"
+  [[ ! -L "$sock" ]] || deny "refusing symlink at $sock"
+
+  # Create ~/.redis as the unprivileged user (never mkdir/chown inside /home as root).
+  if command -v runuser >/dev/null 2>&1; then
+    runuser -u "$linux_user" -- mkdir -p -m 0700 "$rdir"
+  else
+    su -s /bin/bash "$linux_user" -c 'mkdir -p -m 0700 "$1"' -- _ "$rdir"
+  fi
+  [[ ! -L "$rdir" && -d "$rdir" ]] || deny "refusing non-directory or symlink at $rdir"
+  [[ ! -L "$legacy_conf" ]] || deny "refusing symlink at $legacy_conf"
+  [[ ! -L "$sock" ]] || deny "refusing symlink at $sock"
+  local rdir_uid
+  rdir_uid="$(stat -c '%u' "$rdir")"
+  [[ "$rdir_uid" == "$uid" ]] || deny "unexpected owner on $rdir"
+
+  # Store Redis config OUTSIDE the user's home directory (root-owned, group-readable 0640)
+  # so the user can never plant a symlink or tamper with Redis directives.
+  local conf_dir="/etc/spanel/redis"
+  local conf="${conf_dir}/${linux_user}.conf"
+  install -d -o root -g root -m 0755 "$conf_dir"
+  [[ ! -L "$conf" ]] || deny "refusing symlink at $conf"
+  local tmp_conf
+  tmp_conf="$(mktemp "${conf_dir}/.${linux_user}.conf.XXXXXX")"
+  cat > "$tmp_conf" <<CONF
 port 0
 unixsocket ${sock}
 unixsocketperm 700
@@ -142,11 +202,10 @@ rename-command CONFIG ""
 rename-command DEBUG ""
 rename-command SHUTDOWN ""
 CONF
-  chown "${linux_user}:${linux_user}" "$conf"
-  chmod 0600 "$conf"
+  chown "root:${linux_user}" "$tmp_conf"
+  chmod 0640 "$tmp_conf"
+  mv -f "$tmp_conf" "$conf"
 
-  local uid
-  uid="$(id -u "$linux_user")"
   local dropin_dir="/etc/systemd/system/spanel-redis@${linux_user}.service.d"
   install -d -m 0755 "$dropin_dir"
   cat > "${dropin_dir}/limits.conf" <<DROPIN
@@ -163,9 +222,17 @@ DROPIN
 redis_socket_disable() {
   local linux_user="${1:-}"
   _redis_valid_user "$linux_user" || deny "invalid linux user for redis socket"
+  _redis_is_reserved_linux_user "$linux_user" && deny "refusing redis socket disable for system user: $linux_user"
   systemctl disable --now "spanel-redis@${linux_user}.service" 2>/dev/null || true
   rm -rf "/etc/systemd/system/spanel-redis@${linux_user}.service.d"
-  rm -f "/home/${linux_user}/.redis/redis.sock"
+  rm -f "/etc/spanel/redis/${linux_user}.conf"
+  local rdir="/home/${linux_user}/.redis"
+  local sock="${rdir}/redis.sock"
+  if [[ ! -L "/home/${linux_user}" && ! -L "$rdir" && -d "$rdir" && ! -L "$sock" && -S "$sock" ]]; then
+    if id "$linux_user" >/dev/null 2>&1 && command -v runuser >/dev/null 2>&1; then
+      runuser -u "$linux_user" -- rm -f "$sock" 2>/dev/null || true
+    fi
+  fi
   systemctl daemon-reload 2>/dev/null || true
   echo "redis_socket_disabled=${linux_user}"
 }

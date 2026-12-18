@@ -1,4 +1,4 @@
-"""PR-14: PostgreSQL & Per-User Redis ACL API endpoints."""
+"""PR-14 / Round 25 Hardening: PostgreSQL & Per-User Redis ACL/Socket API endpoints."""
 
 from typing import Optional
 
@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 from app.api.deps import get_current_user
 from app.core.database import get_db
 from app.core.permissions import is_admin_role
-from app.models.entities import User
+from app.models.entities import DatabaseAccount, User
 from app.services import pg_redis, quota
 from app.services.audit import log_action
 
@@ -23,6 +23,7 @@ class PostgresCreatePayload(BaseModel):
 
 class PasswordRotatePayload(BaseModel):
     password: Optional[str] = Field(default=None, min_length=12, max_length=128)
+    rotate: bool = Field(default=True)
 
 
 class RedisSocketPayload(BaseModel):
@@ -35,9 +36,11 @@ def get_pg_redis_status(current_user: User = Depends(get_current_user)):
     caps = pg_redis.capabilities()
     return {
         **caps,
-        "postgres_databases": pg_redis.list_postgres_databases(current_user.id, is_admin=is_admin),
-        "redis_acl": pg_redis.get_user_redis_acl(current_user.id),
-        "redis_socket": pg_redis.get_user_redis_socket(current_user.id),
+        "postgres_databases": pg_redis.list_postgres_databases(
+            current_user.id, is_admin=is_admin, owner_username=current_user.username
+        ),
+        "redis_acl": pg_redis.get_user_redis_acl(current_user.id, owner_username=current_user.username),
+        "redis_socket": pg_redis.get_user_redis_socket(current_user.id, owner_username=current_user.username),
     }
 
 
@@ -50,6 +53,9 @@ def create_postgres_db(
 ):
     is_admin = is_admin_role(current_user.role)
     limit = -1 if is_admin else quota.effective_limit(current_user, "database_limit")
+    existing_mysql = 0
+    if not is_admin and db is not None:
+        existing_mysql = db.query(DatabaseAccount).filter(DatabaseAccount.owner_id == current_user.id).count()
     try:
         res = pg_redis.create_postgres_database(
             owner_id=current_user.id,
@@ -57,6 +63,7 @@ def create_postgres_db(
             raw_name=payload.name,
             password=payload.password,
             database_limit=limit,
+            existing_mysql_count=existing_mysql,
             is_admin=is_admin,
         )
     except (ValueError, RuntimeError) as exc:
@@ -79,6 +86,7 @@ def rotate_postgres_db_password(
             db_name=db_name,
             owner_id=current_user.id,
             is_admin=is_admin,
+            owner_username=current_user.username,
             password=payload.password,
         )
     except LookupError as exc:
@@ -98,7 +106,12 @@ def delete_postgres_db(
 ):
     is_admin = is_admin_role(current_user.role)
     try:
-        pg_redis.delete_postgres_database(db_name=db_name, owner_id=current_user.id, is_admin=is_admin)
+        pg_redis.delete_postgres_database(
+            db_name=db_name,
+            owner_id=current_user.id,
+            is_admin=is_admin,
+            owner_username=current_user.username,
+        )
     except LookupError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except RuntimeError as exc:
@@ -119,6 +132,7 @@ def provision_redis_acl(
             owner_id=current_user.id,
             owner_username=current_user.username,
             password=payload.password,
+            rotate=payload.rotate,
         )
     except (ValueError, RuntimeError) as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -133,7 +147,7 @@ def revoke_redis_acl(
     current_user: User = Depends(get_current_user),
 ):
     try:
-        revoked = pg_redis.revoke_user_redis_acl(owner_id=current_user.id)
+        revoked = pg_redis.revoke_user_redis_acl(owner_id=current_user.id, owner_username=current_user.username)
     except RuntimeError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     if revoked:
@@ -155,6 +169,7 @@ def enable_redis_socket(
         res = pg_redis.provision_user_redis_socket(
             owner_id=current_user.id,
             linux_user=linux_user,
+            owner_username=current_user.username,
             memory_mb=payload.memory_mb,
         )
     except (ValueError, RuntimeError) as exc:
@@ -170,7 +185,7 @@ def disable_redis_socket(
     current_user: User = Depends(get_current_user),
 ):
     try:
-        disabled = pg_redis.disable_user_redis_socket(owner_id=current_user.id)
+        disabled = pg_redis.disable_user_redis_socket(owner_id=current_user.id, owner_username=current_user.username)
     except RuntimeError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     if disabled:
