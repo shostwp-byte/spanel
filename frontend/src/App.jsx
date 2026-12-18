@@ -351,12 +351,12 @@ function AppContent() {
         flag(
           'warn',
           t('Security'),
-          t('Phát hiện {n} bản vá bảo mật PHP mới ({versions}) chống lỗ hổng RCE / PHP2SHELL.', {
+          t('Detected {n} new PHP security patches ({versions}) protecting against RCE / PHP2SHELL vulnerabilities.', {
             n: sum.php_updates.updates_available_count,
             versions: verList || 'PHP',
           }),
           'updates',
-          t('Cập nhật'),
+          t('Update'),
           ShieldAlert
         );
       }
@@ -365,9 +365,9 @@ function AppContent() {
         flag(
           'info',
           t('Smart Guard'),
-          latestRec?.summary || t('Smart Guard vừa tự động cập nhật bản vá bảo mật PHP an toàn (Zero-Downtime).'),
+          latestRec?.summary || t('Smart Guard just applied safe PHP security patches automatically (Zero-Downtime).'),
           'updates',
-          t('Xem chi tiết'),
+          t('View details'),
           RefreshCw
         );
       }

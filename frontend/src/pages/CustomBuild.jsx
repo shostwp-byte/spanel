@@ -294,11 +294,11 @@ export function CustomBuildPage({ request, isAdmin, loadPhpVersions, loadService
 
   async function handleSmartPhpPatch(branch = null) {
     if (busyRef.current) return;
-    const label = branch ? `PHP ${branch}` : t('tất cả các phiên bản PHP');
+    const label = branch ? `PHP ${branch}` : t('all PHP versions');
     if (
       !(await confirmDialog(
         t(
-          'Thực hiện cập nhật bản vá bảo mật cho {label} thông qua Smart PHP Auto-Patch (Zero-Downtime Reload)?',
+          'Apply security patches for {label} via Smart PHP Auto-Patch (Zero-Downtime Reload)?',
           { label }
         )
       ))
@@ -316,7 +316,7 @@ export function CustomBuildPage({ request, isAdmin, loadPhpVersions, loadService
       if (res) {
         if (res.php_smart_guard) setPhpSmartGuard(res.php_smart_guard);
         appendLog(`Smart PHP Auto-Patch (${branch || 'All'})`, `${res.summary || ''}\n${res.output || ''}`.trim(), 'ok');
-        setNotice(res.summary || t('Đã hoàn tất cập nhật bản vá bảo mật PHP an toàn.'));
+        setNotice(res.summary || t('Safe PHP security patch update completed.'));
         await loadStatus(true);
       }
     });
@@ -793,7 +793,7 @@ export function CustomBuildPage({ request, isAdmin, loadPhpVersions, loadService
                 >
                   {busyKey === 'patch-php-all' ? <RefreshCw size={14} className="spin" /> : <Shield size={14} />}
                   {busyKey === 'patch-php-all'
-                    ? t('Đang vá bảo mật PHP...')
+                    ? t('Patching PHP security...')
                     : t('Smart PHP Auto-Patch')}
                 </button>
                 <button type="button" className="cb-btn secondary" disabled={isBusy} onClick={handleRetunePools}>
@@ -875,7 +875,7 @@ export function CustomBuildPage({ request, isAdmin, loadPhpVersions, loadService
                                 onClick={() => handleSmartPhpPatch(p.version)}
                               >
                                 {isPatchingThis ? <RefreshCw size={13} className="spin" /> : <Shield size={13} />}
-                                {isPatchingThis ? t('Đang vá...') : t('Vá lỗi ({v})', { v: p.latest_full_version })}
+                                {isPatchingThis ? t('Patching...') : t('Patch ({v})', { v: p.latest_full_version })}
                               </button>
                             )}
                             <button
