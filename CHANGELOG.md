@@ -4,6 +4,28 @@ Mọi thay đổi, bản vá bảo mật, tối ưu hiệu năng và tính năng
 
 ---
 
+## [v1.2.0] — 2026-12-18
+
+Bản phát hành hoàn tất toàn bộ **Giai đoạn 2 (Tái cấu trúc Hệ thống, Kiến trúc Helper Module hóa, Hàng đợi tác vụ nền thống nhất & Cổng kiểm thử Playwright E2E CI)** ([PR #58](https://github.com/shostwp-byte/spanel/pull/58) – [PR #62](https://github.com/shostwp-byte/spanel/pull/62)):
+
+### 🧩 Tách Module `spanel-helper.sh` an toàn tuyệt đối ([PR #58](https://github.com/shostwp-byte/spanel/pull/58) & [PR #59](https://github.com/shostwp-byte/spanel/pull/59))
+- **Bộ nạp allowlist bảo mật cao (`HELPER_ALLOWED_MODULES` + `load_helper_modules()`):** Khóa chặt quyền sở hữu `UID 0`, cấm symlink và cấm quyền ghi nhóm/mọi người (`mode & 022 == 0`) trên toàn bộ `/usr/local/lib/spanel-helper.d`, đồng thời cập nhật `installer/install.sh` và `installer/update.sh` nạp hoán đổi nguyên tử (atomic stage & swap) cùng kiểm tra `bash -n` trong CI.
+- **Giảm hơn 4.267 dòng khỏi file đơn khối `spanel-helper.sh` (14.315 → 10.048 dòng):** Tách 4 phân hệ độc lập vào `installer/files/helper.d/`: `20-dns.sh` (DNS), `30-mail.sh` (Mail/Exim/Rspamd/Dovecot), `40-firewall.sh` (Firewall/iptables/CSF), và `50-maldet.sh` (Malware Scanner), giữ 100% tương thích hành vi và toàn bộ bộ test hồi quy.
+
+### 🏗️ Tái cấu trúc App Managers (`WordPress` · `Laravel` · `Node.js`, [PR #60](https://github.com/shostwp-byte/spanel/pull/60))
+- **Backend Schemas:** Tách 26 Pydantic schema khỏi 3 file API lớn sang `backend/app/schemas/{wordpress_manager,laravel_manager,nodejs_manager}.py` (re-export đầy đủ để đảm bảo tương thích ngược 100%).
+- **Frontend Helpers:** Tách toàn bộ preset & helper sang `frontend/src/pages/managers/{wpHelpers.js,laravelHelpers.jsx,nodejsHelpers.jsx}` kèm bộ unit test `managerHelpers.test.js`.
+
+### ⚡ Hàng đợi Tác vụ chạy nền thống nhất & Live Task Drawer ([PR #61](https://github.com/shostwp-byte/spanel/pull/61))
+- **Unified Job Queue (`backend/app/services/job_queue.py` + `backend/app/api/jobs.py`):** Hỗ trợ lưu trạng thái trên Redis có fallback tự động sang bộ nhớ trong, `ThreadPoolExecutor(max_workers=4)`, cập nhật tiến độ & log theo thời gian thực (`JobReporter`), kèm kiểm soát truy cập RBAC chặt chẽ theo chủ sở hữu / quản trị viên qua 3 endpoint `GET /api/jobs`, `GET /api/jobs/{job_id}`, `DELETE /api/jobs/{job_id}`.
+- **Live Task Drawer (`TaskDrawer.jsx` + `TopHeader.jsx`):** Nút **Tác vụ chạy nền** kèm huy hiệu số lượng đang chạy trên thanh tiêu đề, ngăn trượt hiển thị thanh tiến độ, trạng thái, log chi tiết và cơ chế polling thông minh (chỉ chạy khi mở drawer hoặc có tác vụ đang hoạt động).
+
+### ✅ Cổng kiểm thử Frontend Quality Gate & Playwright E2E trên CI ([PR #62](https://github.com/shostwp-byte/spanel/pull/62))
+- **Vitest 11 file / 44 tests:** Mở rộng kiểm thử cho `helpers.js`, `uiGuards.js`, `TopHeader`, `navMeta.js`, `TaskDrawer`, `SiteWorkspace`, UI Kit, và các chốt chặn CSS/Native Dialog.
+- **Playwright E2E & Responsive Smoke (`frontend/e2e/smoke.mjs` + job `frontend-e2e` trong CI):** Tự động chạy Chromium headless kiểm tra toàn bộ luồng Đăng nhập, Tổng quan, Tên miền, Site Workspace, SSL, SFTP, Live Task Drawer và Dark Mode trên 3 kích thước màn hình (`1440×900`, `768×1024`, `390×844`) đảm bảo 0 lỗi console, 0 exception và 0 tràn ngang (`scrollWidth <= clientWidth`).
+
+---
+
 ## [v1.1.0] — 2026-12-18
 
 Bản phát hành hoàn tất toàn bộ **Giai đoạn 1 (Chuẩn hóa UX/UI & Kiến trúc Frontend)** ([PR #52](https://github.com/shostwp-byte/spanel/pull/52) – [PR #56](https://github.com/shostwp-byte/spanel/pull/56)) cùng mở rộng **PHP Settings tùy chỉnh toàn diện** ([PR #51](https://github.com/shostwp-byte/spanel/pull/51)):
