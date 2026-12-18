@@ -13,6 +13,7 @@ import logging
 import threading
 import uuid
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from typing import Any, Callable, Optional
 
@@ -296,3 +297,109 @@ def dismiss_job(job_id: str, user_id: int, is_admin: bool) -> str:
         except Exception:  # noqa: BLE001
             pass
     return "deleted"
+
+
+def sync_external_job(
+    *,
+    job_id: str,
+    kind: str,
+    title: str,
+    owner_id: int,
+    owner_username: str = "",
+    status: str = "queued",
+    progress: int = 0,
+    message: str = "",
+    error: str = "",
+    log_line: Optional[str] = None,
+) -> dict[str, Any]:
+    """Upsert/mirror an existing subsystem job (e.g. backup/malware) into the unified Task Drawer."""
+    norm_status = {
+        "done": "succeeded",
+        "completed": "succeeded",
+        "error": "failed",
+    }.get(str(status or "queued").lower(), str(status or "queued").lower())
+    if norm_status not in ("queued", "running", "succeeded", "failed"):
+        norm_status = "running"
+
+    now = _now_iso()
+    existing = _load_job_raw(job_id)
+    if existing is None:
+        existing = {
+            "id": str(job_id),
+            "kind": str(kind),
+            "title": str(title)[:200],
+            "status": norm_status,
+            "progress": max(0, min(100, int(progress))),
+            "message": str(message)[:500],
+            "logs": [],
+            "error": str(error)[:1000],
+            "owner_id": int(owner_id),
+            "owner_username": str(owner_username or ""),
+            "created_at": now,
+            "updated_at": now,
+            "started_at": now if norm_status == "running" else None,
+            "finished_at": now if norm_status in TERMINAL_STATUSES else None,
+        }
+    else:
+        existing["status"] = norm_status
+        existing["progress"] = 100 if norm_status == "succeeded" else max(0, min(100, int(progress)))
+        if message:
+            existing["message"] = str(message)[:500]
+        if error:
+            existing["error"] = str(error)[:1000]
+        existing["updated_at"] = now
+        if norm_status == "running" and not existing.get("started_at"):
+            existing["started_at"] = now
+        if norm_status in TERMINAL_STATUSES:
+            existing["finished_at"] = now
+    if log_line:
+        logs = list(existing.get("logs") or [])
+        logs.append(str(log_line)[:500])
+        existing["logs"] = logs[-MAX_LOG_LINES:]
+    _save_job(existing)
+    return existing
+
+
+@contextmanager
+def track_job(
+    kind: str,
+    title: str,
+    *,
+    owner_id: int,
+    owner_username: str = "",
+    start_message: str = "Running...",
+    success_message: str = "Completed",
+):
+    """Context manager recording a synchronous long operation live in the unified Task Drawer."""
+    job = create_job(kind=kind, title=title, owner_id=owner_id, owner_username=owner_username, message=start_message)
+    job_id = job["id"]
+    now = _now_iso()
+    cur = _load_job_raw(job_id) or job
+    cur["status"] = "running"
+    cur["progress"] = 15
+    cur["started_at"] = now
+    cur["updated_at"] = now
+    _save_job(cur)
+    reporter = JobReporter(job_id)
+    try:
+        yield reporter
+    except Exception as exc:  # noqa: BLE001
+        failed = _load_job_raw(job_id) or cur
+        failed["status"] = "failed"
+        failed["error"] = str(getattr(exc, "detail", exc))[:1000]
+        failed["message"] = failed["error"][:500] or "Task failed"
+        fin = _now_iso()
+        failed["updated_at"] = fin
+        failed["finished_at"] = fin
+        _save_job(failed)
+        raise
+    else:
+        done = _load_job_raw(job_id) or cur
+        done["status"] = "succeeded"
+        done["progress"] = 100
+        if not done.get("message") or done.get("message") == start_message:
+            done["message"] = success_message
+        fin = _now_iso()
+        done["updated_at"] = fin
+        done["finished_at"] = fin
+        _save_job(done)

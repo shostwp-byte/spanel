@@ -1910,50 +1910,55 @@ def enable_ssl(website_id: int, db: Session = Depends(get_db), current_user: Use
     _block_if_source(db, website)
     previous_manual_paths = (website.ssl_cert_path, website.ssl_key_path, website.ssl_ca_path)
     previous_snapshot = ssl.snapshot_manual_ssl_domain(website.domain)
-    if getattr(website, "ssl_mode", "none") == "manual":
-        try:
-            _rewrite_website_vhost(
-                website,
-                preserve_existing_ssl=False,
-                include_ssl=False,
-            )
-        except (RuntimeError, ValueError) as exc:
-            raise HTTPException(status_code=400, detail=f"Cannot prepare Nginx config for Let's Encrypt: {exc}") from exc
-    result = ssl.issue_ssl(website.domain, _ssl_domains(website))
-    if result.returncode != 0:
+    from app.services import job_queue
+
+    with job_queue.track_job(
+        "ssl",
+        f"Issue SSL {website.domain}",
+        owner_id=current_user.id,
+        owner_username=current_user.username,
+        start_message=f"Requesting Let's Encrypt certificate for {website.domain}...",
+        success_message=f"SSL issued for {website.domain}",
+    ) as reporter:
         if getattr(website, "ssl_mode", "none") == "manual":
-            ssl.restore_manual_ssl(previous_snapshot)
+            try:
+                _rewrite_website_vhost(
+                    website,
+                    preserve_existing_ssl=False,
+                    include_ssl=False,
+                )
+            except (RuntimeError, ValueError) as exc:
+                raise HTTPException(status_code=400, detail=f"Cannot prepare Nginx config for Let's Encrypt: {exc}") from exc
+        reporter.update(45, "Running Certbot challenge...")
+        result = ssl.issue_ssl(website.domain, _ssl_domains(website))
+        if result.returncode != 0:
+            if getattr(website, "ssl_mode", "none") == "manual":
+                ssl.restore_manual_ssl(previous_snapshot)
+                try:
+                    _rewrite_website_vhost(website)
+                except (RuntimeError, ValueError):
+                    pass
+            raise HTTPException(status_code=500, detail=_command_error(result))
+        reporter.update(85, "Applying SSL certificate and reloading Nginx...")
+        website.ssl_enabled = True
+        website.ssl_mode = "letsencrypt"
+        website.ssl_updated_at = datetime.utcnow()
+        website.ssl_cert_path = None
+        website.ssl_key_path = None
+        website.ssl_ca_path = None
+        website.ssl_source_domain = None
+        ssl.remove_manual_ssl_files(*previous_manual_paths)
+        if _redirect_domains(website):
             try:
                 _rewrite_website_vhost(website)
             except (RuntimeError, ValueError):
                 pass
-        raise HTTPException(status_code=500, detail=_command_error(result))
-    website.ssl_enabled = True
-    website.ssl_mode = "letsencrypt"
-    website.ssl_updated_at = datetime.utcnow()
-    website.ssl_cert_path = None
-    website.ssl_key_path = None
-    website.ssl_ca_path = None
-    website.ssl_source_domain = None
-    ssl.remove_manual_ssl_files(*previous_manual_paths)
-    if _redirect_domains(website):
-        # A redirect-domain alias has no server block of its own until this
-        # runs (see nginx._append_certbot_redirect_vhosts) - it only gets one
-        # here, reusing the certificate file this site now has, never from
-        # certbot's own nginx plugin (that only ever touches "$domain" for
-        # exactly this reason: it has no way to create a new, correctly
-        # confined block for an alias, and falls back to cloning whatever
-        # server block it finds first).
-        try:
-            _rewrite_website_vhost(website)
-        except (RuntimeError, ValueError):
-            pass
-    _sync_alias_ssl_flags(website)
-    _resync_shared_dependents(db, website.domain)
-    db.commit()
-    db.refresh(website)
-    log_action(db, current_user.id, "enable_ssl", website.domain)
-    return website
+        _sync_alias_ssl_flags(website)
+        _resync_shared_dependents(db, website.domain)
+        db.commit()
+        db.refresh(website)
+        log_action(db, current_user.id, "enable_ssl", website.domain)
+        return website
 
 
 @router.post("/{website_id}/ssl/manual", response_model=WebsiteOut)

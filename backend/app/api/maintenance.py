@@ -252,11 +252,35 @@ def _public_backup_job(job: dict) -> dict:
 
 
 def _set_backup_job(job_id: str, **updates) -> None:
+    snap = None
     with _backup_jobs_lock:
         job = _backup_jobs.get(job_id)
         if not job:
             return
         job.update(updates)
+        snap = dict(job)
+    if snap:
+        try:
+            from app.services import alert_webhooks, job_queue
+
+            st = str(snap.get("status") or "running")
+            pct = 100 if st in {"done", "succeeded"} else (55 if st == "running" else 10)
+            job_queue.sync_external_job(
+                job_id=f"bkp-{job_id}",
+                kind=str(snap.get("kind") or "backup"),
+                title=str(snap.get("target") or snap.get("message") or snap.get("kind") or "Backup"),
+                owner_id=int(snap.get("request_user_id") or 0),
+                status=st,
+                progress=pct,
+                message=str(snap.get("message") or ""),
+                error=str(snap.get("error") or ""),
+                log_line=str(snap.get("error") or snap.get("message") or "") or None,
+            )
+            if st == "failed":
+                label = str(snap.get("target") or snap.get("backup_file") or snap.get("kind") or "backup")
+                alert_webhooks.evaluate_proactive_thresholds(backup_failed_label=label)
+        except Exception:  # noqa: BLE001 - mirroring must never break backup worker
+            pass
 
 
 def _remember_backup_job(job: dict) -> dict:
@@ -308,6 +332,21 @@ def _queue_backup_job(current_user: User, kind: str, message: str, **extra) -> d
         "finished_at": "",
         **extra,
     }
+    try:
+        from app.services import job_queue
+
+        job_queue.sync_external_job(
+            job_id=f"bkp-{job['job_id']}",
+            kind=kind,
+            title=str(job.get("target") or message or kind),
+            owner_id=current_user.id,
+            owner_username=current_user.username,
+            status="queued",
+            progress=5,
+            message=message,
+        )
+    except Exception:  # noqa: BLE001
+        pass
     return _remember_backup_job(job)
 
 
@@ -791,24 +830,35 @@ def get_backup_job(job_id: str, current_user: User = Depends(get_current_user)):
 
 @router.post("/restore")
 def restore_backup(payload: RestoreBackup, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
+    from app.services import job_queue
+
     website = get_owned_website(db, current_user, payload.website_id)
     mode = getattr(payload, "restore_mode", "full") or "full"
-    try:
-        path = backup.restore_backup(
-            website,
-            payload.backup_file,
-            db=db,
-            restore_mode=mode,
-            passphrase=payload.passphrase,
-        )
-    except (FileNotFoundError, ValueError) as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-    if website.linux_user and mode in {"full", "files_only"}:
-        runtime_php_version = website.php_version if (website.app_type or "wordpress") in {"wordpress", "php"} else None
-        site_users.ensure_site_runtime(website.domain, website.root_path, runtime_php_version, website.linux_user)
-        wordpress.fix_permissions(website.root_path, website.linux_user)
-    log_action(db, current_user.id, "restore", website.domain, f"{payload.backup_file} ({mode})")
-    return {"restored_to": path, "restore_mode": mode}
+    with job_queue.track_job(
+        "restore",
+        f"Restore {website.domain}",
+        owner_id=current_user.id,
+        owner_username=current_user.username,
+        start_message=f"Restoring {payload.backup_file} ({mode})...",
+        success_message=f"Restored {website.domain}",
+    ) as reporter:
+        try:
+            path = backup.restore_backup(
+                website,
+                payload.backup_file,
+                db=db,
+                restore_mode=mode,
+                passphrase=payload.passphrase,
+            )
+        except (FileNotFoundError, ValueError) as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        reporter.update(75, "Synchronizing runtime permissions...")
+        if website.linux_user and mode in {"full", "files_only"}:
+            runtime_php_version = website.php_version if (website.app_type or "wordpress") in {"wordpress", "php"} else None
+            site_users.ensure_site_runtime(website.domain, website.root_path, runtime_php_version, website.linux_user)
+            wordpress.fix_permissions(website.root_path, website.linux_user)
+        log_action(db, current_user.id, "restore", website.domain, f"{payload.backup_file} ({mode})")
+        return {"restored_to": path, "restore_mode": mode}
 
 
 @router.get("/backups/{website_id}")
@@ -1594,14 +1644,24 @@ def get_php_versions(current_user: User = Depends(get_current_user)):
 
 @router.post("/php-versions/{php_version}/install")
 def install_php_version(php_version: str, current_user: User = Depends(get_current_user)):
+    from app.services import job_queue
+
     ensure_role(current_user.role, Role.admin)
-    try:
-        result = php.install_php(php_version)
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-    except RuntimeError as exc:
-        raise HTTPException(status_code=500, detail=str(exc)) from exc
-    return result
+    with job_queue.track_job(
+        "php",
+        f"Install PHP {php_version}",
+        owner_id=current_user.id,
+        owner_username=current_user.username,
+        start_message=f"Installing PHP {php_version} packages and FPM pool...",
+        success_message=f"PHP {php_version} installed",
+    ):
+        try:
+            result = php.install_php(php_version)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except RuntimeError as exc:
+            raise HTTPException(status_code=500, detail=str(exc)) from exc
+        return result
 
 
 @router.post("/php-versions/{php_version}/uninstall")
