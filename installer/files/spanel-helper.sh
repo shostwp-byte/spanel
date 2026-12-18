@@ -10063,6 +10063,14 @@ EOF
     redis_acl_del "${1:-}"
     ;;
 
+  redis-socket-enable)
+    redis_socket_enable "${1:-}" "${2:-128}"
+    ;;
+
+  redis-socket-disable)
+    redis_socket_disable "${1:-}"
+    ;;
+
   *)
     deny "unknown command: $cmd"
     ;;

@@ -276,6 +276,49 @@ install_base_packages() {
   systemctl enable --now ssh 2>/dev/null || systemctl enable --now sshd 2>/dev/null || true
 }
 
+harden_system_redis() {
+  command -v redis-server >/dev/null 2>&1 || return 0
+  install -d -m 0750 -o root -g spanel /etc/spanel
+  local pass_file="/etc/spanel/redis.pass"
+  if [[ ! -s "$pass_file" ]]; then
+    openssl rand -hex 24 > "$pass_file"
+  fi
+  chown root:spanel "$pass_file"
+  chmod 0640 "$pass_file"
+  local rpass
+  rpass="$(tr -d '\r\n' < "$pass_file")"
+
+  local acl_file="/etc/redis/users.acl"
+  local tmp_acl
+  tmp_acl="$(mktemp)"
+  {
+    echo "user default off"
+    echo "user spanel_panel on >${rpass} ~* &* +@all"
+    if [[ -f "$acl_file" ]]; then
+      grep -Ev '^user (default|spanel_panel)[[:space:]]' "$acl_file" || true
+    fi
+  } > "$tmp_acl"
+  install -o redis -g redis -m 0640 "$tmp_acl" "$acl_file"
+  rm -f "$tmp_acl"
+
+  local rconf="/etc/redis/redis.conf"
+  if [[ -f "$rconf" ]]; then
+    sed -i '/# SPANEL REDIS HARDENING BEGIN/,/# SPANEL REDIS HARDENING END/d' "$rconf"
+    cat >> "$rconf" <<RCONF
+# SPANEL REDIS HARDENING BEGIN
+bind 127.0.0.1 ::1
+protected-mode yes
+aclfile /etc/redis/users.acl
+# SPANEL REDIS HARDENING END
+RCONF
+  fi
+  if [[ -f "${SOURCE_DIR:-$APP_DIR}/installer/files/spanel-redis@.service" ]]; then
+    install -m 0644 "${SOURCE_DIR:-$APP_DIR}/installer/files/spanel-redis@.service" /etc/systemd/system/spanel-redis@.service
+    systemctl daemon-reload || true
+  fi
+  systemctl restart redis-server || true
+}
+
 install_nodejs() {
   curl -fsSL --connect-timeout 10 --max-time 180 "https://deb.nodesource.com/setup_${NODE_MAJOR}.x" | bash -
   apt_get install -y nodejs
@@ -923,12 +966,18 @@ setup_backend() {
 
   ADMIN_PASSWORD="${SPANEL_ADMIN_PASSWORD:-$(openssl rand -base64 24 | tr -d '\n')}"
 
+  harden_system_redis
+  local redis_pass=""
+  [[ -r /etc/spanel/redis.pass ]] && redis_pass="$(tr -d '\r\n' < /etc/spanel/redis.pass)"
+  local redis_url="redis://localhost:6379/0"
+  [[ -n "$redis_pass" ]] && redis_url="redis://spanel_panel:${redis_pass}@127.0.0.1:6379/0"
+
   cat > .env <<ENV
 APP_ENV=production
 SECRET_KEY=$(openssl rand -hex 32)
 COMMAND_DRY_RUN=false
 DATABASE_URL=sqlite:///${APP_DIR}/backend/spanel.db
-REDIS_URL=redis://localhost:6379/0
+REDIS_URL=${redis_url}
 RATE_LIMIT_BACKEND=redis
 ALLOWED_ORIGINS=${PANEL_URL}
 BACKUP_ROOT=${BACKUP_ROOT}

@@ -58,10 +58,11 @@ def _load_state() -> dict[str, Any]:
             return {
                 "postgres_dbs": list(raw.get("postgres_dbs") or []),
                 "redis_acls": dict(raw.get("redis_acls") or {}),
+                "redis_sockets": dict(raw.get("redis_sockets") or {}),
             }
     except (OSError, ValueError):
         pass
-    return {"postgres_dbs": [], "redis_acls": {}}
+    return {"postgres_dbs": [], "redis_acls": {}, "redis_sockets": {}}
 
 
 def _save_state(state: dict[str, Any]) -> None:
@@ -319,3 +320,102 @@ def revoke_user_redis_acl(*, owner_id: int) -> bool:
         state["redis_acls"].pop(str(int(owner_id)), None)
         _save_state(state)
     return True
+
+
+def get_user_redis_socket(owner_id: int) -> Optional[dict[str, Any]]:
+    with _lock:
+        state = _load_state()
+    entry = state["redis_sockets"].get(str(int(owner_id)))
+    return dict(entry) if isinstance(entry, dict) else None
+
+
+def provision_user_redis_socket(
+    *,
+    owner_id: int,
+    linux_user: str,
+    memory_mb: int = 128,
+) -> dict[str, Any]:
+    """Start an isolated Per-User Redis instance on a private Unix Socket inside user-<uid>.slice."""
+    safe_user = normalize_redis_username(linux_user)
+    mem = max(32, min(4096, int(memory_mb or 128)))
+    socket_path = f"/home/{safe_user}/.redis/redis.sock"
+
+    if not settings.command_dry_run:
+        res = shell.privileged(
+            "redis-socket-enable",
+            helper_args=[safe_user, str(mem)],
+            check=False,
+            timeout=30,
+            fallback=["true"],
+        )
+        if res.returncode != 0:
+            raise RuntimeError((res.stderr or res.stdout or "Failed to start per-user Redis socket").strip()[-300:])
+
+    record = {
+        "owner_id": int(owner_id),
+        "linux_user": safe_user,
+        "mode": "unix_socket",
+        "socket_path": socket_path,
+        "memory_mb": mem,
+        "updated_at": datetime.now(timezone.utc).isoformat(),
+    }
+    with _lock:
+        state = _load_state()
+        state["redis_sockets"][str(int(owner_id))] = record
+        _save_state(state)
+    return dict(record)
+
+
+def disable_user_redis_socket(*, owner_id: int) -> bool:
+    with _lock:
+        state = _load_state()
+        entry = state["redis_sockets"].get(str(int(owner_id)))
+    if not entry:
+        return False
+
+    if not settings.command_dry_run:
+        res = shell.privileged(
+            "redis-socket-disable",
+            helper_args=[entry["linux_user"]],
+            check=False,
+            timeout=20,
+            fallback=["true"],
+        )
+        if res.returncode != 0:
+            raise RuntimeError((res.stderr or res.stdout or "Failed to stop per-user Redis socket").strip()[-300:])
+
+    with _lock:
+        state = _load_state()
+        state["redis_sockets"].pop(str(int(owner_id)), None)
+        _save_state(state)
+    return True
+
+
+def resolve_app_redis_config(*, owner_id: int, owner_username: str, linux_user: Optional[str] = None) -> dict[str, Any]:
+    """Return isolated Redis connection details for Laravel / WordPress (Unix Socket preferred, ACL fallback).
+
+    Never returns unauthenticated 127.0.0.1:6379 credentials.
+    """
+    sock = get_user_redis_socket(owner_id)
+    if sock and sock.get("socket_path"):
+        return {
+            "mode": "unix_socket",
+            "scheme": "unix",
+            "path": sock["socket_path"],
+            "host": sock["socket_path"],
+            "port": 0,
+            "username": "",
+            "password": "",
+            "prefix": f"user:{normalize_redis_username(owner_username)}:",
+        }
+    acl = provision_user_redis_acl(owner_id=owner_id, owner_username=owner_username)
+    return {
+        "mode": "acl",
+        "scheme": "tcp",
+        "path": "",
+        "host": acl["host"],
+        "port": acl["port"],
+        "username": acl["redis_username"],
+        "password": acl["password"],
+        "prefix": acl["key_prefix"].rstrip("*"),
+    }

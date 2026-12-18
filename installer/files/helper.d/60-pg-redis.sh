@@ -13,10 +13,16 @@ _redis_valid_user() {
 
 _redis_cli_exec() {
   local pass=""
-  if [[ -r /etc/redis/redis.conf ]]; then
+  local user=""
+  if [[ -r /etc/spanel/redis.pass ]]; then
+    pass="$(tr -d '\r\n' < /etc/spanel/redis.pass)"
+    user="spanel_panel"
+  elif [[ -r /etc/redis/redis.conf ]]; then
     pass="$(awk '/^[[:space:]]*requirepass[[:space:]]+/{print $2; exit}' /etc/redis/redis.conf | tr -d '"' || true)"
   fi
-  if [[ -n "$pass" ]]; then
+  if [[ -n "$pass" && -n "$user" ]]; then
+    REDISCLI_AUTH="$pass" redis-cli --user "$user" "$@"
+  elif [[ -n "$pass" ]]; then
     REDISCLI_AUTH="$pass" redis-cli "$@"
   else
     redis-cli "$@"
@@ -104,4 +110,62 @@ redis_acl_del() {
   _redis_cli_exec ACL DELUSER "$username" >/dev/null
   _redis_cli_exec ACL SAVE >/dev/null || true
   echo "redis_acl_deleted=${username}"
+}
+
+redis_socket_enable() {
+  local linux_user="${1:-}"
+  local memory_mb="${2:-128}"
+  _redis_valid_user "$linux_user" || deny "invalid linux user for redis socket"
+  [[ "$memory_mb" =~ ^[0-9]+$ ]] || deny "invalid redis memory_mb"
+  (( memory_mb < 32 )) && memory_mb=32
+  (( memory_mb > 4096 )) && memory_mb=4096
+  id "$linux_user" >/dev/null 2>&1 || deny "linux user does not exist: $linux_user"
+  command -v redis-server >/dev/null 2>&1 || deny "redis-server not installed"
+
+  local rdir="/home/${linux_user}/.redis"
+  local sock="${rdir}/redis.sock"
+  local conf="${rdir}/redis.conf"
+  install -d -o "$linux_user" -g "$linux_user" -m 0700 "$rdir"
+  cat > "$conf" <<CONF
+port 0
+unixsocket ${sock}
+unixsocketperm 700
+dir ${rdir}
+maxmemory ${memory_mb}mb
+maxmemory-policy allkeys-lru
+save ""
+appendonly no
+daemonize no
+protected-mode yes
+rename-command FLUSHALL ""
+rename-command CONFIG ""
+rename-command DEBUG ""
+rename-command SHUTDOWN ""
+CONF
+  chown "${linux_user}:${linux_user}" "$conf"
+  chmod 0600 "$conf"
+
+  local uid
+  uid="$(id -u "$linux_user")"
+  local dropin_dir="/etc/systemd/system/spanel-redis@${linux_user}.service.d"
+  install -d -m 0755 "$dropin_dir"
+  cat > "${dropin_dir}/limits.conf" <<DROPIN
+[Service]
+Slice=user-${uid}.slice
+MemoryMax=$(( memory_mb + 64 ))M
+MemorySwapMax=0
+DROPIN
+  systemctl daemon-reload
+  systemctl enable --now "spanel-redis@${linux_user}.service"
+  echo "redis_socket=${sock}"
+}
+
+redis_socket_disable() {
+  local linux_user="${1:-}"
+  _redis_valid_user "$linux_user" || deny "invalid linux user for redis socket"
+  systemctl disable --now "spanel-redis@${linux_user}.service" 2>/dev/null || true
+  rm -rf "/etc/systemd/system/spanel-redis@${linux_user}.service.d"
+  rm -f "/home/${linux_user}/.redis/redis.sock"
+  systemctl daemon-reload 2>/dev/null || true
+  echo "redis_socket_disabled=${linux_user}"
 }

@@ -3249,3 +3249,63 @@ def apply_package_set(
     return {
         "message": f"Đã cài đặt bộ gói '{chosen['name']}' cho {applied} website WordPress!",
     }
+
+
+class WpRedisTogglePayload(BaseModel):
+    enabled: bool = True
+    use_unix_socket: bool = True
+
+
+@router.post("/{website_id}/redis-object-cache")
+def toggle_wordpress_redis_object_cache(
+    website_id: int,
+    payload: WpRedisTogglePayload,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Enable or disable isolated Per-User Redis Object Cache for a WordPress site (PR-15)."""
+    from app.services import pg_redis as pg_redis_svc
+
+    site = _get_authorized_website(db, website_id, current_user)
+    linux_user, _site_root, wp_dir = _resolve_wp_paths(site, db)
+    php_ver = site.php_version or "8.3"
+
+    if not payload.enabled:
+        if not settings.command_dry_run:
+            _run_wp_cli(linux_user, php_ver, wp_dir, ["redis", "disable"])
+            _run_wp_cli(linux_user, php_ver, wp_dir, ["plugin", "deactivate", "redis-cache"])
+        return {"enabled": False, "domain": site.domain, "mode": "disabled"}
+
+    if payload.use_unix_socket:
+        cfg = pg_redis_svc.provision_user_redis_socket(owner_id=site.owner_id, linux_user=linux_user)
+        constants = {
+            "WP_REDIS_SCHEME": "unix",
+            "WP_REDIS_PATH": cfg["socket_path"],
+            "WP_REDIS_PREFIX": f"{site.domain}:",
+            "WP_CACHE": "true",
+        }
+    else:
+        cfg = pg_redis_svc.provision_user_redis_acl(owner_id=site.owner_id, owner_username=current_user.username)
+        constants = {
+            "WP_REDIS_SCHEME": "tcp",
+            "WP_REDIS_HOST": cfg["host"],
+            "WP_REDIS_PORT": str(cfg["port"]),
+            "WP_REDIS_PASSWORD": json.dumps([cfg["redis_username"], cfg["password"]]),
+            "WP_REDIS_PREFIX": f"{cfg['key_prefix'].rstrip('*')}{site.domain}:",
+            "WP_CACHE": "true",
+        }
+
+    if not settings.command_dry_run:
+        for k, v in constants.items():
+            raw_flag = ["--raw"] if k in ("WP_CACHE", "WP_REDIS_PORT", "WP_REDIS_PASSWORD") else []
+            _run_wp_cli(linux_user, php_ver, wp_dir, ["config", "set", k, v, *raw_flag])
+        _run_wp_cli(linux_user, php_ver, wp_dir, ["plugin", "install", "redis-cache", "--activate"])
+        _run_wp_cli(linux_user, php_ver, wp_dir, ["redis", "enable"])
+
+    return {
+        "enabled": True,
+        "domain": site.domain,
+        "mode": "unix_socket" if payload.use_unix_socket else "acl",
+        "socket_path": cfg.get("socket_path", ""),
+        "prefix": constants["WP_REDIS_PREFIX"],
+    }

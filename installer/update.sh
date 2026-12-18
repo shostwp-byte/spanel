@@ -1306,7 +1306,52 @@ install_panel_runtime() {
   env_set_default PANEL_SSL_MODE ""
   ensure_panel_https "$panel_port" "$server_ip"
   env_set_default FRONTEND_DIST "$APP_DIR/frontend/dist"
-  env_set_default REDIS_URL "redis://localhost:6379/0"
+  # PR-15: Harden system Redis (user default off, aclfile, authenticated spanel_panel user)
+  if command -v redis-server >/dev/null 2>&1; then
+    install -d -m 0750 -o root -g spanel /etc/spanel
+    local redis_pass_file="/etc/spanel/redis.pass"
+    if [[ ! -s "$redis_pass_file" ]]; then
+      openssl rand -hex 24 > "$redis_pass_file"
+    fi
+    chown root:spanel "$redis_pass_file"
+    chmod 0640 "$redis_pass_file"
+    local rpass
+    rpass="$(tr -d '\r\n' < "$redis_pass_file")"
+    local acl_file="/etc/redis/users.acl"
+    local tmp_acl
+    tmp_acl="$(mktemp)"
+    {
+      echo "user default off"
+      echo "user spanel_panel on >${rpass} ~* &* +@all"
+      if [[ -f "$acl_file" ]]; then
+        grep -Ev '^user (default|spanel_panel)[[:space:]]' "$acl_file" || true
+      fi
+    } > "$tmp_acl"
+    install -o redis -g redis -m 0640 "$tmp_acl" "$acl_file"
+    rm -f "$tmp_acl"
+    if [[ -f /etc/redis/redis.conf ]]; then
+      sed -i '/# SPANEL REDIS HARDENING BEGIN/,/# SPANEL REDIS HARDENING END/d' /etc/redis/redis.conf
+      cat >> /etc/redis/redis.conf <<RCONF
+# SPANEL REDIS HARDENING BEGIN
+bind 127.0.0.1 ::1
+protected-mode yes
+aclfile /etc/redis/users.acl
+# SPANEL REDIS HARDENING END
+RCONF
+    fi
+    if [[ -f "$SOURCE_DIR/installer/files/spanel-redis@.service" ]]; then
+      install -m 0644 "$SOURCE_DIR/installer/files/spanel-redis@.service" /etc/systemd/system/spanel-redis@.service
+      systemctl daemon-reload 2>/dev/null || true
+    fi
+    systemctl restart redis-server 2>/dev/null || true
+    local cur_redis_url
+    cur_redis_url="$(env_get REDIS_URL)"
+    if [[ -z "$cur_redis_url" || "$cur_redis_url" == "redis://localhost:6379/0" || "$cur_redis_url" == "redis://127.0.0.1:6379/0" ]]; then
+      env_set REDIS_URL "redis://spanel_panel:${rpass}@127.0.0.1:6379/0"
+    fi
+  else
+    env_set_default REDIS_URL "redis://localhost:6379/0"
+  fi
   env_set_default RATE_LIMIT_BACKEND "redis"
   if [[ -z "$(env_get ALLOWED_ORIGINS)" ]]; then
     env_set_default ALLOWED_ORIGINS "$panel_url"
