@@ -206,4 +206,13 @@ PART18 = {
     'On (check file changes)': 'Bật (tự kiểm tra file thay đổi)',
     'Performance & Security': 'Hiệu năng & Bảo mật',
     'System default (e.g. Asia/Ho_Chi_Minh)': 'Mặc định hệ thống (vd: Asia/Ho_Chi_Minh)',
+    'Confirm': 'Xác nhận',
+    'Confirm destructive action': 'Xác nhận thao tác nguy hiểm',
+    'Input required': 'Yêu cầu nhập thông tin',
+    'No items to display.': 'Không có dữ liệu để hiển thị.',
+    'Notice': 'Thông báo',
+    'OK': 'Đồng ý',
+    'Please confirm': 'Vui lòng xác nhận',
+    'Please type "{text}" to confirm.': 'Vui lòng nhập "{text}" để xác nhận.',
+    'Type the following to confirm:': 'Nhập chính xác nội dung sau để xác nhận:',
 }
