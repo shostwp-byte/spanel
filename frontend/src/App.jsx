@@ -231,7 +231,7 @@ const CustomBuildPage = lazyNamed(() => import('./pages/CustomBuild.jsx'), 'Cust
 const MaintenancePage = lazyNamed(() => import('./pages/Maintenance.jsx'), 'MaintenancePage');
 const ServerStatisticsPage = lazyNamed(() => import('./pages/ServerStatistics.jsx'), 'ServerStatisticsPage');
 const RedirectsPage = lazyNamed(() => import('./pages/Redirects.jsx'), 'RedirectsPage');
-const ApacheHandlersPage = lazyNamed(() => import('./pages/ApacheHandlers.jsx'), 'ApacheHandlersPage');
+const NginxHandlersPage = lazyNamed(() => import('./pages/NginxHandlers.jsx'), 'NginxHandlersPage');
 const ResourceMonitorPage = lazyNamed(() => import('./pages/ResourceMonitor.jsx'), 'ResourceMonitorPage');
 const MultiServerPage = lazyNamed(() => import('./pages/MultiServer.jsx'), 'MultiServerPage');
 const LicensingPage = lazyNamed(() => import('./pages/Licensing.jsx'), 'LicensingPage');
@@ -3247,7 +3247,7 @@ function AppContent() {
         ['backups', 'Create/Restore Backups', Archive],
         ['security', 'Two-Step Authentication', Key],
         ...(mcpAddonInstalled ? [['mcp', 'AI Assistants (MCP)', Bot]] : []),
-        ['apache_handlers', 'Apache Handlers', Server],
+        ['nginx_handlers', 'Nginx Handlers', Server],
       ]},
       { key: 'system_info', title: 'System Info & Files', items: [
         ['files', 'File Manager', FolderOpen],
@@ -4523,7 +4523,7 @@ function AppContent() {
     if (page === 'all_crons') return isAdmin ? <CronPage request={request} isAdmin={isAdmin} mode="all" /> : renderAdminOnly();
     if (page === 'server_statistics' || page === 'site_stats') return <ServerStatisticsPage request={request} isAdmin={isAdmin} isReseller={isReseller} page={page} />;
     if (page === 'redirects') return <RedirectsPage request={request} />;
-    if (page === 'apache_handlers') return <ApacheHandlersPage request={request} phpVersions={phpVersions} />;
+    if (page === 'nginx_handlers' || page === 'apache_handlers') return <NginxHandlersPage request={request} phpVersions={phpVersions} />;
     if (page === 'files') return <FilesPage request={request} API={API} navigateToPage={navigateToPage} standaloneEditor={standaloneEditor} />;
     if (page === 'backups') return <BackupsPage request={request} isAdmin={isAdmin} isReseller={isReseller} API={API} csvCell={csvCell} />;
     if (page === 'security') return <SecurityPage request={request} currentUser={currentUser} setCurrentUser={setCurrentUser} />;

@@ -31,7 +31,7 @@ export const PAGE_ROUTES = {
   server_statistics: '/server-statistics',
   site_stats: '/site-stats',
   redirects: '/redirects',
-  apache_handlers: '/apache-handlers',
+  nginx_handlers: '/nginx-handlers',
   files: '/filemanager',
   backups: '/backups',
   users: '/users',
@@ -183,7 +183,7 @@ export const USER_ALLOWED_PAGES = new Set([
   'backups',
   'security',
   'mcp',
-  'apache_handlers',
+  'nginx_handlers',
   'files',
   'access-logs',
   'site_stats',
@@ -202,6 +202,7 @@ export const ROUTE_PAGES = new Map([
   ['/log-viewer', 'access-logs'],
   ['/api-token', 'panel-settings'],
   ['/api-tokens', 'panel-settings'],
+  ['/apache-handlers', 'nginx_handlers'],
 ]);
 
 export function isPageAllowedForRole(targetPage, role) {
