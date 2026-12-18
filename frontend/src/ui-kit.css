@@ -587,6 +587,64 @@
 .sp-ui-form-grid--3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .sp-ui-form-grid--4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 
+/* --- Shared Flat Helpers (eliminating repetitive inline styles) --- */
+.sp-ui-banner {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 14px;
+  border-radius: var(--radius-sm, 8px);
+  border: 1px solid var(--border, #e2e8f0);
+  background: var(--surface-alt, #f8fafc);
+  color: var(--text, #0f172a);
+  font-size: 13px;
+  line-height: 1.5;
+  margin-bottom: 12px;
+}
+
+.sp-ui-banner--warning {
+  border-color: var(--warning-border, #fde68a);
+  background: var(--warning-bg, #fffbeb);
+  color: var(--text, #0f172a);
+}
+
+.sp-ui-banner--warning svg {
+  color: var(--warning, #f59e0b);
+  flex-shrink: 0;
+}
+
+.sp-ui-stack { display: grid; gap: 14px; }
+.sp-ui-stack-sm { display: grid; gap: 10px; }
+.sp-ui-inline-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.sp-ui-icon-gap { margin-right: 4px; }
+.sp-ui-muted { color: var(--text-muted, #64748b); }
+.sp-ui-danger-text { color: var(--danger, #ef4444); }
+.sp-ui-sublabel {
+  display: block;
+  font-size: 13px;
+  font-weight: 600;
+  margin-bottom: 8px;
+  color: var(--text-secondary, #475569);
+}
+.sp-ui-chip-row { display: flex; flex-wrap: wrap; gap: 10px; }
+.sp-ui-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 12px;
+  border-radius: var(--radius-sm, 8px);
+  border: 1px solid var(--border, #e2e8f0);
+  background: var(--surface-alt, #f8fafc);
+}
+.sp-ui-chip-label { font-weight: 600; font-size: 13px; color: var(--text, #0f172a); }
+.sp-ui-chip-btn { padding: 4px 8px; font-size: 12px; display: inline-flex; align-items: center; gap: 4px; }
+.sp-ui-kv-row { display: flex; justify-content: space-between; align-items: center; gap: 12px; font-size: 13px; }
+.sp-ui-mt-sm { margin-top: 8px; }
+.sp-ui-mt-md { margin-top: 16px; }
+.sp-ui-mb-sm { margin-bottom: 12px; }
+.sp-ui-mb-md { margin-bottom: 16px; }
+.sp-ui-modal-scroll { max-height: 400px; overflow-y: auto; }
+
 @keyframes sp-ui-fade-in {
   from { opacity: 0; }
   to { opacity: 1; }

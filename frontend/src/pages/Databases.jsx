@@ -6,6 +6,7 @@ import { useAppContext } from '../contexts/AppContext.jsx';
 import { t } from '../i18n.js';
 import { NoAutofillInput } from '../components/NoAutofillInput.jsx';
 import { confirmDialog } from '../components/ui/ConfirmDialog.jsx';
+import { Modal } from '../components/ui/Modal.jsx';
 
 export function DatabasesPage({ request, API, navigateToPage, refreshAll }) {
   const {
@@ -208,9 +209,9 @@ export function DatabasesPage({ request, API, navigateToPage, refreshAll }) {
         </div>
       </div>
       {isDbLimitReached && (
-        <div className="info-box" style={{ marginBottom: '12px', borderColor: 'rgba(245, 158, 11, 0.35)', background: 'rgba(245, 158, 11, 0.08)', color: 'var(--text)' }}>
-          <span style={{ display: 'inline-flex', alignItems: 'center', gap: '8px', fontSize: '13px' }}>
-            <AlertCircle size={15} style={{ color: '#f59e0b', flexShrink: 0 }} />
+        <div className="sp-ui-banner sp-ui-banner--warning">
+          <AlertCircle size={15} />
+          <span>
             {databaseLimit === 0
               ? t('Database creation is disabled for your hosting package (limit: 0).')
               : t('Database limit reached ({used}/{limit}). Upgrade your package or delete unused databases to create a new one.', { used: databases.length, limit: databaseLimit })}
@@ -277,18 +278,18 @@ export function DatabasesPage({ request, API, navigateToPage, refreshAll }) {
           // phpMyAdmin as the one labelled button, the rest as glyphs.
           const dbSite = websites.find(site => String(site.id) === String(db.website_id));
           return <div className="row db-row" key={db.id}>
-          <span style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+          <span className="sp-ui-inline-row">
             <strong>{db.db_name}</strong>
             {dbSite && <small className="db-owner">{dbSite.domain}</small>}
             <span className="badge">{fmtDbSize(db.size_bytes)}</span>
             {db.db_host_id && (
               <span className="badge" title={`${t('Database server')}: ${db.db_host_address}`}>
-                <Server size={11} style={{ marginRight: '4px' }} />{db.db_host_name}
+                <Server size={11} className="sp-ui-icon-gap" />{db.db_host_name}
               </span>
             )}
             {db.write_locked && (
               <span className="badge danger" title={db.write_locked_reason || t('Database write-locked due to quota limit')}>
-                <Lock size={11} style={{ marginRight: '4px' }} />
+                <Lock size={11} className="sp-ui-icon-gap" />
                 {t('Read-Only (Quota Exceeded)')}
               </span>
             )}
@@ -305,61 +306,60 @@ export function DatabasesPage({ request, API, navigateToPage, refreshAll }) {
         </div>})}
       </div>
       <p className="hint">{t('Click phpMyAdmin to sign in directly. Token expires after 60s.')}</p>
-      {pwModalDb && (
-        <div className="modal-overlay" onClick={() => setPwModalDb(null)}>
-          <div className="modal-card" onClick={e => e.stopPropagation()}>
-            <div className="modal-header">
-              <h3>{t('Change database password')}: <code>{pwModalDb.db.db_name}</code></h3>
-              <button type="button" className="secondary-light mini" onClick={() => setPwModalDb(null)} aria-label={t('Close')}><X size={14}/></button>
-            </div>
-            <form onSubmit={submitChangeDbPassword}>
-              <div className="modal-body" style={{ display: 'grid', gap: '12px' }}>
-                <div className="hint">{t('User')}: <code>{pwModalDb.db.db_user}</code></div>
-                <label className="field">
-                  <span className="field-label">{t('New database password')}</span>
-                  <PasswordField
-                    value={pwModalDb.password}
-                    onChange={e => setPwModalDb(prev => ({ ...prev, password: e.target.value }))}
-                    placeholder={t('password (min 12 chars)')}
-                    defaultRevealed
-                  />
-                </label>
-                <p className="hint">{t('Minimum 12 characters.')}</p>
+      <Modal
+        open={Boolean(pwModalDb)}
+        onClose={() => setPwModalDb(null)}
+        size="sm"
+        busy={Boolean(loading)}
+        title={<span>{t('Change database password')}: <code>{pwModalDb?.db?.db_name}</code></span>}
+        footer={
+          <>
+            <button type="button" className="secondary-light" onClick={() => setPwModalDb(null)}>{t('Cancel')}</button>
+            <button type="submit" form="sp-db-pw-form" disabled={!!loading || String(pwModalDb?.password || '').trim().length < 12}>
+              <Save size={14}/> {t('Set password')}
+            </button>
+          </>
+        }
+      >
+        {pwModalDb && (
+          <form id="sp-db-pw-form" className="sp-ui-stack-sm" onSubmit={submitChangeDbPassword}>
+            <div className="hint">{t('User')}: <code>{pwModalDb.db.db_user}</code></div>
+            <label className="field">
+              <span className="field-label">{t('New database password')}</span>
+              <PasswordField
+                value={pwModalDb.password}
+                onChange={e => setPwModalDb(prev => ({ ...prev, password: e.target.value }))}
+                placeholder={t('password (min 12 chars)')}
+                defaultRevealed
+              />
+            </label>
+            <p className="hint">{t('Minimum 12 characters.')}</p>
+          </form>
+        )}
+      </Modal>
+      <Modal
+        open={Boolean(tableModal)}
+        onClose={() => setTableModal(null)}
+        size="md"
+        title={<span>{t('MySQL Table Breakdown')}: <code>{tableModal?.db_name}</code> ({fmtDbSize(tableModal?.size_bytes)})</span>}
+      >
+        {tableModal && (
+          <div className="sp-ui-modal-scroll">
+            {(!tableModal.tables || tableModal.tables.length === 0) ? (
+              <p className="hint">{t('No tables found.')}</p>
+            ) : (
+              <div className="table">
+                {tableModal.tables.map(tbl => (
+                  <div className="row sp-ui-kv-row" key={tbl.table_name}>
+                    <span><strong>{tbl.table_name}</strong> <small className="hint">({tbl.rows} rows)</small></span>
+                    <strong>{fmtDbSize(tbl.total_bytes)}</strong>
+                  </div>
+                ))}
               </div>
-              <div className="modal-footer">
-                <button type="button" className="secondary-light" onClick={() => setPwModalDb(null)}>{t('Cancel')}</button>
-                <button type="submit" disabled={!!loading || String(pwModalDb.password || '').trim().length < 12}>
-                  <Save size={14}/> {t('Set password')}
-                </button>
-              </div>
-            </form>
+            )}
           </div>
-        </div>
-      )}
-      {tableModal && (
-        <div className="modal-backdrop" onClick={() => setTableModal(null)}>
-          <div className="modal" style={{ maxWidth: '640px', width: '95%' }} onClick={e => e.stopPropagation()}>
-            <div className="modal-header" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-              <h3 style={{ margin: 0 }}>{t('MySQL Table Breakdown')}: <code>{tableModal.db_name}</code> ({fmtDbSize(tableModal.size_bytes)})</h3>
-              <button type="button" className="secondary-light mini" onClick={() => setTableModal(null)}><X size={14}/></button>
-            </div>
-            <div className="modal-body" style={{ maxHeight: '400px', overflowY: 'auto' }}>
-              {(!tableModal.tables || tableModal.tables.length === 0) ? (
-                <p className="hint">{t('No tables found.')}</p>
-              ) : (
-                <div className="table">
-                  {tableModal.tables.map(tbl => (
-                    <div className="row" key={tbl.table_name} style={{ display: 'flex', justifyContent: 'space-between', fontSize: '13px' }}>
-                      <span><strong>{tbl.table_name}</strong> <small className="hint">({tbl.rows} rows)</small></span>
-                      <strong>{fmtDbSize(tbl.total_bytes)}</strong>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
-          </div>
-        </div>
-      )}
+        )}
+      </Modal>
     </div>;
   }
   return renderDatabases();
