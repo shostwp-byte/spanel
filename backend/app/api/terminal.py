@@ -4,7 +4,9 @@ import asyncio
 import json
 import logging
 import os
+import threading
 from pathlib import Path
+from typing import Optional
 from urllib.parse import urlparse
 
 from fastapi import APIRouter, Depends, HTTPException, WebSocket, WebSocketDisconnect
@@ -24,6 +26,91 @@ from app.services import demo_mode, terminal
 logger = logging.getLogger("spanel.terminal")
 
 router = APIRouter(prefix="/terminal", tags=["terminal"])
+
+MAX_PTY_SESSIONS_PER_USER = 3
+MAX_PTY_INPUT_BYTES = 4096
+PTY_IDLE_TIMEOUT_SECONDS = 900
+PTY_RECHECK_INTERVAL_SECONDS = 30
+PTY_WRITE_TIMEOUT_SECONDS = 2.0
+
+_PTY_SESSION_LOCK = threading.Lock()
+_ACTIVE_PTY_SESSIONS: dict[int, int] = {}
+
+
+def _acquire_pty_slot(user_id: int) -> bool:
+    with _PTY_SESSION_LOCK:
+        cur = _ACTIVE_PTY_SESSIONS.get(int(user_id), 0)
+        if cur >= MAX_PTY_SESSIONS_PER_USER:
+            return False
+        _ACTIVE_PTY_SESSIONS[int(user_id)] = cur + 1
+        return True
+
+
+def _release_pty_slot(user_id: int) -> None:
+    with _PTY_SESSION_LOCK:
+        uid = int(user_id)
+        cur = _ACTIVE_PTY_SESSIONS.get(uid, 0)
+        if cur <= 1:
+            _ACTIVE_PTY_SESSIONS.pop(uid, None)
+        else:
+            _ACTIVE_PTY_SESSIONS[uid] = cur - 1
+
+
+async def _write_pty_nonblocking(loop: asyncio.AbstractEventLoop, fd: int, data: bytes) -> int:
+    """Write bytes to a non-blocking PTY master fd without blocking the uvicorn event loop."""
+    if not data:
+        return 0
+    view = memoryview(data)
+    written = 0
+    deadline = loop.time() + PTY_WRITE_TIMEOUT_SECONDS
+    while written < len(view):
+        try:
+            n = os.write(fd, view[written:])
+            if n <= 0:
+                break
+            written += n
+        except BlockingIOError:
+            remaining = deadline - loop.time()
+            if remaining <= 0:
+                break
+            ready: asyncio.Future[None] = loop.create_future()
+
+            def _on_writable() -> None:
+                if not ready.done():
+                    ready.set_result(None)
+
+            loop.add_writer(fd, _on_writable)
+            try:
+                await asyncio.wait_for(ready, timeout=remaining)
+            except asyncio.TimeoutError:
+                break
+            finally:
+                try:
+                    loop.remove_writer(fd)
+                except Exception:
+                    pass
+        except OSError:
+            break
+    return written
+
+
+def _reap_pty_process(proc) -> None:
+    """Terminate and wait on a PTY child process so no zombie process remains."""
+    try:
+        if proc.poll() is None:
+            proc.terminate()
+            try:
+                proc.wait(timeout=2)
+            except Exception:
+                proc.kill()
+                try:
+                    proc.wait(timeout=1)
+                except Exception:
+                    pass
+        else:
+            proc.wait(timeout=1)
+    except Exception:
+        pass
 
 
 def _origin_allowed(websocket: WebSocket) -> bool:
@@ -258,24 +345,68 @@ async def terminal_websocket(
     await websocket.accept()
     cwd = terminal.default_cwd(website.root_path)
 
-    # PR-18: Prefer real Interactive PTY inside Mount Namespace on Linux production.
+    # PR-18 / Round 25 V11 & P3 #10: Non-blocking Interactive PTY inside Mount Namespace
+    # with bounded input, per-user session limits, idle timeout, periodic re-auth, and zombie reaping.
     if terminal.pty_supported():
+        if not _acquire_pty_slot(current_user.id):
+            await websocket.send_json({
+                "type": "error",
+                "data": f"Maximum concurrent PTY sessions ({MAX_PTY_SESSIONS_PER_USER}) reached.",
+            })
+            await websocket.close(code=4008, reason="Too many concurrent terminal sessions")
+            return
+
         await websocket.send_json({"type": "mode", "mode": "pty"})
         master_fd = -1
         proc = None
         reader_task = None
+        reader_registered = False
+        loop = asyncio.get_running_loop()
+        out_queue: asyncio.Queue[Optional[bytes]] = asyncio.Queue(maxsize=128)
+        last_activity = loop.time()
+
         try:
             master_fd, proc = terminal.spawn_pty_session(
                 website.linux_user,
                 cwd,
                 php_version=getattr(website, "php_version", None),
             )
-            loop = asyncio.get_running_loop()
+            os.set_blocking(master_fd, False)
 
-            async def _pump_pty_output():
+            def _on_pty_readable() -> None:
+                try:
+                    data = os.read(master_fd, 4096)
+                except BlockingIOError:
+                    return
+                except OSError:
+                    data = b""
+                if not data:
+                    try:
+                        loop.remove_reader(master_fd)
+                    except Exception:
+                        pass
+                    try:
+                        out_queue.put_nowait(None)
+                    except asyncio.QueueFull:
+                        pass
+                    return
+                try:
+                    out_queue.put_nowait(data)
+                except asyncio.QueueFull:
+                    # Drop oldest chunk under backpressure instead of blocking event loop
+                    try:
+                        out_queue.get_nowait()
+                        out_queue.put_nowait(data)
+                    except Exception:
+                        pass
+
+            loop.add_reader(master_fd, _on_pty_readable)
+            reader_registered = True
+
+            async def _pump_pty_output() -> None:
                 while True:
-                    chunk = await loop.run_in_executor(None, os.read, master_fd, 4096)
-                    if not chunk:
+                    chunk = await out_queue.get()
+                    if chunk is None:
                         break
                     await websocket.send_json({
                         "type": "pty_output",
@@ -284,7 +415,37 @@ async def terminal_websocket(
 
             reader_task = asyncio.create_task(_pump_pty_output())
             while True:
-                message = await websocket.receive_text()
+                try:
+                    message = await asyncio.wait_for(
+                        websocket.receive_text(),
+                        timeout=PTY_RECHECK_INTERVAL_SECONDS,
+                    )
+                except asyncio.TimeoutError:
+                    if loop.time() - last_activity >= PTY_IDLE_TIMEOUT_SECONDS:
+                        await websocket.close(code=4008, reason="Terminal session idle timeout")
+                        break
+                    if proc.poll() is not None:
+                        break
+                    # Periodic auth/entitlement re-check (P3 #10)
+                    db.expire_all()
+                    fresh_user = db.query(User).filter(User.id == current_user.id).first()
+                    revoked = bool(
+                        jti and db.query(RevokedToken.id).filter(RevokedToken.jti == jti).first()
+                    )
+                    if (
+                        fresh_user is None
+                        or not fresh_user.is_active
+                        or (fresh_user.token_version or 0) != token_version
+                        or revoked
+                        or not may_use_terminal(fresh_user)
+                    ):
+                        await websocket.close(code=4001, reason="Terminal authorization revoked")
+                        break
+                    continue
+
+                last_activity = loop.time()
+                if len(message.encode("utf-8", errors="ignore")) > MAX_PTY_INPUT_BYTES * 2:
+                    continue
                 try:
                     msg = json.loads(message)
                 except json.JSONDecodeError:
@@ -296,7 +457,8 @@ async def terminal_websocket(
                     raw_text = str(msg.get("data", ""))
                     if msg_type == "input" and not raw_text.endswith("\n"):
                         raw_text += "\n"
-                    os.write(master_fd, raw_text.encode("utf-8", errors="replace"))
+                    encoded = raw_text.encode("utf-8", errors="replace")[:MAX_PTY_INPUT_BYTES]
+                    await _write_pty_nonblocking(loop, master_fd, encoded)
                 elif msg_type == "resize":
                     terminal.resize_pty(master_fd, int(msg.get("cols") or 80), int(msg.get("rows") or 24))
         except WebSocketDisconnect:
@@ -304,13 +466,16 @@ async def terminal_websocket(
         except Exception:
             logger.exception("PTY terminal websocket failed for website %s", website_id)
         finally:
+            _release_pty_slot(current_user.id)
+            if reader_registered and master_fd >= 0:
+                try:
+                    loop.remove_reader(master_fd)
+                except Exception:
+                    pass
             if reader_task is not None:
                 reader_task.cancel()
             if proc is not None:
-                try:
-                    proc.terminate()
-                except Exception:
-                    pass
+                _reap_pty_process(proc)
             if master_fd >= 0:
                 try:
                     os.close(master_fd)

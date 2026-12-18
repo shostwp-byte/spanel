@@ -278,12 +278,130 @@ def get_job(job_id: str, user_id: int, is_admin: bool) -> Optional[dict[str, Any
     return job
 
 
+STALE_EXTERNAL_JOB_TTL_SECONDS = 1800
+
+
+def _is_stale_active_job(job: dict[str, Any]) -> bool:
+    """Return True if an active mirrored/external job has not been updated past TTL."""
+    if job.get("status") not in ACTIVE_STATUSES:
+        return False
+    jid = str(job.get("id") or "")
+    if not jid.startswith(("mlw-", "bkp-", "ext-")):
+        return False
+    raw_ts = job.get("updated_at") or job.get("created_at")
+    if not raw_ts:
+        return True
+    try:
+        ts = datetime.fromisoformat(str(raw_ts).replace("Z", "+00:00"))
+        if ts.tzinfo is None:
+            ts = ts.replace(tzinfo=timezone.utc)
+        age = (datetime.now(timezone.utc) - ts).total_seconds()
+        return age >= STALE_EXTERNAL_JOB_TTL_SECONDS
+    except ValueError:
+        return True
+
+
+def sync_malware_scan_record(scan_job: dict[str, Any], *, owner_id: int = 1, owner_username: str = "admin", db=None) -> Optional[dict[str, Any]]:
+    """Mirror a malware scan job's live state into the unified Task Drawer and fire alert on completion."""
+    if not isinstance(scan_job, dict):
+        return None
+    scan_id = str(scan_job.get("job_id") or scan_job.get("id") or "").strip()
+    if not scan_id:
+        return None
+    job_id = f"mlw-{scan_id}"
+    existing = _load_job_raw(job_id)
+    eff_owner_id = int(existing["owner_id"]) if existing and existing.get("owner_id") else int(owner_id)
+    eff_owner_user = str(existing["owner_username"]) if existing and existing.get("owner_username") else str(owner_username)
+    raw_status = str(scan_job.get("status") or "running").lower()
+    infected = int(scan_job.get("infected") or 0)
+    target = str(scan_job.get("target") or scan_job.get("scope") or "server")
+    title = str(existing.get("title") if existing else f"Malware Scan ({target})")
+    is_done = raw_status in {"done", "completed", "succeeded", "finished", "clean", "infected"}
+    is_failed = raw_status in {"failed", "error", "cancelled", "canceled"}
+    if is_failed:
+        norm = "failed"
+        progress = 100
+    elif is_done:
+        norm = "succeeded"
+        progress = 100
+    else:
+        norm = "running"
+        progress = 20
+    msg = (
+        f"Completed: {infected} infected file(s)"
+        if is_done
+        else (str(scan_job.get("error") or "Scan failed") if is_failed else f"Target: {target}")
+    )
+    synced = sync_external_job(
+        job_id=job_id,
+        kind="malware",
+        title=title,
+        owner_id=eff_owner_id,
+        owner_username=eff_owner_user,
+        status=norm,
+        progress=progress,
+        message=msg,
+        error=str(scan_job.get("error") or "") if is_failed else "",
+    )
+    if is_done and infected > 0:
+        try:
+            from app.services import alert_webhooks
+
+            alert_webhooks.evaluate_proactive_thresholds(
+                malware_infected=infected,
+                malware_scan_id=scan_id,
+                db=db,
+            )
+        except Exception:  # noqa: BLE001
+            pass
+    return synced
+
+
+def reconcile_active_malware_jobs() -> None:
+    """Refresh any active `mlw-*` mirrored jobs from the malware scanner store (V14)."""
+    active_mlw = [
+        j for j in _load_all_raw()
+        if str(j.get("id") or "").startswith("mlw-") and j.get("status") in ACTIVE_STATUSES
+    ]
+    if not active_mlw:
+        return
+    try:
+        from app.services import panel_settings
+
+        for item in active_mlw:
+            scan_id = str(item["id"])[4:]
+            try:
+                live = panel_settings.get_malware_scan_job(scan_id)
+            except Exception:
+                live = None
+            if isinstance(live, dict):
+                sync_malware_scan_record(
+                    live,
+                    owner_id=int(item.get("owner_id") or 1),
+                    owner_username=str(item.get("owner_username") or "admin"),
+                )
+            elif _is_stale_active_job(item):
+                sync_external_job(
+                    job_id=str(item["id"]),
+                    kind="malware",
+                    title=str(item.get("title") or "Malware Scan"),
+                    owner_id=int(item.get("owner_id") or 1),
+                    owner_username=str(item.get("owner_username") or "admin"),
+                    status="failed",
+                    progress=100,
+                    message="Scan record expired or unavailable",
+                    error="External malware scan job expired",
+                )
+    except Exception:  # noqa: BLE001
+        pass
+
+
 def dismiss_job(job_id: str, user_id: int, is_admin: bool) -> str:
-    """Delete a finished job. Returns 'deleted', 'not_found', or 'running'."""
+    """Delete a finished (or stale external) job. Returns 'deleted', 'not_found', or 'running'."""
     job = _load_job_raw(job_id)
     if not job or not can_access_job(job, user_id, is_admin):
         return "not_found"
-    if job.get("status") in ACTIVE_STATUSES:
+    if job.get("status") in ACTIVE_STATUSES and not _is_stale_active_job(job):
         return "running"
     with _lock:
         _mem_jobs.pop(job_id, None)
