@@ -72,6 +72,15 @@ def get_licensing_status(
     websites_count = db.query(Website).count()
     databases_count = db.query(DatabaseAccount).count()
 
+    install_command_latest = (
+        'curl -fsSL "https://raw.githubusercontent.com/shostwp-byte/spanel/refs/heads/main/install.sh?v=$(date +%s)" '
+        "-o /tmp/spanel-install.sh && sudo env npm_config_legacy_peer_deps=true bash /tmp/spanel-install.sh"
+    )
+    install_command_pinned = (
+        f'curl -fsSL "https://raw.githubusercontent.com/shostwp-byte/spanel/refs/tags/v{APP_VERSION}/install.sh" '
+        f"-o /tmp/spanel-install.sh && sudo env SPANEL_VERSION=v{APP_VERSION} npm_config_legacy_peer_deps=true bash /tmp/spanel-install.sh"
+    )
+
     return {
         "edition": "SPanel Open-Source Enterprise Edition",
         "license_model": "100% Free Forever (Open-Source on GitHub — 0đ)",
@@ -81,7 +90,8 @@ def get_licensing_status(
         "github_repo": "https://github.com/shostwp-byte/spanel",
         "github_releases": "https://github.com/shostwp-byte/spanel/releases",
         "github_issues": "https://github.com/shostwp-byte/spanel/issues",
-        "install_command": "curl -fsSL https://raw.githubusercontent.com/shostwp-byte/spanel/1.0.7/install.sh | sudo bash",
+        "install_command": install_command_latest,
+        "install_command_pinned": install_command_pinned,
         "node_identity": {
             "node_id": _compute_node_fingerprint(sys_host),
             "hostname": hostname,
@@ -147,9 +157,9 @@ def get_licensing_status(
                 "status": "Unlocked 100%",
             },
             {
-                "key": "ai_mcp_engine",
-                "title": "Built-in AI Assistant & Model Context Protocol (MCP)",
-                "desc": "Trợ lý quản trị máy chủ bằng ngôn ngữ tự nhiên và kết nối trực tiếp với Claude / Cursor qua chuẩn MCP.",
+                "key": "performance_terminal_stack",
+                "title": "Modern Nginx Stack, PostgreSQL/Redis & Web Terminal",
+                "desc": "Tối ưu hiệu năng với HTTP/3 QUIC, Brotli, FastCGI Page Cache, Managed PostgreSQL, Per-User Redis ACL/Socket và Interactive PTY Web Terminal.",
                 "status": "Unlocked 100%",
             },
         ],
