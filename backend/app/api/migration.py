@@ -20,7 +20,7 @@ from pathlib import Path
 from typing import Any, List, Optional
 from urllib.parse import urlparse
 
-from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
@@ -57,6 +57,7 @@ class MigrationRequest(BaseModel):
     ftp_pass: Optional[str] = None
     ftp_port: int = 21
     ftp_path: Optional[str] = None
+    ssh_host_key_fingerprint: Optional[str] = None
 
     # Optional remote panel API parameters (when method == "remote_panel")
     remote_host_url: Optional[str] = None
@@ -257,28 +258,20 @@ def _download_via_sftp(
     remote_path: str,
     dest_file: Path,
     account_hint: str = "",
+    host_key_fingerprint: str = "",
 ) -> Path:
-    """Download a backup archive via SFTP (paramiko).
+    """Download a backup archive via SFTP with strict SSH host-key pinning (PR-21 / R25 P3 #14)."""
+    from app.services import da_import, ssh_migrate
 
-    If *remote_path* points to a directory (e.g. ``/home/admin/admin_backups`` or ``/backup``)
-    and *account_hint* is provided, automatically locates the newest matching backup archive
-    for that account inside the directory.
-    """
-    import paramiko
-    from app.services import da_import
-
-    ssh = paramiko.SSHClient()
-    ssh.set_missing_host_key_policy(paramiko.AutoAddPolicy())  # nosec B507 - one-shot user-supplied migration host
+    ssh = ssh_migrate.connect_pinned_ssh(
+        host=host,
+        port=port or 22,
+        username=user,
+        password=password or "",
+        expected_host_key_fingerprint=host_key_fingerprint,
+        timeout=25,
+    )
     try:
-        ssh.connect(
-            hostname=host,
-            port=port or 22,
-            username=user,
-            password=password or "",
-            timeout=25,
-            allow_agent=False,
-            look_for_keys=False,
-        )
         sftp = ssh.open_sftp()
         try:
             target_remote = (remote_path or "").strip() or "/backup"
@@ -920,6 +913,7 @@ def start_migration(
                             payload.ftp_path or "/backup",
                             dest_archive,
                             account_hint=acct,
+                            host_key_fingerprint=payload.ssh_host_key_fingerprint or "",
                         )
                         _append_job_log(
                             job_id,
@@ -947,6 +941,7 @@ def start_migration(
                         payload.ftp_pass or "",
                         payload.ftp_path or "",
                         dest_archive,
+                        host_key_fingerprint=payload.ssh_host_key_fingerprint or "",
                     )
                     _append_job_log(
                         job_id,
@@ -1064,3 +1059,133 @@ def get_migration_status(job_id: str, current_user: User = Depends(get_current_u
     if job.get("user_id") != current_user.id and not is_admin_role(current_user.role):
         raise HTTPException(status_code=403, detail="Không có quyền truy cập tiến trình này.")
     return job
+
+
+# ── PR-21: Direct SSH Migration (Host-Key Pinning + Multi-Panel Discovery/Pull) ──
+
+class SshProbePayload(BaseModel):
+    host: str = Field(min_length=1, max_length=255)
+    port: int = Field(default=22, ge=1, le=65535)
+
+
+class SshDiscoverPayload(BaseModel):
+    host: str = Field(min_length=1, max_length=255)
+    port: int = Field(default=22, ge=1, le=65535)
+    username: str = Field(default="root", min_length=1, max_length=128)
+    password: Optional[str] = Field(default=None, max_length=4096)
+    private_key: Optional[str] = Field(default=None, max_length=20000)
+    host_key_fingerprint: str = Field(min_length=8, max_length=128)
+    panel_type: Optional[str] = Field(default=None)
+
+
+class SshPullPayload(SshDiscoverPayload):
+    accounts: List[str] = Field(min_length=1, max_length=50)
+    remote_backup_dir: str = Field(default="", max_length=500)
+
+
+@router.post("/ssh/probe")
+def probe_migration_ssh_host(
+    payload: SshProbePayload,
+    current_user: User = Depends(get_current_user),
+):
+    """PR-21: Fetch remote SSH SHA-256 host key fingerprint before sending credentials."""
+    ensure_role(current_user.role, Role.admin)
+    _validate_public_host(payload.host)
+    from app.services import ssh_migrate
+
+    try:
+        return ssh_migrate.probe_ssh_host_key(payload.host, payload.port)
+    except (ValueError, OSError, ssh_migrate.SshMigrationError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/ssh/discover")
+def discover_migration_ssh_accounts(
+    payload: SshDiscoverPayload,
+    current_user: User = Depends(get_current_user),
+):
+    """PR-21: Auto-detect remote panel (DA/cPanel/FastPanel/BPanel/SPanel) & list accounts via pinned SSH."""
+    ensure_role(current_user.role, Role.admin)
+    _validate_public_host(payload.host)
+    from app.services import ssh_migrate
+
+    try:
+        ssh = ssh_migrate.connect_pinned_ssh(
+            host=payload.host,
+            port=payload.port,
+            username=payload.username,
+            password=payload.password,
+            private_key=payload.private_key,
+            expected_host_key_fingerprint=payload.host_key_fingerprint,
+        )
+    except ssh_migrate.SshHostKeyMismatch as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except (ValueError, ssh_migrate.SshMigrationError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    try:
+        return ssh_migrate.discover_remote_accounts(ssh, panel_type=payload.panel_type)
+    except ssh_migrate.SshMigrationError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    finally:
+        ssh.close()
+
+
+@router.post("/ssh/pull", status_code=202)
+def pull_migration_ssh_accounts(
+    payload: SshPullPayload,
+    request: Request,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """PR-21: Pull remote accounts directly over pinned SSH/SFTP into staging via async Job Queue."""
+    ensure_role(current_user.role, Role.admin)
+    _validate_public_host(payload.host)
+    from app.services import da_import, job_queue, ssh_migrate
+
+    accounts = [a.strip() for a in payload.accounts if a and a.strip()]
+    if not accounts:
+        raise HTTPException(status_code=400, detail="Select at least one account to pull.")
+
+    def _run_pull(reporter) -> str:
+        ssh = ssh_migrate.connect_pinned_ssh(
+            host=payload.host,
+            port=payload.port,
+            username=payload.username,
+            password=payload.password,
+            private_key=payload.private_key,
+            expected_host_key_fingerprint=payload.host_key_fingerprint,
+        )
+        pulled: list[str] = []
+        try:
+            detected = payload.panel_type or ssh_migrate.detect_remote_panel(ssh)
+            reporter.log(f"Connected to {payload.host} (panel={detected}, pinned host key verified)")
+            da_import.ensure_backup_dir()
+            staging_dir = da_import.DA_BACKUP_DIR
+            total = len(accounts)
+            for idx, acct in enumerate(accounts):
+                base_pct = int((idx / max(1, total)) * 90)
+                reporter.update(base_pct, f"Pulling account {acct} ({idx + 1}/{total})...")
+                res = ssh_migrate.pull_remote_account_archive(
+                    ssh,
+                    panel_type=detected,
+                    account=acct,
+                    dest_dir=staging_dir,
+                    remote_backup_dir=payload.remote_backup_dir,
+                    progress_cb=lambda p, m: reporter.log(f"[{acct}] {m}"),
+                )
+                pulled.append(res["filename"])
+        finally:
+            ssh.close()
+        return f"Pulled {len(pulled)} account archive(s): {', '.join(pulled)}"
+
+    job = job_queue.submit_job(
+        kind="ssh_migration_pull",
+        title=f"Direct SSH Pull ({payload.host}: {len(accounts)} account(s))",
+        owner_id=current_user.id,
+        owner_username=current_user.username,
+        fn=_run_pull,
+        message=f"Queued SSH pull from {payload.host}",
+    )
+    log_action(db, current_user.id, "ssh_migration_pull", payload.host, f"accounts={','.join(accounts)}", request=request)
+    return {"job_id": job["id"], "status": job["status"], "accounts": accounts}

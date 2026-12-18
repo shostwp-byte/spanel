@@ -1558,14 +1558,14 @@ class SftpBackupTargetCreate(BaseModel):
     """An SSH server or an object store. `kind` decides which fields matter."""
 
     name: str = Field(min_length=2, max_length=100, pattern=r"^[A-Za-z0-9._ -]+$")
-    kind: str = Field(default="sftp", pattern=r"^(sftp|s3|ftp|ftps)$")
+    kind: str = Field(default="sftp", pattern=r"^(sftp|s3|ftp|ftps|gdrive)$")
 
-    # S3 and anything that speaks its API
+    # S3, Google Drive (bucket = Folder ID, secret_key = OAuth2/Service Account JSON)
     endpoint: Optional[str] = Field(default=None, max_length=255)
     region: Optional[str] = Field(default=None, max_length=64)
     bucket: Optional[str] = Field(default=None, max_length=255)
     access_key: Optional[str] = Field(default=None, max_length=255)
-    secret_key: Optional[str] = Field(default=None, max_length=4096)
+    secret_key: Optional[str] = Field(default=None, max_length=16384)
     prefix: Optional[str] = Field(default=None, max_length=255)
     secure: bool = True
 
@@ -1602,11 +1602,7 @@ class SftpBackupTargetCreate(BaseModel):
     def validate_bucket(cls, value):
         if value in (None, ""):
             return value
-        text = value.strip()
-        # S3 bucket naming, the part everyone actually hits.
-        if not re.fullmatch(r"[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]", text):
-            raise ValueError("Invalid bucket name")
-        return text
+        return value.strip()
 
     @field_validator("prefix")
     @classmethod
@@ -1625,6 +1621,13 @@ class SftpBackupTargetCreate(BaseModel):
                        if not getattr(self, name)]
             if missing:
                 raise ValueError("An S3 target needs " + ", ".join(missing))
+            if not re.fullmatch(r"[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]", self.bucket or ""):
+                raise ValueError("Invalid bucket name")
+        elif self.kind == "gdrive":
+            if not self.bucket or not self.secret_key:
+                raise ValueError("A Google Drive target needs a Folder ID (bucket) and credentials JSON (secret_key)")
+            if not re.fullmatch(r"[A-Za-z0-9_-]{8,128}", self.bucket):
+                raise ValueError("Invalid Google Drive Folder ID")
         elif self.kind in ("ftp", "ftps"):
             if not self.host or not self.username or not self.password:
                 raise ValueError("An FTP target needs a host, a username and a password")

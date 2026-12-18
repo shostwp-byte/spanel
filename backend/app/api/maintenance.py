@@ -529,6 +529,12 @@ def upload_archive_to_target(
         host_part = backup.get_server_hostname()
         subpath = f"{host_part}/{acct}" if acct else host_part
 
+    if (target.kind or "sftp") == "gdrive":
+        try:
+            where = backup_remote.upload(target, archive, Path(archive).name, subpath, db=db)
+            return target.name, where.split(":", 1)[1]
+        except Exception as exc:
+            raise HTTPException(status_code=500, detail=str(exc)) from exc
     if (target.kind or "sftp") == "s3":
         try:
             result = backup_s3.upload(target, archive, subpath=subpath)
@@ -1327,7 +1333,7 @@ def create_sftp_target(
             backup_s3.check(target)
         except backup_s3.S3Error as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
-    elif payload.kind in backup_remote.FTP_KINDS:
+    elif payload.kind == "gdrive" or payload.kind in backup_remote.FTP_KINDS:
         try:
             backup_remote.check(target)
         except backup_remote.RemoteError as exc:
