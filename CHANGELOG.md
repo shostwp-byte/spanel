@@ -4,6 +4,32 @@ Mọi thay đổi, bản vá bảo mật, tối ưu hiệu năng và tính năng
 
 ---
 
+## [v1.4.0] — 2026-12-18
+
+Bản phát hành hoàn tất toàn bộ **Giai đoạn 4 (Hardening & Production Completeness)** ([PR #69](https://github.com/shostwp-byte/spanel/pull/69) – [PR #73](https://github.com/shostwp-byte/spanel/pull/73)), đóng dứt điểm 5 lỗ hổng kỹ thuật & pháp lý cốt lõi cho vận hành thương mại:
+
+### 🔐 Khóa cứng Redis Production & Cô lập Per-User Redis Unix Socket ([PR #69](https://github.com/shostwp-byte/spanel/pull/69))
+- **Khóa Redis hệ thống (`installer/install.sh` & `installer/update.sh`):** Vô hiệu hóa hoàn toàn user `default` không mật khẩu (`user default off`), bật `aclfile /etc/redis/users.acl`, tạo mật khẩu ngẫu nhiên tại `/etc/spanel/redis.pass` (`0640 root:spanel`) cho tài khoản `spanel_panel` và tự động nâng cấp `REDIS_URL` trên các VPS đang chạy.
+- **Per-User Redis Unix Socket trong Cgroup Slice (`spanel-redis@.service`, `60-pg-redis.sh`, `pg_redis.py`):** Cấp tiến trình Redis riêng chạy dưới UID khách hàng trên Unix Socket `/home/<user>/.redis/redis.sock`, gắn trực tiếp vào `user-<uid>.slice` với `MemoryMax` + `MemorySwapMax=0` (giữ tương thích ngược với Redis ACL).
+- **Tích hợp tự động vào Laravel & WordPress (`laravel_manager.py`, `wordpress_manager.py`):** Loại bỏ hoàn toàn mẫu `.env` `REDIS_PASSWORD=null` trên `127.0.0.1:6379`; tự điền socket/ACL cô lập riêng cho Laravel và bổ sung API bật/tắt **Redis Object Cache** thật cho WordPress.
+
+### 🧹 Dọn sạch 100% tính năng giả lập ("Credibility Cleanup", [PR #70](https://github.com/shostwp-byte/spanel/pull/70))
+- Gỡ bỏ hoàn toàn endpoint giả lập `backend/app/api/ai.py` (`/api/ai/chat`) và component `AIAssistant.jsx` (SPanel đã có **MCP / AI Assistants** thật).
+- Đổi tên `ApacheHandlers.jsx` → `NginxHandlers.jsx` cùng route chuẩn `/nginx-handlers` (giữ alias tương thích ngược `/apache-handlers`), khớp 100% kiến trúc Nginx.
+
+### ⚡ Nối "mạch máu" thật cho Unified Job Queue & 5 Proactive Alerts ([PR #71](https://github.com/shostwp-byte/spanel/pull/71))
+- Bổ sung `sync_external_job()` & `track_job()` trong `job_queue.py`, phản chiếu trực tiếp toàn bộ tiến độ & log của **Backup / Restore / SFTP Backup, Cấp SSL, Cài PHP, Quét Malware** vào **Live Task Drawer**.
+- Nối đầy đủ cả 5 cảnh báo chủ động (`disk_usage_high`, `ssl_expiring_soon`, `malware_detected`, `brute_force_spike`, `backup_failed`) tới các bộ thu thập thật trên máy chủ (đọc hạn chứng chỉ SSL, số IP Fail2ban đang chặn, kết quả quét mã độc, và nhánh lỗi Backup).
+
+### 🖥️ Interactive PTY Web Terminal (Mount Namespace) & Security CI Gates ([PR #72](https://github.com/shostwp-byte/spanel/pull/72))
+- **Interactive PTY Shell thật (`70-terminal-pty.sh`, `terminal.py`, `Terminal.jsx`):** Khởi chạy phiên bash tương tác song công bằng `systemd-run --pty` trong `user-<uid>.slice` với `PrivateTmp=yes`, `ProtectProc=invisible`, `TemporaryFileSystem=/home:ro` + `BindPaths=/home/<user>` (ẩn hoàn toàn `/home` và tiến trình khách khác) và hỗ trợ `TIOCSWINSZ` resize, pipe `|`, wildcard `*.php`, `>`, `nano`/`vim`.
+- **Nâng cấp GitHub Actions CI (22 checks):** Bổ sung job **Live `nginx -t`** kiểm chứng cú pháp thực tế cho cả 4 mẫu vhost (`WordPress + SSL + FastCGI Cache`, `Laravel + Cache Bypass`, `Static`, `Node.js Proxy`) và job **Security Static Analysis** chạy `shellcheck`, `bandit` (0 lỗi High sau khi bổ sung `usedforsecurity=False` & kiểm duyệt `# nosec`) và `pip-audit`.
+
+### 📜 Chuẩn hóa Pháp lý `AGPL-3.0` ([PR #73](https://github.com/shostwp-byte/spanel/pull/73))
+- Bổ sung tệp [NOTICE](NOTICE) và cập nhật mục bản quyền trong [README.md](README.md) tuân thủ đầy đủ Điều 4, 5 & 13 giấy phép **GNU AGPL-3.0** (ghi nhận nguồn gốc `BNIX-VN/bpanel` và nhật ký mở rộng của SPanel).
+
+---
+
 ## [v1.3.0] — 2026-12-18
 
 Bản phát hành hoàn tất toàn bộ **Giai đoạn 3 (Tính năng Thương mại & Cạnh tranh: Telemetry 30 ngày, Cảnh báo chủ động, Nginx HTTP/3 + Brotli + 1-Click Page Cache, PostgreSQL & Per-User Redis ACL)** ([PR #64](https://github.com/shostwp-byte/spanel/pull/64) – [PR #67](https://github.com/shostwp-byte/spanel/pull/67)):
