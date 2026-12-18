@@ -383,6 +383,31 @@ jobs:
       - name: Build
         working-directory: frontend
         run: npm run build
+      - name: Check E2E smoke script syntax
+        working-directory: frontend
+        run: node --check e2e/smoke.mjs
+
+  frontend-e2e:
+    name: Frontend E2E & Responsive Smoke (Playwright)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Install frontend dependencies & build dist
+        working-directory: frontend
+        run: |
+          npm install --no-audit --no-fund --legacy-peer-deps --ignore-scripts
+          npm run build
+      - name: Install Playwright & Chromium (CI-only, keeps VPS package.json lean)
+        working-directory: frontend
+        run: |
+          npm install --no-save --no-audit --no-fund playwright
+          npx playwright install --with-deps chromium
+      - name: Run Playwright E2E & responsive smoke suite
+        working-directory: frontend
+        run: node e2e/smoke.mjs
 
   large-deletion-guard:
     name: Large deletion guard
