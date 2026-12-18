@@ -192,7 +192,8 @@ def test_panel_cors_gzip_app_installer_and_login_role_ordering(monkeypatch):
     # Application menu group (Docker gated by appsFeatureEnabled; Node.js, Laravel & WordPress Manager always shown),
     # App Installer removed, activeUser/activeRole ordering, and ChunkErrorBoundary chunk vs runtime error distinction
     app_src = APP_JSX.read_text(encoding="utf-8")
-    user_pages_block = app_src.split("const USER_ALLOWED_PAGES = new Set([", 1)[1].split("]);", 1)[0]
+    router_src = (ROOT / "frontend" / "src" / "utils" / "panelRouter.js").read_text(encoding="utf-8")
+    user_pages_block = router_src.split("export const USER_ALLOWED_PAGES = new Set([", 1)[1].split("]);", 1)[0]
     for app_key in ("docker_manager", "nodejs_manager", "laravel_manager", "wordpress_manager"):
         assert f"'{app_key}'" in user_pages_block
     assert "'app_installer'" not in user_pages_block
