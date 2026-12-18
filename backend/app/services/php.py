@@ -40,6 +40,46 @@ def _strip_ini_value(raw: str) -> str:
     return val.strip('"').strip("'").strip()
 
 
+_AUTOTUNE_MANAGED_FIELDS = (
+    ("opcache_memory_consumption", "opcache.memory_consumption", int),
+    ("opcache_interned_strings_buffer", "opcache.interned_strings_buffer", int),
+    ("opcache_max_accelerated_files", "opcache.max_accelerated_files", int),
+    ("opcache_revalidate_freq", "opcache.revalidate_freq", int),
+    ("opcache_validate_timestamps", "opcache.validate_timestamps", int),
+    ("realpath_cache_size", "realpath_cache_size", _safe_ini_value),
+    ("realpath_cache_ttl", "realpath_cache_ttl", int),
+)
+
+
+def _read_autotune_baseline(php_version: str) -> dict:
+    """Read values currently managed by 95-spanel-tune.ini (excluding 99-spanel.ini)."""
+    tune_path = PHP_ETC_DIR / php_version / "fpm" / "conf.d" / "95-spanel-tune.ini"
+    baseline: dict = {}
+    if not tune_path.is_file():
+        return baseline
+    for line in tune_path.read_text(encoding="utf-8", errors="ignore").splitlines():
+        line = line.strip()
+        if not line or line.startswith((";", "#")) or "=" not in line:
+            continue
+        key, raw_value = [part.strip() for part in line.split("=", 1)]
+        field = _INI_KEY_TO_FIELD.get(key)
+        if not field:
+            continue
+        val = _strip_ini_value(raw_value)
+        if not val:
+            continue
+        if field in _SIZE_FIELDS:
+            baseline[field] = val.upper()
+        elif field in _INT_FIELD_BOUNDS:
+            try:
+                baseline[field] = int(val)
+            except ValueError:
+                continue
+        elif field == "opcache_validate_timestamps":
+            baseline[field] = _normalize_zero_one(val)
+    return baseline
+
+
 def update_php_ini(payload: PhpConfigUpdate) -> str:
     php_version = payload.php_version
     if php_version not in SUPPORTED_PHP_VERSIONS:
@@ -57,20 +97,18 @@ def update_php_ini(payload: PhpConfigUpdate) -> str:
     ]
     if payload.max_file_uploads is not None:
         lines.append(f"max_file_uploads = {int(payload.max_file_uploads)}")
-    if payload.opcache_memory_consumption is not None:
-        lines.append(f"opcache.memory_consumption = {int(payload.opcache_memory_consumption)}")
-    if payload.opcache_interned_strings_buffer is not None:
-        lines.append(f"opcache.interned_strings_buffer = {int(payload.opcache_interned_strings_buffer)}")
-    if payload.opcache_max_accelerated_files is not None:
-        lines.append(f"opcache.max_accelerated_files = {int(payload.opcache_max_accelerated_files)}")
-    if payload.opcache_revalidate_freq is not None:
-        lines.append(f"opcache.revalidate_freq = {int(payload.opcache_revalidate_freq)}")
-    if payload.opcache_validate_timestamps is not None:
-        lines.append(f"opcache.validate_timestamps = {int(payload.opcache_validate_timestamps)}")
-    if payload.realpath_cache_size:
-        lines.append(f"realpath_cache_size = {_safe_ini_value(payload.realpath_cache_size)}")
-    if payload.realpath_cache_ttl is not None:
-        lines.append(f"realpath_cache_ttl = {int(payload.realpath_cache_ttl)}")
+    # P3 #2: Avoid pinning OPcache / realpath directives in 99-spanel.ini when they
+    # already match 95-spanel-tune.ini so Auto-tune remains free to adjust them.
+    tune_baseline = _read_autotune_baseline(php_version)
+    for field_name, ini_key, formatter in _AUTOTUNE_MANAGED_FIELDS:
+        raw_val = getattr(payload, field_name, None)
+        if raw_val is None or raw_val == "":
+            continue
+        formatted = formatter(raw_val)
+        comparable = str(formatted).upper() if field_name in _SIZE_FIELDS else formatted
+        if field_name in tune_baseline and tune_baseline[field_name] == comparable:
+            continue
+        lines.append(f"{ini_key} = {formatted}")
     if payload.expose_php is not None:
         lines.append(f"expose_php = {_normalize_on_off(payload.expose_php)}")
     if payload.date_timezone:

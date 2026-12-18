@@ -366,6 +366,18 @@ def _rewrite_website_vhost(website: Website, **overrides) -> str:
             "permissions_policy",
             getattr(website, "permissions_policy", None) or "",
         ),
+        "brotli_enabled": overrides.pop(
+            "brotli_enabled",
+            getattr(website, "brotli_enabled", None),
+        ),
+        "fastcgi_cache_enabled": overrides.pop(
+            "fastcgi_cache_enabled",
+            getattr(website, "fastcgi_cache_enabled", None),
+        ),
+        "fastcgi_cache_preset": overrides.pop(
+            "fastcgi_cache_preset",
+            getattr(website, "fastcgi_cache_preset", None) or "wordpress",
+        ),
     }
     if overrides.pop("include_ssl", True):
         rewrite_kwargs.update(_rewrite_ssl_kwargs(website))
@@ -2647,7 +2659,13 @@ def get_website_performance_stack(
     current_user: User = Depends(get_current_user),
 ):
     website = _get_authorized_website(db, website_id, current_user)
-    return nginx.get_site_performance_stack(website.domain, ssl_enabled=bool(website.ssl_enabled))
+    return nginx.get_site_performance_stack(
+        website.domain,
+        ssl_enabled=bool(website.ssl_enabled),
+        db_brotli_enabled=getattr(website, "brotli_enabled", False),
+        db_fastcgi_cache_enabled=getattr(website, "fastcgi_cache_enabled", None),
+        db_cache_preset=getattr(website, "fastcgi_cache_preset", "wordpress"),
+    )
 
 
 @router.put("/{website_id}/performance")
@@ -2669,6 +2687,10 @@ def update_website_performance_stack(
         )
     except (ValueError, FileNotFoundError, RuntimeError) as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+    website.brotli_enabled = bool(res["brotli_enabled"])
+    website.fastcgi_cache_enabled = bool(res["fastcgi_cache_enabled"])
+    website.fastcgi_cache_preset = str(res["cache_preset"] or "wordpress")
+    db.commit()
     log_action(
         db,
         current_user.id,
@@ -2688,7 +2710,7 @@ def purge_website_fastcgi_cache(
     current_user: User = Depends(get_current_user),
 ):
     website = _get_authorized_website(db, website_id, current_user)
-    res = nginx.purge_site_fastcgi_cache(website.domain)
+    res = nginx.purge_site_fastcgi_cache(website.domain, aliases=_alias_domains(website))
     log_action(
         db,
         current_user.id,

@@ -7213,6 +7213,38 @@ case "$cmd" in
     find /var/cache/nginx/spanel-fastcgi -mindepth 1 -delete
     ;;
 
+  fastcgi-cache-purge-domain)
+    [[ $# -ge 1 && $# -le 64 ]] || deny "usage: fastcgi-cache-purge-domain <domain> [alias...]"
+    for _h in "$@"; do
+      require_domain "$_h"
+    done
+    install -d -o www-data -g www-data -m 0755 /var/cache/nginx/spanel-fastcgi
+    python3 - /var/cache/nginx/spanel-fastcgi "$@" <<'PY'
+import pathlib, re, sys
+root = pathlib.Path(sys.argv[1])
+hosts = [h.strip().lower() for h in sys.argv[2:] if h.strip()]
+pattern = re.compile(
+    b"KEY:[ \\t]*(?:https?)(?:GET|HEAD)(?:"
+    + b"|".join(re.escape(h.encode("ascii")) for h in hosts)
+    + b")(?:/|\\r|\\n|$)"
+)
+removed = 0
+if root.is_dir():
+    for p in root.rglob("*"):
+        if not p.is_file() or p.is_symlink():
+            continue
+        try:
+            with p.open("rb") as fh:
+                head = fh.read(512)
+            if pattern.search(head):
+                p.unlink(missing_ok=True)
+                removed += 1
+        except OSError:
+            continue
+print(f"files_removed={removed}")
+PY
+    ;;
+
   # ---- updates ----------------------------------------------------------
   updates-status)
     echo "SPanel release status:"
