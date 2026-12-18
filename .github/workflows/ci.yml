@@ -431,7 +431,7 @@ jobs:
           COMMAND_DRY_RUN: "true"
         run: |
           python - <<'PY'
-          import subprocess, tempfile
+          import shutil, subprocess, tempfile
           from pathlib import Path
           from app.services import nginx
 
@@ -440,6 +440,10 @@ jobs:
           cache_dir = tmp / "fastcgi_cache"
           sites_dir.mkdir(parents=True, exist_ok=True)
           cache_dir.mkdir(parents=True, exist_ok=True)
+          for inc in ("fastcgi_params", "proxy_params", "mime.types"):
+              src = Path("/etc/nginx") / inc
+              if src.is_file():
+                  shutil.copy(src, tmp / inc)
 
           # Prepare managed SSL & custom include directories expected by render_vhost()
           ssl_dir = Path("/etc/nginx/spanel/ssl/sites/wp.ci.example.com")

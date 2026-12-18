@@ -1,4 +1,5 @@
-# /usr/local/lib/spanel-helper.d/20-dns.sh
+# shellcheck shell=bash
+# Module: /usr/local/lib/spanel-helper.d/20-dns.sh
 # Sourced strictly via spanel-helper's allowlisted module loader.
 
 # ---- DNS Manager (PowerDNS, optional) -----------------------------------------
