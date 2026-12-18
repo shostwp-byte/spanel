@@ -58,10 +58,70 @@ def test_pg_ident_and_redis_acl_prefix_isolation(tmp_path, monkeypatch):
         stored = pg_redis.get_user_redis_acl(10)
         assert stored is not None
         assert "password" not in stored
+        assert "password_enc" not in stored
+        assert "-scan" in stored["restrictions"]
+        assert "-randomkey" in stored["restrictions"]
         assert pg_redis.get_user_redis_acl(20) is None
+        # Mismatched username on reused owner_id must not leak old tenant's ACL (V12)
+        assert pg_redis.get_user_redis_acl(10, owner_username="new_owner") is None
 
-        assert pg_redis.revoke_user_redis_acl(owner_id=10) is True
+        # V3: Stable ACL password reuse when rotate=False
+        acl_again = pg_redis.resolve_app_redis_config(owner_id=10, owner_username="alice")
+        assert acl_again["mode"] == "acl"
+        assert acl_again["password"] == acl["password"]
+
+        # Explicit rotate=True issues a new password
+        acl_rotated = pg_redis.provision_user_redis_acl(owner_id=10, owner_username="alice", rotate=True)
+        assert acl_rotated["password"] != acl["password"]
+
+        # V1: Reject dangerous password characters ($, \, quotes, spaces)
+        for bad_pw in (
+            "aaaaaaaaaaaa$$ \\! id >/tmp/x #",
+            "PasswordWith$Dollar123",
+            "PasswordWith\\Slash123",
+            "PasswordWith'Quote123",
+            'PasswordWith"Quote123',
+            "Password With Spaces 123",
+        ):
+            try:
+                pg_redis.create_postgres_database(
+                    owner_id=10,
+                    owner_username="alice",
+                    raw_name="badpw",
+                    password=bad_pw,
+                    database_limit=5,
+                )
+                raise AssertionError(f"Should have rejected unsafe password: {bad_pw!r}")
+            except ValueError:
+                pass
+
+        # P3 #12: Combined MySQL + PG database limit enforcement
+        try:
+            pg_redis.create_postgres_database(
+                owner_id=10,
+                owner_username="alice",
+                raw_name="overlimit",
+                database_limit=2,
+                existing_mysql_count=1,
+            )
+            raise AssertionError("Combined MySQL + PG count should hit database_limit=2")
+        except ValueError:
+            pass
+
+        # P3 #12: Long usernames (>16 chars) do not collide in PG identifier prefix
+        id_a = pg_redis.normalize_pg_ident("company_customer_alpha", "app")
+        id_b = pg_redis.normalize_pg_ident("company_customer_beta", "app")
+        assert id_a != id_b
+
+        # V12: Teardown drops PG DBs, revokes ACL, and disables Redis socket
+        pg_redis.provision_user_redis_socket(owner_id=10, linux_user="alice", owner_username="alice")
+        cleaned = pg_redis.teardown_owner_resources(10)
+        assert "alice_laravel" in cleaned["postgres_dbs"]
+        assert cleaned["redis_acl_revoked"] is True
+        assert cleaned["redis_socket_disabled"] is True
+        assert pg_redis.list_postgres_databases(10, is_admin=False) == []
         assert pg_redis.get_user_redis_acl(10) is None
+        assert pg_redis.get_user_redis_socket(10) is None
     finally:
         pg_redis.set_state_path_for_tests(None)
 
@@ -75,7 +135,9 @@ def test_pg_redis_api_rbac_and_helper_module_registered(tmp_path, monkeypatch):
         assert '"60-pg-redis.sh"' in helper_text
         assert "pg-db-create)" in helper_text
         assert "redis-acl-set)" in helper_text
-        assert '"-@dangerous" "-@admin" "-@blocking"' in mod_text
+        assert "-@dangerous -@admin -@blocking -scan -randomkey" in mod_text
+        assert "DO \\$\\$" not in mod_text
+        assert "/etc/spanel/redis" in mod_text
 
         app = FastAPI()
         app.include_router(pg_redis_api.router, prefix="/api")

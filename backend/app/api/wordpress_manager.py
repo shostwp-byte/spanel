@@ -3256,6 +3256,51 @@ class WpRedisTogglePayload(BaseModel):
     use_unix_socket: bool = True
 
 
+_WP_REDIS_BLOCK_BEGIN = "/* BEGIN SPANEL REDIS OBJECT CACHE */"
+_WP_REDIS_BLOCK_END = "/* END SPANEL REDIS OBJECT CACHE */"
+
+
+def _php_single_quoted(val: str) -> str:
+    return "'" + str(val).replace("\\", "\\\\").replace("'", "\\'") + "'"
+
+
+def _render_wp_redis_block(constants: Dict[str, Any]) -> str:
+    lines = [_WP_REDIS_BLOCK_BEGIN]
+    for key, val in constants.items():
+        if isinstance(val, bool):
+            php_val = "true" if val else "false"
+        elif isinstance(val, int):
+            php_val = str(val)
+        elif isinstance(val, list):
+            items = ", ".join(_php_single_quoted(x) for x in val)
+            php_val = f"[{items}]"
+        else:
+            php_val = _php_single_quoted(str(val))
+        lines.append(f"if (!defined('{key}')) {{ define('{key}', {php_val}); }}")
+    lines.append(_WP_REDIS_BLOCK_END)
+    return "\n".join(lines)
+
+
+def _strip_wp_redis_block(wp_config_text: str) -> str:
+    pattern = re.compile(
+        re.escape(_WP_REDIS_BLOCK_BEGIN) + r".*?" + re.escape(_WP_REDIS_BLOCK_END) + r"\n?",
+        re.DOTALL,
+    )
+    return pattern.sub("", wp_config_text)
+
+
+def _apply_wp_redis_block(wp_config_text: str, block: str) -> str:
+    cleaned = _strip_wp_redis_block(wp_config_text)
+    if not block:
+        return cleaned
+    for marker in ("/* That's all, stop editing!", "/* Add any custom values", "require_once ABSPATH"):
+        idx = cleaned.find(marker)
+        if idx != -1:
+            return cleaned[:idx] + block + "\n\n" + cleaned[idx:]
+    sep = "\n" if cleaned.endswith("\n") else "\n\n"
+    return cleaned + sep + block + "\n"
+
+
 @router.post("/{website_id}/redis-object-cache")
 def toggle_wordpress_redis_object_cache(
     website_id: int,
@@ -3263,42 +3308,65 @@ def toggle_wordpress_redis_object_cache(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    """Enable or disable isolated Per-User Redis Object Cache for a WordPress site (PR-15)."""
+    """Enable or disable isolated Per-User Redis Object Cache for a WordPress site (PR-15 / R25)."""
     from app.services import pg_redis as pg_redis_svc
 
-    site = _get_authorized_website(db, website_id, current_user)
-    linux_user, _site_root, wp_dir = _resolve_wp_paths(site, db)
+    site = _get_accessible_website(website_id, db, current_user)
+    linux_user, site_root, wp_dir = _resolve_site_paths(site, db)
+    site_owner = db.query(User).filter(User.id == site.owner_id).first()
+    owner_username = site_owner.username if site_owner else linux_user
     php_ver = site.php_version or "8.3"
 
     if not payload.enabled:
         if not settings.command_dry_run:
             _run_wp_cli(linux_user, php_ver, wp_dir, ["redis", "disable"])
             _run_wp_cli(linux_user, php_ver, wp_dir, ["plugin", "deactivate", "redis-cache"])
+            existing_cfg = _read_wp_file_text(wp_dir, "wp-config.php", linux_user=linux_user, site_root=site_root)
+            if existing_cfg and _WP_REDIS_BLOCK_BEGIN in existing_cfg:
+                _write_wp_file_text(
+                    linux_user,
+                    site_root,
+                    wp_dir,
+                    "wp-config.php",
+                    _strip_wp_redis_block(existing_cfg),
+                    mode="0640",
+                )
         return {"enabled": False, "domain": site.domain, "mode": "disabled"}
 
     if payload.use_unix_socket:
-        cfg = pg_redis_svc.provision_user_redis_socket(owner_id=site.owner_id, linux_user=linux_user)
-        constants = {
+        cfg = pg_redis_svc.provision_user_redis_socket(
+            owner_id=site.owner_id,
+            linux_user=linux_user,
+            owner_username=owner_username,
+        )
+        constants: Dict[str, Any] = {
             "WP_REDIS_SCHEME": "unix",
             "WP_REDIS_PATH": cfg["socket_path"],
             "WP_REDIS_PREFIX": f"{site.domain}:",
-            "WP_CACHE": "true",
+            "WP_CACHE": True,
         }
     else:
-        cfg = pg_redis_svc.provision_user_redis_acl(owner_id=site.owner_id, owner_username=current_user.username)
+        cfg = pg_redis_svc.provision_user_redis_acl(
+            owner_id=site.owner_id,
+            owner_username=owner_username,
+            rotate=False,
+        )
         constants = {
             "WP_REDIS_SCHEME": "tcp",
             "WP_REDIS_HOST": cfg["host"],
-            "WP_REDIS_PORT": str(cfg["port"]),
-            "WP_REDIS_PASSWORD": json.dumps([cfg["redis_username"], cfg["password"]]),
+            "WP_REDIS_PORT": int(cfg["port"]),
+            "WP_REDIS_PASSWORD": [cfg["redis_username"], cfg["password"]],
             "WP_REDIS_PREFIX": f"{cfg['key_prefix'].rstrip('*')}{site.domain}:",
-            "WP_CACHE": "true",
+            "WP_CACHE": True,
         }
 
+    # Write constants via stdin into wp-config.php (never pass Redis password in wp-cli argv).
     if not settings.command_dry_run:
-        for k, v in constants.items():
-            raw_flag = ["--raw"] if k in ("WP_CACHE", "WP_REDIS_PORT", "WP_REDIS_PASSWORD") else []
-            _run_wp_cli(linux_user, php_ver, wp_dir, ["config", "set", k, v, *raw_flag])
+        existing_cfg = _read_wp_file_text(wp_dir, "wp-config.php", linux_user=linux_user, site_root=site_root)
+        if not existing_cfg:
+            raise HTTPException(status_code=400, detail="wp-config.php not found in WordPress directory.")
+        updated_cfg = _apply_wp_redis_block(existing_cfg, _render_wp_redis_block(constants))
+        _write_wp_file_text(linux_user, site_root, wp_dir, "wp-config.php", updated_cfg, mode="0640")
         _run_wp_cli(linux_user, php_ver, wp_dir, ["plugin", "install", "redis-cache", "--activate"])
         _run_wp_cli(linux_user, php_ver, wp_dir, ["redis", "enable"])
 

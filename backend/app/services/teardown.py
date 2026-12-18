@@ -37,7 +37,7 @@ from __future__ import annotations
 import logging
 
 from app.models.entities import DatabaseAccount, NodejsInstance, SftpAccount, SiteApp, WebauthnCredential
-from app.services import db_backends, mariadb, sftp_accounts, site_apps
+from app.services import db_backends, mariadb, pg_redis, sftp_accounts, site_apps
 
 logger = logging.getLogger("spanel.teardown")
 
@@ -207,8 +207,10 @@ def purge_owned_resources(db, owner_id: int) -> dict[str, list[str]]:
     - website-attached databases are dropped by the website path, and this
     sweep then catches whatever is left.
     """
+    pg_redis_cleanup = pg_redis.teardown_owner_resources(owner_id)
     return {
         "databases": purge_owner_databases(db, owner_id),
+        "postgres_databases": pg_redis_cleanup["postgres_dbs"],
         "applications": purge_owner_apps(db, owner_id),
         "sftp_accounts": purge_owner_sftp_accounts(db, owner_id),
         "passkeys": purge_owner_passkeys(db, owner_id),
