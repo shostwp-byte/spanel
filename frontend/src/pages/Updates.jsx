@@ -323,21 +323,21 @@ export function UpdatesPage({ request, isAdmin }) {
     const res = await request(
       '/updates/php/config',
       { method: 'POST', body: JSON.stringify(payload) },
-      t('Đang lưu cấu hình Smart PHP Auto-Patch...')
+      t('Saving Smart PHP Auto-Patch settings...')
     );
     setPhpSavingConfig(false);
     if (res?.php_smart_guard) {
       setUpdatesStatus(prev => (prev ? { ...prev, php_smart_guard: res.php_smart_guard } : prev));
-      setNotice(t('Đã lưu cấu hình Smart PHP Auto-Patch thành công.'));
+      setNotice(t('Smart PHP Auto-Patch settings saved successfully.'));
     }
   }
 
   async function handleRunPhpPatch(branch = null) {
-    const label = branch ? `PHP ${branch}` : t('tất cả các phiên bản PHP');
+    const label = branch ? `PHP ${branch}` : t('all PHP versions');
     if (
       !(await confirmDialog(
         t(
-          'Thực hiện cập nhật bản vá bảo mật cho {label} ngay bây giờ? Hệ thống chỉ nâng cấp trong cùng nhánh major.minor, kiểm tra cú pháp php-fpm -t và reload mượt mà (Zero-Downtime, không làm gián đoạn website).',
+          'Apply security patches for {label} now? Only packages within the same major.minor branch are upgraded, validating php-fpm -t before a zero-downtime reload.',
           { label }
         )
       ))
@@ -351,14 +351,14 @@ export function UpdatesPage({ request, isAdmin }) {
         method: 'POST',
         body: JSON.stringify({ versions: branch ? [branch] : null }),
       },
-      t('Đang cập nhật bản vá bảo mật PHP & kiểm tra Zero-Downtime Reload...')
+      t('Applying PHP security patches & checking zero-downtime reload...')
     );
     setPhpPatchingBranch('');
     if (res) {
       if (res.php_smart_guard) {
         setUpdatesStatus(prev => (prev ? { ...prev, php_smart_guard: res.php_smart_guard } : prev));
       }
-      setNotice(res.summary || t('Đã hoàn tất cập nhật bản vá bảo mật PHP an toàn.'));
+      setNotice(res.summary || t('Safe PHP security patch update completed.'));
     }
   }
 
@@ -378,11 +378,11 @@ export function UpdatesPage({ request, isAdmin }) {
   }
 
   async function handleRunCoreStackPatch(pkg = null) {
-    const label = pkg || t('tất cả dịch vụ Core Stack (Nginx, MariaDB, Redis, PowerDNS, Mail, OpenSSL, Fail2ban)');
+    const label = pkg || t('all Core Stack services (Nginx, MariaDB, Redis, PowerDNS, Mail, OpenSSL, Fail2ban)');
     if (
       !(await confirmDialog(
         t(
-          'Thực hiện cập nhật bản vá bảo mật cho {label} ngay bây giờ? Hệ thống chỉ nâng cấp gói hiện có (--only-upgrade), giữ nguyên cấu hình (confold) và reload mượt mà (Zero-Downtime).',
+          'Apply security patches for {label} now? Only installed packages are upgraded (--only-upgrade), keeping existing configs (confold) with zero-downtime reload.',
           { label }
         )
       ))
@@ -396,14 +396,14 @@ export function UpdatesPage({ request, isAdmin }) {
         method: 'POST',
         body: JSON.stringify({ packages: pkg ? [pkg] : null }),
       },
-      t('Đang cập nhật bản vá bảo mật Core Stack & kiểm tra Zero-Downtime Reload...')
+      t('Applying Core Stack security patches & checking zero-downtime reload...')
     );
     setCorePatchingPkg('');
     if (res) {
       if (res.core_stack) {
         setUpdatesStatus(prev => (prev ? { ...prev, core_stack: res.core_stack } : prev));
       }
-      setNotice(res.summary || t('Đã hoàn tất cập nhật bản vá bảo mật Core Stack an toàn.'));
+      setNotice(res.summary || t('Safe Core Stack security patch update completed.'));
     }
   }
 
@@ -1026,7 +1026,7 @@ export function UpdatesPage({ request, isAdmin }) {
             <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
               <CheckCircle size={17} style={{ color: '#10b981', flexShrink: 0 }} />
               <strong style={{ fontSize: '14.5px', color: 'var(--text)' }}>
-                {t('Smart PHP Auto-Patch: Hệ thống vừa cập nhật bản vá bảo mật PHP an toàn')}
+                {t('Smart PHP Auto-Patch: Safe PHP security patches were just applied')}
               </strong>
               <span className="badge ok">{t('Zero-Downtime Verified')}</span>
             </div>
@@ -1045,7 +1045,7 @@ export function UpdatesPage({ request, isAdmin }) {
             style={{ height: '34px', padding: '0 14px' }}
             onClick={() => handleAcknowledgePhpUpdates(null)}
           >
-            <CheckCircle size={13} /> {t('Đã xem / Xác nhận')}
+            <CheckCircle size={13} /> {t('Acknowledge')}
           </button>
         </div>
       )}
@@ -1081,20 +1081,20 @@ export function UpdatesPage({ request, isAdmin }) {
               </strong>
               <span className={`badge ${phpUpdatableCount > 0 ? 'warn' : 'ok'}`}>
                 {phpUpdatableCount > 0
-                  ? t('{n} bản vá bảo mật mới', { n: phpUpdatableCount })
-                  : t('Tất cả nhánh PHP đã mới nhất')}
+                  ? t('{n} new security patches', { n: phpUpdatableCount })
+                  : t('All PHP branches are up to date')}
               </span>
               <span className={`badge ${phpConfigForm.harden_mode !== 'off' ? 'ok' : 'warn'}`}>
                 {phpConfigForm.harden_mode === 'strict'
-                  ? t('FPM Hardening: Nghiêm ngặt (Strict)')
+                  ? t('FPM Hardening: Strict')
                   : phpConfigForm.harden_mode === 'balanced'
-                    ? t('FPM Hardening: Cân bằng')
-                    : t('FPM Hardening: Tắt')}
+                    ? t('FPM Hardening: Balanced')
+                    : t('FPM Hardening: Off')}
               </span>
             </div>
             <span style={{ display: 'block', marginTop: '4px', fontSize: '12.5px', color: 'var(--text-muted)', lineHeight: 1.45 }}>
               {t(
-                'Tự động nhận diện các bản cập nhật bảo mật mới nhất cho từng nhánh PHP đang cài đặt và nâng cấp an toàn trong cùng nhánh major.minor (kiểm tra cú pháp php-fpm -t và reload mượt mà, không làm gián đoạn hoạt động của máy chủ).'
+                'Automatically detect the latest security updates for each installed PHP branch and upgrade safely within the same major.minor branch (validating php-fpm -t with zero-downtime reload).'
               )}
             </span>
           </div>
@@ -1109,10 +1109,10 @@ export function UpdatesPage({ request, isAdmin }) {
             >
               <RefreshCw size={14} className={phpPatchingBranch === 'all' ? 'spin' : ''} />
               {phpPatchingBranch === 'all'
-                ? t('Đang cập nhật PHP an toàn...')
+                ? t('Safely updating PHP...')
                 : phpUpdatableCount > 0
-                  ? t('Cập nhật bản vá PHP ngay ({n})', { n: phpUpdatableCount })
-                  : t('Kiểm tra & Đồng bộ bảo mật PHP')}
+                  ? t('Update PHP patches now ({n})', { n: phpUpdatableCount })
+                  : t('Check & Sync PHP Security')}
             </button>
           </div>
         </div>
@@ -1130,7 +1130,7 @@ export function UpdatesPage({ request, isAdmin }) {
           }}
         >
           <label style={fieldLabelStyle}>
-            <span style={fieldTitleStyle}>{t('Tự động cập nhật bản vá PHP (Zero-Downtime)')}</span>
+            <span style={fieldTitleStyle}>{t('Auto-update PHP security patches (Zero-Downtime)')}</span>
             <select
               style={selectInputStyle}
               value={phpConfigForm.auto_patch_enabled ? 'on' : 'off'}
@@ -1138,13 +1138,13 @@ export function UpdatesPage({ request, isAdmin }) {
                 setPhpConfigForm(prev => ({ ...prev, auto_patch_enabled: e.target.value === 'on' }))
               }
             >
-              <option value="on">{t('Bật — Tự động vá lỗi an toàn & thông báo')}</option>
-              <option value="off">{t('Tắt — Chỉ cảnh báo khi có bản vá mới')}</option>
+              <option value="on">{t('Enabled — Auto-patch safely & notify')}</option>
+              <option value="off">{t('Disabled — Alert only when patches are available')}</option>
             </select>
           </label>
 
           <label style={fieldLabelStyle}>
-            <span style={fieldTitleStyle}>{t('Khung giờ tự động vá lỗi PHP')}</span>
+            <span style={fieldTitleStyle}>{t('Automatic PHP patching window')}</span>
             <select
               style={selectInputStyle}
               value={phpConfigForm.preferred_window}
@@ -1152,15 +1152,15 @@ export function UpdatesPage({ request, isAdmin }) {
                 setPhpConfigForm(prev => ({ ...prev, preferred_window: e.target.value }))
               }
             >
-              <option value="03:00">{t('03:00 AM (Ban đêm — Khuyên dùng)')}</option>
+              <option value="03:00">{t('03:00 AM (Overnight — Recommended)')}</option>
               <option value="02:00">02:00 AM</option>
               <option value="04:00">04:00 AM</option>
-              <option value="immediate">{t('Cập nhật ngay khi phát hiện bản vá')}</option>
+              <option value="immediate">{t('Update immediately when patches are detected')}</option>
             </select>
           </label>
 
           <label style={fieldLabelStyle}>
-            <span style={fieldTitleStyle}>{t('Bảo vệ hàm hệ thống PHP-FPM (Security Hardening)')}</span>
+            <span style={fieldTitleStyle}>{t('PHP-FPM System Function Protection (Security Hardening)')}</span>
             <select
               style={selectInputStyle}
               value={phpConfigForm.harden_mode}
@@ -1173,12 +1173,12 @@ export function UpdatesPage({ request, isAdmin }) {
               }
             >
               <option value="strict">
-                {t('Nghiêm ngặt — Khóa 15 hàm Shell & CGI (Khuyên dùng)')}
+                {t('Strict — Disable 15 Shell & CGI functions (Recommended)')}
               </option>
               <option value="balanced">
-                {t('Cân bằng — Khóa system/passthru/pcntl (Tương thích cũ)')}
+                {t('Balanced — Disable system/passthru/pcntl (Legacy compatible)')}
               </option>
-              <option value="off">{t('Tắt lớp khóa hàm tự động')}</option>
+              <option value="off">{t('Disable automatic function locking')}</option>
             </select>
           </label>
 
@@ -1190,7 +1190,7 @@ export function UpdatesPage({ request, isAdmin }) {
               disabled={!!loading || phpSavingConfig}
               onClick={handleSavePhpSmartConfig}
             >
-              {phpSavingConfig ? t('Đang lưu...') : t('Lưu cấu hình Smart PHP')}
+              {phpSavingConfig ? t('Saving...') : t('Save Smart PHP Settings')}
             </button>
           </div>
         </div>
@@ -1201,12 +1201,12 @@ export function UpdatesPage({ request, isAdmin }) {
             <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left', fontSize: '13.5px' }}>
               <thead>
                 <tr style={{ background: 'var(--surface-alt)', borderBottom: '1px solid var(--border)' }}>
-                  <th style={{ padding: '10px 20px' }}>{t('Nhánh PHP')}</th>
-                  <th style={{ padding: '10px 16px' }}>{t('Phiên bản đang chạy')}</th>
-                  <th style={{ padding: '10px 16px' }}>{t('Bản vá mới nhất (APT Repo)')}</th>
-                  <th style={{ padding: '10px 16px' }}>{t('Trạng thái PHP-FPM')}</th>
-                  <th style={{ padding: '10px 16px' }}>{t('Bảo mật PHP-FPM')}</th>
-                  <th style={{ padding: '10px 20px', textAlign: 'right' }}>{t('Thao tác')}</th>
+                  <th style={{ padding: '10px 20px' }}>{t('PHP Branch')}</th>
+                  <th style={{ padding: '10px 16px' }}>{t('Running Version')}</th>
+                  <th style={{ padding: '10px 16px' }}>{t('Latest patch (APT Repo)')}</th>
+                  <th style={{ padding: '10px 16px' }}>{t('PHP-FPM Status')}</th>
+                  <th style={{ padding: '10px 16px' }}>{t('PHP-FPM Security')}</th>
+                  <th style={{ padding: '10px 20px', textAlign: 'right' }}>{t('Actions')}</th>
                 </tr>
               </thead>
               <tbody>
@@ -1226,8 +1226,8 @@ export function UpdatesPage({ request, isAdmin }) {
                           <code>{row.latest_version || row.current_version}</code>
                           <span className={`badge ${hasUpd ? 'warn' : 'ok'}`}>
                             {hasUpd
-                              ? t('Có bản vá mới ({n} gói)', { n: row.upgradable_count || 1 })
-                              : t('Đã mới nhất')}
+                              ? t('Patch available ({n} packages)', { n: row.upgradable_count || 1 })
+                              : t('Up to date')}
                           </span>
                         </div>
                       </td>
@@ -1246,11 +1246,11 @@ export function UpdatesPage({ request, isAdmin }) {
                           }
                         >
                           {hard.protected
-                            ? t('Đã bảo vệ ({mode} · {n} hàm bị khóa)', {
+                            ? t('Protected ({mode} · {n} functions disabled)', {
                                 mode: hard.mode === 'strict' ? 'Strict' : hard.mode === 'balanced' ? 'Balanced' : 'Custom',
                                 n: hard.disabled_count || 0,
                               })
-                            : t('Chưa bật khóa hàm')}
+                            : t('Function lock disabled')}
                         </span>
                       </td>
                       <td style={{ padding: '10px 20px', textAlign: 'right' }}>
@@ -1263,10 +1263,10 @@ export function UpdatesPage({ request, isAdmin }) {
                         >
                           <RefreshCw size={12} className={phpPatchingBranch === row.branch ? 'spin' : ''} />
                           {phpPatchingBranch === row.branch
-                            ? t('Đang vá...')
+                            ? t('Patching...')
                             : hasUpd
-                              ? t('Cập nhật ngay')
-                              : t('Đồng bộ lại')}
+                              ? t('Update now')
+                              : t('Re-sync')}
                         </button>
                       </td>
                     </tr>
@@ -1287,7 +1287,7 @@ export function UpdatesPage({ request, isAdmin }) {
             }}
           >
             <strong style={{ fontSize: '12.5px', color: 'var(--text-secondary)', display: 'block', marginBottom: '8px' }}>
-              {t('Lịch sử cập nhật bảo mật PHP gần đây (Audit Trail):')}
+              {t('Recent PHP security update history (Audit Trail):')}
             </strong>
             <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
               {phpRecentUpdates.slice(0, 4).map(rec => (
@@ -1308,7 +1308,7 @@ export function UpdatesPage({ request, isAdmin }) {
                 >
                   <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
                     <span className={`badge ${rec.trigger === 'auto' ? 'ok' : ''}`}>
-                      {rec.trigger === 'auto' ? t('Tự động (Smart Guard)') : t('Thủ công')}
+                      {rec.trigger === 'auto' ? t('Automatic (Smart Guard)') : t('Manual')}
                     </span>
                     <span style={{ color: 'var(--text)', fontWeight: 500 }}>{rec.summary}</span>
                   </div>
@@ -1358,14 +1358,14 @@ export function UpdatesPage({ request, isAdmin }) {
                 </strong>
                 <span className={`badge ${coreUpdatableCount > 0 ? 'warn' : 'ok'}`}>
                   {coreUpdatableCount > 0
-                    ? t('{n} gói hạ tầng có bản vá mới', { n: coreUpdatableCount })
-                    : t('9/9 Dịch vụ Core Stack đã mới nhất')}
+                    ? t('{n} core packages have security patches', { n: coreUpdatableCount })
+                    : t('9/9 Core Stack services are up to date')}
                 </span>
                 <span className="badge ok">confold · Zero-Downtime Reload</span>
               </div>
               <span style={{ display: 'block', marginTop: '4px', fontSize: '12.5px', color: 'var(--text-muted)', lineHeight: 1.45 }}>
                 {t(
-                  'Giám sát và cập nhật an toàn các thành phần hạ tầng cốt lõi (Nginx, MariaDB, Redis, PowerDNS, Exim4, Dovecot, Rspamd, OpenSSL, Fail2ban) giữ nguyên cấu hình (Dpkg confold) và kiểm tra cú pháp trước khi reload.'
+                  'Monitor and safely update core infrastructure services (Nginx, MariaDB, Redis, PowerDNS, Exim4, Dovecot, Rspamd, OpenSSL, Fail2ban) while preserving existing configs (Dpkg confold) and validating syntax before reload.'
                 )}
               </span>
             </div>
@@ -1380,10 +1380,10 @@ export function UpdatesPage({ request, isAdmin }) {
               >
                 <RefreshCw size={14} className={corePatchingPkg === 'all' ? 'spin' : ''} />
                 {corePatchingPkg === 'all'
-                  ? t('Đang cập nhật Core Stack...')
+                  ? t('Updating Core Stack...')
                   : coreUpdatableCount > 0
-                    ? t('Cập nhật Core Stack ngay ({n})', { n: coreUpdatableCount })
-                    : t('Đồng bộ toàn bộ Core Stack')}
+                    ? t('Update Core Stack now ({n})', { n: coreUpdatableCount })
+                    : t('Sync Full Core Stack')}
               </button>
             </div>
           </div>
@@ -1392,12 +1392,12 @@ export function UpdatesPage({ request, isAdmin }) {
             <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left', fontSize: '13.5px' }}>
               <thead>
                 <tr style={{ background: 'var(--surface-alt)', borderBottom: '1px solid var(--border)' }}>
-                  <th style={{ padding: '10px 20px' }}>{t('Thành phần Hạ tầng')}</th>
-                  <th style={{ padding: '10px 16px' }}>{t('Gói APT')}</th>
-                  <th style={{ padding: '10px 16px' }}>{t('Phiên bản đang chạy')}</th>
-                  <th style={{ padding: '10px 16px' }}>{t('Bản vá mới nhất (APT Repo)')}</th>
-                  <th style={{ padding: '10px 16px' }}>{t('Trạng thái Dịch vụ')}</th>
-                  <th style={{ padding: '10px 20px', textAlign: 'right' }}>{t('Thao tác')}</th>
+                  <th style={{ padding: '10px 20px' }}>{t('Infrastructure Component')}</th>
+                  <th style={{ padding: '10px 16px' }}>{t('APT Package')}</th>
+                  <th style={{ padding: '10px 16px' }}>{t('Running Version')}</th>
+                  <th style={{ padding: '10px 16px' }}>{t('Latest patch (APT Repo)')}</th>
+                  <th style={{ padding: '10px 16px' }}>{t('Service Status')}</th>
+                  <th style={{ padding: '10px 20px', textAlign: 'right' }}>{t('Actions')}</th>
                 </tr>
               </thead>
               <tbody>
@@ -1416,7 +1416,7 @@ export function UpdatesPage({ request, isAdmin }) {
                         <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
                           <code>{svc.latest_version}</code>
                           <span className={`badge ${hasUpd ? 'warn' : 'ok'}`}>
-                            {hasUpd ? t('Có bản vá mới') : t('Đã mới nhất')}
+                            {hasUpd ? t('Patch available') : t('Up to date')}
                           </span>
                         </div>
                       </td>
@@ -1439,10 +1439,10 @@ export function UpdatesPage({ request, isAdmin }) {
                         >
                           <RefreshCw size={12} className={corePatchingPkg === svc.pkg ? 'spin' : ''} />
                           {corePatchingPkg === svc.pkg
-                            ? t('Đang vá...')
+                            ? t('Patching...')
                             : hasUpd
-                              ? t('Cập nhật ngay')
-                              : t('Đồng bộ')}
+                              ? t('Update now')
+                              : t('Sync')}
                         </button>
                       </td>
                     </tr>
@@ -1461,7 +1461,7 @@ export function UpdatesPage({ request, isAdmin }) {
               }}
             >
               <strong style={{ fontSize: '12.5px', color: 'var(--text-secondary)', display: 'block', marginBottom: '8px' }}>
-                {t('Lịch sử cập nhật Core Infrastructure gần đây:')}
+                {t('Recent Core Infrastructure update history:')}
               </strong>
               <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
                 {coreRecentUpdates.slice(0, 3).map(rec => (
