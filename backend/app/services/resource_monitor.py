@@ -1170,6 +1170,78 @@ def refresh_all_telemetry(db: Session | None = None, *, refresh_disk: bool = Fal
             db.close()
 
 
+def _cert_days_remaining(cert_path: Path) -> int | None:
+    """Return days remaining before an X.509 PEM certificate expires, or None."""
+    if not cert_path.is_file():
+        return None
+    try:
+        proc = subprocess.run(
+            ["openssl", "x509", "-enddate", "-noout", "-in", str(cert_path)],
+            capture_output=True,
+            text=True,
+            timeout=3,
+            check=False,
+        )
+        if proc.returncode != 0 or "=" not in (proc.stdout or ""):
+            return None
+        raw = proc.stdout.strip().split("=", 1)[1].strip()
+        from email.utils import parsedate_to_datetime
+        from datetime import timezone
+
+        exp = parsedate_to_datetime(raw)
+        if exp.tzinfo is None:
+            exp = exp.replace(tzinfo=timezone.utc)
+        delta = exp - datetime.now(timezone.utc)
+        return int(delta.total_seconds() // 86400)
+    except Exception:
+        return None
+
+
+def _collect_expiring_ssl_domains(db: Session) -> list[dict[str, Any]]:
+    """Inspect active SSL websites and report domains with certificates nearing expiry."""
+    items: list[dict[str, Any]] = []
+    try:
+        sites = db.query(Website).filter(Website.ssl_enabled.is_(True)).all()
+        for site in sites:
+            candidates = []
+            if getattr(site, "ssl_cert_path", None):
+                candidates.append(Path(site.ssl_cert_path))
+            candidates.append(Path(f"/etc/letsencrypt/live/{site.domain}/fullchain.pem"))
+            for cpath in candidates:
+                days = _cert_days_remaining(cpath)
+                if days is not None:
+                    items.append({"domain": site.domain, "days_remaining": days})
+                    break
+    except Exception:
+        pass
+    return items
+
+
+def _collect_fail2ban_active_bans() -> int:
+    try:
+        from app.services import fail2ban
+
+        st = fail2ban.status()
+        jails = st.get("jails") or []
+        total = 0
+        for j in jails:
+            if isinstance(j, dict):
+                total += int(j.get("currently_banned") or j.get("banned_count") or 0)
+        return total
+    except Exception:
+        return 0
+
+
+def _collect_recent_malware_infected() -> int:
+    try:
+        from app.services import panel_settings
+
+        latest = panel_settings.get_latest_malware_scan_job()
+        return int((latest or {}).get("infected") or 0)
+    except Exception:
+        return 0
+
+
 def start_resource_monitor_daemon() -> None:
     global _daemon_started
     with _lock:
@@ -1220,8 +1292,16 @@ def start_resource_monitor_daemon() -> None:
                             from app.services import alert_webhooks
 
                             disk_pct = float((usage.get("disk") or {}).get("percent") or 0.0)
-                            if disk_pct > 0:
-                                alert_webhooks.evaluate_proactive_thresholds(disk_percent=disk_pct, db=db)
+                            expiring_ssl = _collect_expiring_ssl_domains(db)
+                            f2b_bans = _collect_fail2ban_active_bans()
+                            malware_infected = _collect_recent_malware_infected()
+                            alert_webhooks.evaluate_proactive_thresholds(
+                                disk_percent=disk_pct if disk_pct > 0 else None,
+                                expiring_ssl_domains=expiring_ssl,
+                                malware_infected=malware_infected,
+                                brute_force_bans=f2b_bans,
+                                db=db,
+                            )
                         except Exception:
                             pass
                         try:
