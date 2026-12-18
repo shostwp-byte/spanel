@@ -645,6 +645,83 @@
 .sp-ui-mb-md { margin-bottom: 16px; }
 .sp-ui-modal-scroll { max-height: 400px; overflow-y: auto; }
 
+/* --- Site-Centric Workspace (.sp-ui-ws*) --- */
+.sp-ui-ws-back {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--text-muted, #64748b);
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.sp-ui-ws-back:hover { color: var(--primary-ink, #4338ca); }
+.sp-ui-ws-switcher { min-width: 190px; height: 36px; }
+.sp-ui-ws-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+}
+.sp-ui-ws-actions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+.sp-ui-ws-action-btn {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 14px;
+  border-radius: var(--radius-sm, 8px);
+  border: 1px solid var(--border, #e2e8f0);
+  background: var(--surface-alt, #f8fafc);
+  color: var(--text, #0f172a);
+  font-size: 13.5px;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 0.14s ease, background-color 0.14s ease;
+}
+.sp-ui-ws-action-btn:hover {
+  border-color: var(--primary, #4f46e5);
+  background: var(--primary-light, #e0e7ff);
+  color: var(--primary-ink, #4338ca);
+}
+.sp-ui-ws-pane > .section {
+  padding: 0;
+  border: none;
+  background: transparent;
+  box-shadow: none;
+}
+.sp-ui-ws-domain-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--primary, #4f46e5);
+  font-weight: 600;
+  font-size: inherit;
+  cursor: pointer;
+}
+.sp-ui-ws-domain-trigger:hover { text-decoration: underline; }
+.sp-ui-ws-ext-link {
+  display: inline-flex;
+  align-items: center;
+  color: var(--text-muted, #64748b);
+  opacity: 0.75;
+}
+.sp-ui-ws-ext-link:hover { opacity: 1; color: var(--primary, #4f46e5); }
+
+@media (max-width: 900px) {
+  .sp-ui-ws-grid,
+  .sp-ui-ws-actions { grid-template-columns: minmax(0, 1fr); }
+}
+
 @keyframes sp-ui-fade-in {
   from { opacity: 0; }
   to { opacity: 1; }

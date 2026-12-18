@@ -212,6 +212,7 @@ const ApplicationsPage = lazyNamed(() => import('./pages/Applications.jsx'), 'Ap
 const DnsPage = lazyNamed(() => import('./pages/Dns.jsx'), 'DnsPage');
 const MailPage = lazyNamed(() => import('./pages/Mail.jsx'), 'MailPage');
 const WebsitesPage = lazyNamed(() => import('./pages/Websites.jsx'), 'WebsitesPage');
+const SiteWorkspacePage = lazyNamed(() => import('./pages/SiteWorkspace.jsx'), 'SiteWorkspacePage');
 const ServerTlsPage = lazyNamed(() => import('./pages/ServerTls.jsx'), 'ServerTlsPage');
 const BruteForceMonitorPage = lazyNamed(() => import('./pages/BruteForceMonitor.jsx'), 'BruteForceMonitorPage');
 const ProcessMonitorPage = lazyNamed(() => import('./pages/ProcessMonitor.jsx'), 'ProcessMonitorPage');
@@ -4400,6 +4401,32 @@ function AppContent() {
     if (!isPageAllowedForRole(page, effectiveRole)) {
       return renderDashboard();
     }
+    if (page === 'site_workspace') {
+      const renderWorkspaceTab = (tabId) => {
+        if (tabId === 'files') return <FilesPage request={request} API={API} navigateToPage={navigateToPage} standaloneEditor={standaloneEditor} />;
+        if (tabId === 'ssl') return <SslPage request={request} loadCfZone={loadCfZone} refreshAll={refreshAll} enableSsl={enableSsl} />;
+        if (tabId === 'databases') return <DatabasesPage request={request} API={API} navigateToPage={navigateToPage} refreshAll={refreshAll} />;
+        if (tabId === 'backups') return <BackupsPage request={request} isAdmin={isAdmin} isReseller={isReseller} API={API} csvCell={csvCell} />;
+        if (tabId === 'security') return <WafPage page="waf-site" request={request} API={API} setPage={setPage} isReseller={isReseller} isAdmin={isAdmin} WAF_ACCESS_LOG_DEFAULTS={WAF_ACCESS_LOG_DEFAULTS} HTTP_FLOOD_DEFAULTS={HTTP_FLOOD_DEFAULTS} websites={websiteList.length ? websiteList : websites} addons={addons} />;
+        if (tabId === 'logs') return <WafPage page="access-logs" request={request} API={API} setPage={setPage} isReseller={isReseller} isAdmin={isAdmin} WAF_ACCESS_LOG_DEFAULTS={WAF_ACCESS_LOG_DEFAULTS} HTTP_FLOOD_DEFAULTS={HTTP_FLOOD_DEFAULTS} websites={websiteList.length ? websiteList : websites} addons={addons} />;
+        return null;
+      };
+      return (
+        <SiteWorkspacePage
+          websites={roleScopedWebsites}
+          workspaceDomain={workspaceDomain}
+          workspaceTab={workspaceTab}
+          onSelectTab={nextTab => openSiteWorkspace(workspaceDomain, nextTab)}
+          onSwitchDomain={(nextDomain, nextTab) => openSiteWorkspace(nextDomain, nextTab)}
+          onBackToDomains={() => navigateToPage('websites')}
+          onSelectWebsiteId={setSelectedWebsiteId}
+          websiteUrl={websiteUrl}
+          openWebsiteTerminal={openWebsiteTerminal}
+          navigateToPage={navigateToPage}
+          renderWorkspaceTab={renderWorkspaceTab}
+        />
+      );
+    }
     if (page === 'websites' || page === 'subdomains') return <WebsitesPage
       mode={page === 'subdomains' ? 'subdomains' : 'domains'}
       request={request} API={API} setPage={setPage} phpVersions={phpVersions} isReseller={isReseller}
@@ -4419,6 +4446,7 @@ function AppContent() {
       createWordPress={createWordPress}
       refreshAll={refreshAll}
       navigateToPage={navigateToPage}
+      openSiteWorkspace={openSiteWorkspace}
       WEBSITE_MODES={WEBSITE_MODES}
       appsFeatureEnabled={appsFeatureEnabled}
       siteApps={siteApps}
