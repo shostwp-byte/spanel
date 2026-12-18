@@ -100,11 +100,12 @@ def test_mobile_bottom_nav_and_command_palette_contracts():
 
 def test_menu_routing_and_architecture_consolidation():
     app_src = APP_JSX.read_text(encoding="utf-8")
+    router_src = (SRC / "utils" / "panelRouter.js").read_text(encoding="utf-8")
     guards_src = (SRC / "utils" / "uiGuards.js").read_text(encoding="utf-8")
     # Package 1: scroll-to-top on .sp2-content-scroll, mail_spam/suspend routes, nodejs guard, Ctrl+K keywords
     assert "mainScrollRef.current?.scrollTo({ top: 0, left: 0, behavior: 'instant' })" in app_src
-    assert "mail_spam: '/mail-spam'" in app_src
-    assert "suspend: '/suspend'" in app_src
+    assert "mail_spam: '/mail-spam'" in router_src
+    assert "suspend: '/suspend'" in router_src
     assert "shouldRedirectRestrictedPage" in app_src
     assert "page === 'nodejs_manager' && !nodejsManagerEnabled" in guards_src
     assert "getNavItemMeta(key)" in app_src

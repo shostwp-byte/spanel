@@ -240,10 +240,11 @@ function endOp(tok) {
 def test_access_logs_and_log_viewer_deduplicated_across_roles():
     """Ensure Log Viewer menu duplication is removed and Access & Error Logs appears once per role."""
     app_src = APP_JSX.read_text(encoding="utf-8")
+    router_src = (SRC / "utils" / "panelRouter.js").read_text(encoding="utf-8")
 
     assert "Log Viewer" not in app_src
     assert "['log_viewer'" not in app_src
-    assert "['/log-viewer', 'access-logs']" in app_src
+    assert "['/log-viewer', 'access-logs']" in router_src
 
     access_log_items = re.findall(r"\['access-logs',\s*'Access & Error Logs',\s*FileText\]", app_src)
     assert len(access_log_items) == 3, (
