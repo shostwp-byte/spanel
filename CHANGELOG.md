@@ -4,6 +4,38 @@ Mọi thay đổi, bản vá bảo mật, tối ưu hiệu năng và tính năng
 
 ---
 
+## [v1.4.2] — 2026-12-18
+
+Bản vá bảo mật & hoàn thiện vận hành theo **Bản Thẩm định Độc lập Lần 25** (vá triệt để 2 lỗi **P1 V1–V2**, toàn bộ 12 mục **P2 V3–V14**, các mục P3 trọng yếu, i18n Backups và nâng cấp giao diện trang **Licensing**) ([PR #77](https://github.com/shostwp-byte/spanel/pull/77) – [PR #81](https://github.com/shostwp-byte/spanel/pull/81)):
+
+### 🛡️ Vá khẩn 2 lỗi P1 & Gia cố PostgreSQL / Redis ([PR #78](https://github.com/shostwp-byte/spanel/pull/78))
+- **V1 (P1 — Chống chèn SQL / `\!` trong `pg_db_create`):** Loại bỏ hoàn toàn khối `DO $$ ... $$` và phép nội suy mật khẩu trong `60-pg-redis.sh`; truyền tham số qua biến `psql -X -v` vào heredoc nháy đơn + `\gexec`, siết chặt tập ký tự mật khẩu ở cả Python lẫn Bash (`^[A-Za-z0-9._~!@#%^&*()+=-]{12,128}$`), và dùng `CREATE ROLE` nguyên tử để tránh race condition.
+- **V2 (P1 — Chống leo quyền symlink trong `redis_socket_enable`):** Chặn toàn bộ symlink tại `/home/<user>`, `~/.redis`, `redis.conf`, `redis.sock`; tạo `~/.redis` dưới quyền user thường (`runuser`); dời cấu hình Redis ra ngoài home tại `/etc/spanel/redis/<user>.conf` (`0640 root:<user>`) và cập nhật `spanel-redis@.service`.
+- **V3, V4, V5, V6, V7, V12 (P2):**
+  - Mã hóa mật khẩu Redis ACL bằng Fernet trong state và tái sử dụng ổn định khi cài ứng dụng thứ 2 trở đi (chỉ đổi mật khẩu khi bấm Rotate).
+  - Khóa quyền chủ sở hữu Redis theo `site.owner` thay vì `current_user`, tránh lộ chéo keyspace khi Admin/Reseller cài hộ khách.
+  - Sửa endpoint `POST /api/wordpress-manager/{id}/redis-object-cache` dùng đúng `_get_accessible_website` & `_resolve_site_paths` (trước đó gây `NameError` ở `v1.4.0`–`v1.4.1`), và ghi cấu hình Redis vào `wp-config.php` qua `stdin` thay vì truyền mật khẩu trên dòng lệnh `wp-cli`.
+  - Truyền `ACL SETUSER` qua `stdin` vào `redis-cli` và chặn thêm `-scan -randomkey`.
+  - Dọn sạch PostgreSQL DB, Redis ACL và `spanel-redis@<user>` khi xóa người dùng (`teardown.purge_owned_resources`), đồng thời kiểm khớp `owner_username`, cộng gộp hạn mức MySQL + PostgreSQL, chống trùng prefix cho username dài >16 ký tự và không nuốt lỗi Redis khi cài Laravel.
+- **CI Kiểm thử Live & Tĩnh (24 checks):** Bổ sung `ruff check --select F821` phát hiện biến/hàm chưa định nghĩa trên toàn bộ `backend/app` và job **Helper integration (PostgreSQL & Redis live security)** chạy trực tiếp PostgreSQL, Redis, systemd và các kịch bản tấn công V1/V2/V6/V7 trên runner thật.
+
+### ⚡ Sửa triệt để Nginx FastCGI Cache, Cảnh báo SSL & Backend P3 ([PR #79](https://github.com/shostwp-byte/spanel/pull/79))
+- **V8 (P2 — Purge FastCGI Cache hoạt động thật):** Sửa đường dẫn chuẩn `/var/cache/nginx/spanel-fastcgi` và bổ sung lệnh helper quyền root `fastcgi-cache-purge-domain` khớp chính xác tên miền + alias (không xóa nhầm `shop.com.vn` khi xóa `shop.com`).
+- **V9 (P2 — Lưu bền vững cấu hình Hiệu năng vào DB):** Bổ sung cột `brotli_enabled`, `fastcgi_cache_enabled`, `fastcgi_cache_preset` trên bảng `websites` (migration `website_perf_stack_columns`) và áp dụng trực tiếp trong `render_vhost` / `rewrite_vhost` để không bị mất sau mỗi lần cấp SSL, đổi PHP hoặc lưu Permissions-Policy.
+- **V10 (P2 — Cảnh báo SSL Let's Encrypt thật):** Đọc hạn chứng chỉ qua helper quyền root `ssl.cert_info()` trong `_collect_expiring_ssl_domains()` thay vì đọc trực tiếp `/etc/letsencrypt/live` dưới user `spanel`.
+- **P3 #1–#5:** Bỏ qua FastCGI cache khi có header `Authorization`; không ghim thừa các khóa `opcache.*` / `realpath*` khớp `95-spanel-tune.ini` vào `99-spanel.ini`; thêm `fcntl.flock` khi ghi `alert-webhooks.json`; chặn redirect và IP nội bộ/loopback trong webhook cảnh báo; dedupe cảnh báo malware theo `scan_id`.
+
+### 🖥️ Gia cố Interactive PTY, Snapshot `helper.d` & Malware Jobs ([PR #80](https://github.com/shostwp-byte/spanel/pull/80))
+- **V11 & P3 #10/#11 (PTY non-blocking):** Đặt `O_NONBLOCK` trên PTY master fd, dùng `loop.add_reader` / `loop.add_writer` có giới hạn dung lượng nhập (`4096B`), giới hạn 3 phiên PTY/user, idle timeout 15 phút, kiểm tra lại quyền định kỳ, `wait()` thu dọn tiến trình con chống zombie; chặn user hệ thống/UID < 1000 và thêm tiền tố `-` cho `InaccessiblePaths` trong `70-terminal-pty.sh`.
+- **V13 & P3 #13 (Snapshot & cập nhật `helper.d` không gián đoạn):** Đưa `/usr/local/lib/spanel-helper.d` vào `panel-snapshot-create/restore` và đổi sang cơ chế cập nhật từng tệp bằng atomic rename trong cả snapshot restore lẫn `update.sh`.
+- **V14 & P3 #8 (Đồng bộ Job Malware & `is_admin_role`):** Tự động đồng bộ trạng thái hoàn tất của các job `mlw-*` từ bộ quét mã độc vào Task Drawer, kích hoạt cảnh báo `malware_detected` khi có file nhiễm, cho phép xóa job ngoài quá TTL, và dùng `is_admin_role()` trong `api/jobs.py`.
+
+### 🎨 Hoàn thiện Giao diện Licensing, Site Workspace & i18n Backups ([PR #77](https://github.com/shostwp-byte/spanel/pull/77), [PR #81](https://github.com/shostwp-byte/spanel/pull/81))
+- **Trang Licensing ([PR #77](https://github.com/shostwp-byte/spanel/pull/77)):** Chuyển lưới tính năng Enterprise sang chuẩn 4×2 / 2×4 / 1 cột sử dụng design tokens thực của `theme.css`, cập nhật lệnh cài đặt nhanh từ `1.0.7` lỗi thời sang nhánh `main` kèm tab ghim đúng tag phiên bản hiện tại.
+- **Site Workspace, Modal, PG Rotate & Backups i18n ([PR #81](https://github.com/shostwp-byte/spanel/pull/81)):** Reset ngữ cảnh File Manager khi mở tab Files; khóa bộ chọn tên miền trên tab SSL trong Workspace; reset và báo lỗi trạng thái hiệu năng khi đổi domain; ẩn nút WordPress Manager với role không được phép; thêm hộp thoại xác nhận khi đổi mật khẩu PostgreSQL; dùng LIFO modal stack + `stopImmediatePropagation()` cho phím Escape; dịch `Success` và thay toàn bộ 26 khóa i18n thô trên trang Backups.
+
+---
+
 ## [v1.4.1] — 2026-12-18
 
 Bản vá giao diện cho trang **Custom HTTPD Configurations** ([PR #75](https://github.com/shostwp-byte/spanel/pull/75)):
@@ -20,7 +52,7 @@ Bản phát hành hoàn tất toàn bộ **Giai đoạn 4 (Hardening & Productio
 ### 🔐 Khóa cứng Redis Production & Cô lập Per-User Redis Unix Socket ([PR #69](https://github.com/shostwp-byte/spanel/pull/69))
 - **Khóa Redis hệ thống (`installer/install.sh` & `installer/update.sh`):** Vô hiệu hóa hoàn toàn user `default` không mật khẩu (`user default off`), bật `aclfile /etc/redis/users.acl`, tạo mật khẩu ngẫu nhiên tại `/etc/spanel/redis.pass` (`0640 root:spanel`) cho tài khoản `spanel_panel` và tự động nâng cấp `REDIS_URL` trên các VPS đang chạy.
 - **Per-User Redis Unix Socket trong Cgroup Slice (`spanel-redis@.service`, `60-pg-redis.sh`, `pg_redis.py`):** Cấp tiến trình Redis riêng chạy dưới UID khách hàng trên Unix Socket `/home/<user>/.redis/redis.sock`, gắn trực tiếp vào `user-<uid>.slice` với `MemoryMax` + `MemorySwapMax=0` (giữ tương thích ngược với Redis ACL).
-- **Tích hợp tự động vào Laravel & WordPress (`laravel_manager.py`, `wordpress_manager.py`):** Loại bỏ hoàn toàn mẫu `.env` `REDIS_PASSWORD=null` trên `127.0.0.1:6379`; tự điền socket/ACL cô lập riêng cho Laravel và bổ sung API bật/tắt **Redis Object Cache** thật cho WordPress.
+- **Tích hợp tự động vào Laravel & WordPress (`laravel_manager.py`, `wordpress_manager.py`):** Loại bỏ hoàn toàn mẫu `.env` `REDIS_PASSWORD=null` trên `127.0.0.1:6379`; tự điền socket/ACL cô lập riêng cho Laravel và bổ sung API bật/tắt **Redis Object Cache** cho WordPress *(đính chính: endpoint WordPress bị lỗi `NameError` trên `v1.4.0`–`v1.4.1`, đã sửa và kiểm thử thực tế tại `v1.4.2`)*.
 
 ### 🧹 Dọn sạch 100% tính năng giả lập ("Credibility Cleanup", [PR #70](https://github.com/shostwp-byte/spanel/pull/70))
 - Gỡ bỏ hoàn toàn endpoint giả lập `backend/app/api/ai.py` (`/api/ai/chat`) và component `AIAssistant.jsx` (SPanel đã có **MCP / AI Assistants** thật).
@@ -28,7 +60,7 @@ Bản phát hành hoàn tất toàn bộ **Giai đoạn 4 (Hardening & Productio
 
 ### ⚡ Nối "mạch máu" thật cho Unified Job Queue & 5 Proactive Alerts ([PR #71](https://github.com/shostwp-byte/spanel/pull/71))
 - Bổ sung `sync_external_job()` & `track_job()` trong `job_queue.py`, phản chiếu trực tiếp toàn bộ tiến độ & log của **Backup / Restore / SFTP Backup, Cấp SSL, Cài PHP, Quét Malware** vào **Live Task Drawer**.
-- Nối đầy đủ cả 5 cảnh báo chủ động (`disk_usage_high`, `ssl_expiring_soon`, `malware_detected`, `brute_force_spike`, `backup_failed`) tới các bộ thu thập thật trên máy chủ (đọc hạn chứng chỉ SSL, số IP Fail2ban đang chặn, kết quả quét mã độc, và nhánh lỗi Backup).
+- Nối đầy đủ cả 5 cảnh báo chủ động (`disk_usage_high`, `ssl_expiring_soon`, `malware_detected`, `brute_force_spike`, `backup_failed`) tới các bộ thu thập trên máy chủ *(đính chính: đọc hạn chứng chỉ Let's Encrypt dưới `/etc/letsencrypt/live/` và đồng bộ hoàn tất job `mlw-*` được khắc phục hoàn chỉnh qua root helper tại `v1.4.2`)*.
 
 ### 🖥️ Interactive PTY Web Terminal (Mount Namespace) & Security CI Gates ([PR #72](https://github.com/shostwp-byte/spanel/pull/72))
 - **Interactive PTY Shell thật (`70-terminal-pty.sh`, `terminal.py`, `Terminal.jsx`):** Khởi chạy phiên bash tương tác song công bằng `systemd-run --pty` trong `user-<uid>.slice` với `PrivateTmp=yes`, `ProtectProc=invisible`, `TemporaryFileSystem=/home:ro` + `BindPaths=/home/<user>` (ẩn hoàn toàn `/home` và tiến trình khách khác) và hỗ trợ `TIOCSWINSZ` resize, pipe `|`, wildcard `*.php`, `>`, `nano`/`vim`.
@@ -52,7 +84,7 @@ Bản phát hành hoàn tất toàn bộ **Giai đoạn 3 (Tính năng Thương 
 - **Lịch sử 50 cảnh báo gần nhất & Giao diện cấu hình (`GET /api/services/alert-webhook/history`, `AlertWebhookCard.jsx`):** Tùy chỉnh trực tiếp ngưỡng cảnh báo, xem lịch sử gửi và phản hồi trạng thái HTTP khi bấm **Send test**.
 
 ### ⚡ Nginx Modern Performance Stack: HTTP/3, Brotli & 1-Click Page Cache ([PR #66](https://github.com/shostwp-byte/spanel/pull/66))
-- **Tối ưu tầng Nginx an toàn (`nginx.py` + `GET/PUT /api/websites/{id}/performance` + `POST .../purge-cache`):** Tự động nhận diện module `ngx_brotli` và HTTP/3 QUIC, bật/tắt Brotli theo từng tên miền, bật nhanh **1-Click FastCGI Page Cache** hỗ trợ 2 preset bỏ qua cache chuẩn cho **WordPress / WooCommerce** và **Laravel (Session / CSRF / Livewire)**, kèm kiểm tra `nginx -t` + rollback tự động và xóa cache tách biệt theo tên miền ngay trong **Site Workspace**.
+- **Tối ưu tầng Nginx an toàn (`nginx.py` + `GET/PUT /api/websites/{id}/performance` + `POST .../purge-cache`):** Tự động nhận diện module `ngx_brotli` và HTTP/3 QUIC, bật/tắt Brotli theo từng tên miền, bật nhanh **1-Click FastCGI Page Cache** hỗ trợ 2 preset bỏ qua cache chuẩn cho **WordPress / WooCommerce** và **Laravel (Session / CSRF / Livewire)**, kèm kiểm tra `nginx -t` + rollback tự động và xóa cache tách biệt theo tên miền ngay trong **Site Workspace** *(đính chính: lệnh xóa cache thực tế trên `/var/cache/nginx/spanel-fastcgi` và lưu bền vững cấu hình vào DB được sửa hoàn chỉnh tại `v1.4.2`)*.
 
 ### 🐘 PostgreSQL & Per-User Redis ACL cách ly ([PR #67](https://github.com/shostwp-byte/spanel/pull/67))
 - **Helper module mới (`installer/files/helper.d/60-pg-redis.sh`):** Bổ sung các tác vụ quản lý PostgreSQL (`pg-db-create/password/drop`) và Redis 6+ ACL (`redis-acl-set/del`) truyền mật khẩu an toàn qua `stdin` (không lộ qua argv/`ps`).
