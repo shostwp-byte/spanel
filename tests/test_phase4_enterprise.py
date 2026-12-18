@@ -404,7 +404,11 @@ def test_p0_dnssec_no_fake_ds_and_watchdog_no_root_escalation():
 
     # P0.2: Verify watchdog-run root escalation is removed from spanel-helper.sh and service runs as spanel without -I
     repo_root = Path(__file__).resolve().parents[1]
-    helper_text = (repo_root / "installer" / "files" / "spanel-helper.sh").read_text(encoding="utf-8")
+    helper_dir = repo_root / "installer" / "files" / "helper.d"
+    helper_parts = [(repo_root / "installer" / "files" / "spanel-helper.sh").read_text(encoding="utf-8")]
+    if helper_dir.is_dir():
+        helper_parts.extend(p.read_text(encoding="utf-8") for p in sorted(helper_dir.glob("*.sh")))
+    helper_text = "\n".join(helper_parts)
     assert "watchdog-run)" not in helper_text
 
     wd_service = (repo_root / "installer" / "files" / "spanel-watchdog.service").read_text(encoding="utf-8")
@@ -425,7 +429,11 @@ def test_p1_cron_jail_audit_hmac_backup_etm_yara_exim4():
     from app.api.maintenance import BackupVerifyPayload
 
     repo_root = Path(__file__).resolve().parents[1]
-    helper_text = (repo_root / "installer" / "files" / "spanel-helper.sh").read_text(encoding="utf-8")
+    helper_dir = repo_root / "installer" / "files" / "helper.d"
+    helper_parts = [(repo_root / "installer" / "files" / "spanel-helper.sh").read_text(encoding="utf-8")]
+    if helper_dir.is_dir():
+        helper_parts.extend(p.read_text(encoding="utf-8") for p in sorted(helper_dir.glob("*.sh")))
+    helper_text = "\n".join(helper_parts)
     cron_jail_text = (repo_root / "installer" / "files" / "spanel-cron-jail.sh").read_text(encoding="utf-8")
     install_text = (repo_root / "installer" / "install.sh").read_text(encoding="utf-8")
     update_text = (repo_root / "installer" / "update.sh").read_text(encoding="utf-8")
@@ -471,9 +479,10 @@ def test_p1_cron_jail_audit_hmac_backup_etm_yara_exim4():
     assert "apt-mark unhold" in php_upgrade_body
     assert "apt-mark hold " not in php_upgrade_body
 
-    # P1.7: Exim4 outbound rate-limit ACL & Rspamd blocklist wired in spanel-helper.sh
-    assert "acl_check_not_smtp:" in helper_text
-    assert "/etc/exim4/spanel_ratelimits" in helper_text
+    # P1.7: Exim4 outbound rate-limit ACL & Rspamd blocklist wired in spanel-helper (30-mail.sh)
+    mail_mod_text = (repo_root / "installer" / "files" / "helper.d" / "30-mail.sh").read_text(encoding="utf-8")
+    assert "acl_check_not_smtp:" in mail_mod_text
+    assert "/etc/exim4/spanel_ratelimits" in mail_mod_text
 
 
 def test_p2_fastcgi_cache_http3_limits_github_hmac_remote_mysql(tmp_path):
@@ -483,7 +492,11 @@ def test_p2_fastcgi_cache_http3_limits_github_hmac_remote_mysql(tmp_path):
     from app.services import nginx, site_apps
 
     repo_root = Path(__file__).resolve().parents[1]
-    helper_text = (repo_root / "installer" / "files" / "spanel-helper.sh").read_text(encoding="utf-8")
+    helper_dir = repo_root / "installer" / "files" / "helper.d"
+    helper_parts = [(repo_root / "installer" / "files" / "spanel-helper.sh").read_text(encoding="utf-8")]
+    if helper_dir.is_dir():
+        helper_parts.extend(p.read_text(encoding="utf-8") for p in sorted(helper_dir.glob("*.sh")))
+    helper_text = "\n".join(helper_parts)
 
     # P2.1: FastCGI cache key uses normalized $spanel_cache_uri so utm_*/fbclid/gclid hit cache
     assert '$scheme$request_method$host$spanel_cache_uri' in nginx.FASTCGI_CACHE_LOCATION_BLOCK

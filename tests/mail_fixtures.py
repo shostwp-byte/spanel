@@ -25,15 +25,20 @@ def load_tool():
 
 
 def helper_function(name: str) -> str:
-    """The body of one shell function of spanel-helper.sh."""
+    """The body of one shell function of spanel-helper.sh or its helper.d modules."""
     import re
 
-    text = HELPER.read_text(encoding="utf-8")
-    start = text.index(f"\n{name}() {{\n")
-    # Up to the next function: a heredoc's own "}" lines are not the end.
+    candidates = [HELPER] + sorted((HELPER.parent / "helper.d").glob("*.sh"))
+    needle = f"\n{name}() {{\n"
     following = re.compile(r"^(?:[a-z_][a-z0-9_]*\(\) \{|case \"\$cmd\" in|  [a-z0-9-]+\))$", re.M)
-    found = following.search(text, start + len(name) + 6)
-    return text[start:found.start() if found else len(text)]
+    for path in candidates:
+        text = "\n" + path.read_text(encoding="utf-8")
+        if needle not in text:
+            continue
+        start = text.index(needle)
+        found = following.search(text, start + len(name) + 6)
+        return text[start:found.start() if found else len(text)]
+    raise ValueError(f"Helper function not found: {name}")
 
 
 @pytest.fixture
