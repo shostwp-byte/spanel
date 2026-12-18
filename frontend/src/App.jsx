@@ -4444,9 +4444,9 @@ function AppContent() {
       return renderDashboard();
     }
     if (page === 'site_workspace') {
-      const renderWorkspaceTab = (tabId) => {
+      const renderWorkspaceTab = (tabId, activeSite) => {
         if (tabId === 'files') return <FilesPage request={request} API={API} navigateToPage={navigateToPage} standaloneEditor={standaloneEditor} />;
-        if (tabId === 'ssl') return <SslPage request={request} loadCfZone={loadCfZone} refreshAll={refreshAll} enableSsl={enableSsl} />;
+        if (tabId === 'ssl') return <SslPage request={request} loadCfZone={loadCfZone} refreshAll={refreshAll} enableSsl={enableSsl} lockedDomain={activeSite?.domain || workspaceDomain} />;
         if (tabId === 'databases') return <DatabasesPage request={request} API={API} navigateToPage={navigateToPage} refreshAll={refreshAll} />;
         if (tabId === 'backups') return <BackupsPage request={request} isAdmin={isAdmin} isReseller={isReseller} API={API} csvCell={csvCell} />;
         if (tabId === 'security') return <WafPage page="waf-site" request={request} API={API} setPage={setPage} isReseller={isReseller} isAdmin={isAdmin} WAF_ACCESS_LOG_DEFAULTS={WAF_ACCESS_LOG_DEFAULTS} HTTP_FLOOD_DEFAULTS={HTTP_FLOOD_DEFAULTS} websites={websiteList.length ? websiteList : websites} addons={addons} />;
@@ -4456,12 +4456,28 @@ function AppContent() {
       return (
         <SiteWorkspacePage
           websites={roleScopedWebsites}
+          websitesLoading={Boolean(loading) && roleScopedWebsites.length === 0}
           workspaceDomain={workspaceDomain}
           workspaceTab={workspaceTab}
-          onSelectTab={nextTab => openSiteWorkspace(workspaceDomain, nextTab)}
-          onSwitchDomain={(nextDomain, nextTab) => openSiteWorkspace(nextDomain, nextTab)}
+          onSelectTab={nextTab => {
+            if (nextTab === 'files') {
+              setFileAppId('');
+              setFileListPath('');
+            }
+            openSiteWorkspace(workspaceDomain, nextTab);
+          }}
+          onSwitchDomain={(nextDomain, nextTab) => {
+            setFileAppId('');
+            setFileListPath('');
+            openSiteWorkspace(nextDomain, nextTab);
+          }}
           onBackToDomains={() => navigateToPage('websites')}
-          onSelectWebsiteId={setSelectedWebsiteId}
+          onSelectWebsiteId={nextId => {
+            setSelectedWebsiteId(nextId);
+            setFileAppId('');
+            setFileListPath('');
+          }}
+          canOpenWordPressManager={isPageAllowedForRole('wordpress_manager', effectiveRole)}
           websiteUrl={websiteUrl}
           openWebsiteTerminal={openWebsiteTerminal}
           navigateToPage={navigateToPage}
