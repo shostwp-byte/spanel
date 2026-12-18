@@ -999,13 +999,16 @@ panel_snapshot_create() {
   meta_path="${PANEL_SNAPSHOT_DIR}/${snap_id}.json"
   work="$(mktemp -d /tmp/spanel-snap.XXXXXX)"
 
-  mkdir -p "$work/backend" "$work/frontend" "$work/sbin"
+  mkdir -p "$work/backend" "$work/frontend" "$work/sbin" "$work/lib"
   [[ -d "${APP_DIR}/backend/app" ]] && cp -a "${APP_DIR}/backend/app" "$work/backend/app"
   [[ -d "${APP_DIR}/backend/alembic" ]] && cp -a "${APP_DIR}/backend/alembic" "$work/backend/alembic"
   [[ -f "${APP_DIR}/backend/requirements.txt" ]] && cp -a "${APP_DIR}/backend/requirements.txt" "$work/backend/requirements.txt"
   [[ -d "${APP_DIR}/frontend/dist" ]] && cp -a "${APP_DIR}/frontend/dist" "$work/frontend/dist"
   [[ -f "/usr/local/sbin/spanel-helper" ]] && cp -a "/usr/local/sbin/spanel-helper" "$work/sbin/spanel-helper"
   [[ -f "/usr/local/sbin/spanel-update" ]] && cp -a "/usr/local/sbin/spanel-update" "$work/sbin/spanel-update"
+  if [[ -d "/usr/local/lib/spanel-helper.d" && ! -L "/usr/local/lib/spanel-helper.d" ]]; then
+    cp -a "/usr/local/lib/spanel-helper.d" "$work/lib/spanel-helper.d"
+  fi
 
   # The database through SQLite's online backup API, which reads committed
   # pages from the WAL too: a plain cp of a WAL-mode file can miss them.
@@ -1214,11 +1217,31 @@ panel_snapshot_restore() {
   panel_snapshot_restore_tree "$work/backend" app "${APP_DIR}/backend"
   panel_snapshot_restore_tree "$work/backend" alembic "${APP_DIR}/backend"
   panel_snapshot_restore_tree "$work/frontend" dist "${APP_DIR}/frontend"
+  if [[ -d "$work/lib/spanel-helper.d" ]]; then
+    install -d -m 0755 -o root -g root "/usr/local/lib/spanel-helper.d"
+    local _m _base
+    for _m in "$work/lib/spanel-helper.d/"*.sh; do
+      [[ -f "$_m" ]] || continue
+      _base="$(basename "$_m")"
+      install -m 0644 -o root -g root "$_m" "/usr/local/lib/spanel-helper.d/.${_base}.new.$$"
+      mv -f "/usr/local/lib/spanel-helper.d/.${_base}.new.$$" "/usr/local/lib/spanel-helper.d/${_base}"
+    done
+  fi
   if [[ -f "$work/sbin/spanel-helper" ]]; then
     cp -a "$work/sbin/spanel-helper" "/usr/local/sbin/spanel-helper.new"
     chmod 0750 "/usr/local/sbin/spanel-helper.new"
     chown root:spanel "/usr/local/sbin/spanel-helper.new" 2>/dev/null || true
     mv -f "/usr/local/sbin/spanel-helper.new" "/usr/local/sbin/spanel-helper"
+  fi
+  if [[ -d "$work/lib/spanel-helper.d" ]]; then
+    local _old _old_base
+    for _old in /usr/local/lib/spanel-helper.d/*.sh; do
+      [[ -f "$_old" ]] || continue
+      _old_base="$(basename "$_old")"
+      if [[ ! -f "$work/lib/spanel-helper.d/${_old_base}" ]]; then
+        rm -f "$_old"
+      fi
+    done
   fi
   if [[ -f "$work/sbin/spanel-update" ]]; then
     cp -a "$work/sbin/spanel-update" "/usr/local/sbin/spanel-update.new"
