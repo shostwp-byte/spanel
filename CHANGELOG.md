@@ -4,6 +4,37 @@ Mọi thay đổi, bản vá bảo mật, tối ưu hiệu năng và tính năng
 
 ---
 
+## [v1.5.0] — 2026-12-18
+
+Bản phát hành hoàn tất toàn bộ **Giai đoạn 5 (Parity, Modularity & Enterprise Depth)** ([PR #83](https://github.com/shostwp-byte/spanel/pull/83) – [PR #88](https://github.com/shostwp-byte/spanel/pull/88)), xử lý triệt để toàn bộ các điểm mất cân đối còn tồn tại về tính năng hosting, di chuyển dữ liệu, cổng CI bảo mật, kiến trúc module và độ phủ ngôn ngữ 100%:
+
+### 🚀 WordPress Staging 1-Click & Kiểm soát Bảo mật PHP-FPM theo Website ([PR #83](https://github.com/shostwp-byte/spanel/pull/83))
+- **WordPress Staging & Push-to-Live 1-Click:** Bổ sung trọn bộ vòng đời quản trị staging (`GET/POST/DELETE /api/wordpress-manager/instances/{id}/staging`, `POST .../push-to-live`) kèm tự động tạo snapshot khôi phục trước khi đẩy lên bản chính, tùy chọn đồng bộ Files / Database, bật `noindex` chống lập chỉ mục và tự động purge FastCGI Cache sau khi đẩy lên Live (`WpStagingCard.jsx` trong Site Workspace).
+- **Per-site PHP-FPM `open_basedir` & `disable_functions`:** Thêm cột `php_open_basedir_enabled`, `php_disabled_functions` (Alembic migration `website_php_security_columns`), root helper `php-pool-security-set` với danh sách cho phép nghiêm ngặt 18 hàm hệ thống lưu tại `/etc/spanel/php-pool-security/<pool>.env`, và API `GET/PUT /api/websites/{id}/php-security` (chỉ Admin được phép sửa).
+
+### ☁️ Di chuyển trực tiếp qua SSH (Host-Key Pinning) & Sao lưu Google Drive ([PR #84](https://github.com/shostwp-byte/spanel/pull/84))
+- **SSH Direct Migration (`ssh_migrate.py`, `api/migration.py`):** Loại bỏ hoàn toàn `paramiko.AutoAddPolicy()` (khép kín R25 P3 #14); áp dụng ghim khóa máy chủ SHA-256 bắt buộc (`_PinnedHostKeyPolicy`), hỗ trợ dò nguồn (`POST /api/migration/ssh/probe`), tự động nhận diện panel nguồn (DirectAdmin / cPanel / FastPanel / BPanel / SPanel), liệt kê tài khoản (`POST /api/migration/ssh/discover`) và kéo bản sao lưu nền qua `job_queue.submit_job()` (`POST /api/migration/ssh/pull`).
+- **Google Drive Backup Target (`backup_gdrive.py`, `backup_remote.py`):** Tích hợp đích sao lưu Google Drive API v3 không kéo thêm SDK nặng (hỗ trợ cả OAuth2 Refresh Token và Service Account RS256 JWT mã hóa Fernet, upload resumable theo từng khối 8MB, tích hợp đầy đủ list/upload/download/delete/check).
+
+### 🛡️ Siết chặt Cổng CI Bảo mật & Mở rộng +150 Bài Kiểm thử Hồi quy ([PR #85](https://github.com/shostwp-byte/spanel/pull/85))
+- **Strict CVE & SAST Gates:** Nâng `pymysql==1.1.0` → `1.1.1` (vá `PYSEC-2026-502`), chuyển `pip-audit` sang chế độ **blocking gate** (gỡ bỏ `|| echo "::warning::"`) và bổ sung bộ quy tắc **Semgrep SAST** offline (`.github/semgrep-rules.yml`) cấm tuyệt đối `AutoAddPolicy`, `shell=True`, `eval`/`exec`, `yaml.load` không an toàn, `pickle.load(s)`, `os.system`/`os.popen`.
+- **Live Helper Integration CI mở rộng:** Kiểm thử thực thi trực tiếp biên root của `/usr/local/lib/spanel-helper.d` (từ chối file group-writable `0664`, sai chủ sở hữu non-root, và symlink), kiểm thử `fastcgi-cache-purge-domain` thật trên file cache `0600 www-data` và xác thực input `php-pool-security-set`.
+- **+150 Regression Tests (`test_pr22_regression_suite.py`):** Nâng tổng số bài kiểm thử backend lên **961+ pytest cases** cùng **64 Vitest unit tests**.
+
+### ⚙️ Cô lập Job Queue theo Chủ sở hữu & Tách Bạch Đơn vị Telemetry ([PR #86](https://github.com/shostwp-byte/spanel/pull/86))
+- **Per-Owner Job Queue Index (`job_queue.py` — R25 P3 #7):** Duy trì chỉ mục sorted-set riêng cho từng chủ sở hữu (`spanel:jobs:index:user:<owner_id>`) song song chỉ mục toàn cục để lượng tác vụ lớn của một người dùng không bao giờ đẩy mất lịch sử tác vụ của người dùng khác; bổ sung tùy chọn `async_mode=true` cho endpoint cài đặt phiên bản PHP.
+- **Telemetry Units Separation (`telemetry_history.py`, `resource_monitor.py`, `TelemetryChart.jsx` — R25 P3 #6):** Bổ sung cột tường minh `ram_mb_sum`, `io_read_sum`, `io_write_sum` (tự động `ALTER TABLE` nâng cấp SQLite hiện hữu không mất dữ liệu) và metadata `units` tách biệt hoàn toàn phạm vi `server` (`%`, `net_rx/net_tx`) với `user:<id>` (`MB`, `io_read/io_write`).
+
+### 🧩 Modular hóa `spanel-helper.sh` (-2.965 dòng) & `App.jsx` (-462 dòng) ([PR #87](https://github.com/shostwp-byte/spanel/pull/87))
+- Tách **4 module domain độc lập** khỏi `spanel-helper.sh` vào `installer/files/helper.d/` (`10-php-runtime.sh`, `15-ssl.sh`, `35-panel-snapshot-dr.sh`, `55-quota-mariadb.sh`), đưa `spanel-helper.sh` từ **10.213 → 7.248 dòng (-29%)** và nâng `helper.d/` lên **11 module trong allowlist** với bảo toàn 100% (284/284 hàm).
+- Tách **6 module giao diện/tiện ích** khỏi `frontend/src/App.jsx` (`ChunkErrorBoundary.jsx`, `lazyPages.js`, `appConstants.js`, `BrandIcons.jsx`, `CodeEditor.jsx`, `fileHelpers.js`), đưa `App.jsx` từ **4.848 → 4.386 dòng**.
+
+### 🌐 Độ phủ i18n 100,0% & Chuẩn hóa Toàn bộ Khóa Tiếng Anh ([PR #88](https://github.com/shostwp-byte/spanel/pull/88))
+- Chuẩn hóa **toàn bộ 68 khóa tiếng Việt hardcode** trong `t(...)` (`Updates.jsx`, `CustomBuild.jsx`, `App.jsx`) sang khóa tiếng Anh chuẩn để giao diện EN hiển thị hoàn toàn tự nhiên.
+- Bổ sung **+846 bản dịch tiếng Việt** (`tools/i18n/vi_part19.py`, `vi_part20.py`), tái tạo `frontend/src/locales/vi.js` đạt **3.877 mục dịch + 73 thuật ngữ `keptInEnglish` (100,0% độ phủ toàn bộ `frontend/src/**/*.jsx`, 0 khóa thiếu, 0 khóa tiếng Việt)** và khóa cứng bằng CI guard `i18nCoverage.test.js`.
+
+---
+
 ## [v1.4.2] — 2026-12-18
 
 Bản vá bảo mật & hoàn thiện vận hành theo **Bản Thẩm định Độc lập Lần 25** (vá triệt để 2 lỗi **P1 V1–V2**, toàn bộ 12 mục **P2 V3–V14**, các mục P3 trọng yếu, i18n Backups và nâng cấp giao diện trang **Licensing**) ([PR #77](https://github.com/shostwp-byte/spanel/pull/77) – [PR #81](https://github.com/shostwp-byte/spanel/pull/81)):
