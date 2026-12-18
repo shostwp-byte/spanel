@@ -1317,9 +1317,9 @@ def start_resource_monitor_daemon() -> None:
                                     {
                                         "scope": f"user:{uid}",
                                         "cpu": float(m.get("cpu_percent") or 0.0),
-                                        "ram": round(float(m.get("memory_used_bytes") or 0) / BYTES_PER_MB, 1),
-                                        "net_rx": float(m.get("io_read_bps") or 0.0),
-                                        "net_tx": float(m.get("io_write_bps") or 0.0),
+                                        "ram_mb": round(float(m.get("memory_used_bytes") or 0) / BYTES_PER_MB, 1),
+                                        "io_read": float(m.get("io_read_bps") or 0.0),
+                                        "io_write": float(m.get("io_write_bps") or 0.0),
                                     }
                                 )
                             telemetry_history.record_batch(batch)
