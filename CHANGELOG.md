@@ -4,6 +4,15 @@ Mọi thay đổi, bản vá bảo mật, tối ưu hiệu năng và tính năng
 
 ---
 
+## [v1.4.1] — 2026-12-18
+
+Bản vá giao diện cho trang **Custom HTTPD Configurations** ([PR #75](https://github.com/shostwp-byte/spanel/pull/75)):
+
+- **Gỡ bỏ nút chết `DA BUILD REWRITE_CONFS` (`CustomHttpd.jsx`):** Xóa nút thừa còn sót từ giao diện DirectAdmin (không gắn hành động; SPanel tự kiểm tra `nginx -t` và reload ngay khi bấm **Save**) cùng các nút trang trí không có sự kiện (`Columns`, `Refresh`, `HelpCircle`).
+- **Kích hoạt bộ lọc chế độ tìm kiếm tên miền:** Nối hoạt động thật cho dropdown `Starts With / Contains / Ends With` trên danh sách cấu hình Nginx tùy chỉnh.
+
+---
+
 ## [v1.4.0] — 2026-12-18
 
 Bản phát hành hoàn tất toàn bộ **Giai đoạn 4 (Hardening & Production Completeness)** ([PR #69](https://github.com/shostwp-byte/spanel/pull/69) – [PR #73](https://github.com/shostwp-byte/spanel/pull/73)), đóng dứt điểm 5 lỗ hổng kỹ thuật & pháp lý cốt lõi cho vận hành thương mại:
