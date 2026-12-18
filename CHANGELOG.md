@@ -4,6 +4,24 @@ Mọi thay đổi, bản vá bảo mật, tối ưu hiệu năng và tính năng
 
 ---
 
+## [v1.1.0] — 2026-12-18
+
+Bản phát hành hoàn tất toàn bộ **Giai đoạn 1 (Chuẩn hóa UX/UI & Kiến trúc Frontend)** ([PR #52](https://github.com/shostwp-byte/spanel/pull/52) – [PR #56](https://github.com/shostwp-byte/spanel/pull/56)) cùng mở rộng **PHP Settings tùy chỉnh toàn diện** ([PR #51](https://github.com/shostwp-byte/spanel/pull/51)):
+
+### 🎨 UI Primitives Kit, Xóa sạch hộp thoại trình duyệt & Chuẩn hóa CSS
+- **Bộ UI Primitives Kit scoped (`.sp-ui-*`, [PR #52](https://github.com/shostwp-byte/spanel/pull/52)):** Bổ sung bộ thành phần chuẩn (`Modal`, `ConfirmDialog`/`ConfirmProvider`/`useConfirm`, `PageHeader`, `SectionCard`, `Tabs`, `DataTable`, `StatusBadge`, `FormSection`) hỗ trợ đầy đủ Light/Dark mode, phím ESC, khóa scroll an toàn và xác nhận `requireText` cho thao tác nguy hiểm.
+- **Thay sạch 131 hộp thoại `confirm()` / `alert()` / `prompt()` trên 38 file ([PR #53](https://github.com/shostwp-byte/spanel/pull/53)):** Toàn bộ hộp thoại trình duyệt thô được thay bằng `ConfirmDialog` có nhận diện ngữ nghĩa (`danger` / `warning` / `info`), nâng cấp ô nhập mật khẩu/passphrase sang chế độ ẩn (`inputType: 'password'`), kèm chốt chặn tự động (`noNativeDialogs.test.js` + ESLint `no-restricted-globals`).
+- **Dọn 105 block CSS trùng lặp & chuẩn hóa trang cốt lõi ([PR #54](https://github.com/shostwp-byte/spanel/pull/54)):** Loại bỏ 753 dòng CSS thừa bị ghi đè hoàn toàn trong `style.css`, đưa toàn bộ modal rời rạc của `Sftp.jsx` và `Databases.jsx` về `<Modal>` thống nhất, xóa sạch inline `style={{}}` tĩnh trên `Ssl`, `Sftp`, `Databases`, `PhpConfig` kèm test `cssIntegrity.test.js`.
+
+### 🧭 Tách `App.jsx`, Deep-Link URL Routing & End-User Site-Centric Workspace
+- **Tách 4 module chuyên trách khỏi `App.jsx` (-765 dòng, [PR #55](https://github.com/shostwp-byte/spanel/pull/55)):** Tách `panelRouter.js`, `useTheme.jsx`, `appFormatters.js` (đồng thời sửa lỗi hiển thị quyền POSIX `permissionSymbols` từ `rwer-er-e` thành `rwxr-xr-x`), và `DonateModal.jsx`; bổ sung hỗ trợ URL deep-link `/domains/:domain/:tab` và `?site=<id>` đồng bộ chuẩn `pushState`/`popstate`.
+- **End-User Site-Centric Workspace ([PR #56](https://github.com/shostwp-byte/spanel/pull/56)):** Bấm vào tên miền ở trang **Domains** mở thẳng không gian quản trị thống nhất `/domains/:domain/:tab` với 7 tab (`Overview · Files · SSL · Databases · Backups · Security · Logs`), bộ chuyển nhanh giữa các tên miền và khóa chặt quyền sở hữu theo tenant.
+
+### ⚙️ Cấu hình PHP & OPcache tùy chỉnh trong PHP Settings ([PR #51](https://github.com/shostwp-byte/spanel/pull/51))
+- Bổ sung trực tiếp các thông số tùy chỉnh vào **Server Manager → PHP Settings**: `max_file_uploads`, `opcache.memory_consumption` (`16`–`4096` MB), `opcache.interned_strings_buffer`, `opcache.max_accelerated_files`, `opcache.revalidate_freq`, `opcache.validate_timestamps`, `realpath_cache_size`, `realpath_cache_ttl`, `expose_php`, và `date.timezone`, đồng bộ allowlist trong `spanel-helper.sh` và hài hòa thứ tự nạp với Auto tune PHP (`php.ini` → `95-spanel-tune.ini` → `99-spanel.ini`).
+
+---
+
 ## [v1.0.19] — 2026-12-14
 
 Bản phát hành áp dụng tổng thể chính sách bảo mật trình duyệt **HTTP `Permissions-Policy`** cho mọi loại hình ứng dụng (**WordPress, Laravel, Node.js, Docker**) ([PR #50](https://github.com/shostwp-byte/spanel/pull/50), cắt tag chuẩn trên `main` sau khi merge):
