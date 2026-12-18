@@ -4466,6 +4466,8 @@ function AppContent() {
           openWebsiteTerminal={openWebsiteTerminal}
           navigateToPage={navigateToPage}
           renderWorkspaceTab={renderWorkspaceTab}
+          request={request}
+          setNotice={setNotice}
         />
       );
     }
