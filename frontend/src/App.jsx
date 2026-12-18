@@ -27,7 +27,48 @@ import { ShellBanners } from './components/shell/ShellBanners.jsx';
 import { CommandPaletteModal } from './components/shell/CommandPaletteModal.jsx';
 import { DashboardView } from './components/dashboard/DashboardView.jsx';
 import { LoginView } from './components/auth/LoginView.jsx';
+import { DonateModal } from './components/shell/DonateModal.jsx';
 import { ConfirmProvider, confirmDialog, promptDialog } from './components/ui/ConfirmDialog.jsx';
+import {
+  NAV_PARENT_PAGE,
+  PAGE_ROUTES,
+  buildPanelUrl,
+  isPageAllowedForRole,
+  pageFromPathname,
+  parsePanelLocation,
+  routeForPage,
+} from './utils/panelRouter.js';
+import {
+  ThemeToggle,
+  LanguageToggle,
+  useTheme,
+  useThemeName,
+} from './hooks/useTheme.jsx';
+import {
+  HTTP_FLOOD_DEFAULTS,
+  PERMISSION_BITS,
+  PERMISSION_CLASSES,
+  PERMISSION_PRESETS,
+  PHP_VERSION_ORDER,
+  accessLogBadgeClass,
+  accessLogCountryLabel,
+  accessLogVerdictLabel,
+  aceModeName,
+  csvCell,
+  formatAccessLogTime,
+  formatApiError,
+  formatApiErrorItem,
+  isProxiedAppType,
+  normalizeHttpFloodConfig,
+  normalizeOctalMode,
+  octalToPermissionBits,
+  permissionBitsToOctal,
+  permissionSymbols,
+  sortPhpVersions,
+  utcScheduleToVn,
+  vnScheduleToUtc,
+  websiteConfigForm,
+} from './utils/appFormatters.js';
 import {
   getNotificationMessages,
   resolveSyncedPreferences,
@@ -244,13 +285,6 @@ const BACKUP_SCHEDULE_PRESETS = [
 ];
 // How a site's app_type is written wherever a person reads it.
 const APP_TYPE_LABELS = { wordpress: 'WordPress', php: 'PHP', static: 'Static', application: 'App' };
-const HTTP_FLOOD_DEFAULTS = {
-  access_limit_requests: 100,
-  access_limit_window: 10,
-  access_limit_burst: 100,
-  connection_limit: 60,
-};
-const PHP_VERSION_ORDER = ['5.6', '7.4', '8.0', '8.1', '8.2', '8.3', '8.4', '8.5'];
 const NGINX_REWRITE_MODES = [
   { value: 'none', label: 'None / static PHP' },
   { value: 'front_controller', label: 'PHP front controller' },
@@ -264,318 +298,6 @@ function composeWebPorts(plan, wanted) {
   const name = wanted || plan?.web_service;
   const service = plan?.services?.find(item => item.name === name);
   return service?.container_ports || [];
-}
-
-// Pages opened from inside another page or consolidated sub-tabs. Mapping them
-// to their parent keeps the sidebar highlight and page title accurate while
-// preserving 100% backward compatibility with existing bookmarks and URLs.
-const NAV_PARENT_PAGE = {
-  'waf-site': 'waf',
-  'malware-scan': 'malware',
-  'panel-settings': 'settings',
-  my_users: 'users',
-  resellers: 'users',
-  administrators: 'users',
-  suspend: 'users',
-  reseller_packages: 'packages',
-  mail_spam: 'mail',
-};
-
-// 'waf-site' is reached from the WAF overview rather than the sidebar, but it
-// still belongs to Settings so the menu stays open and WAF stays highlighted.
-const PAGE_ROUTES = {
-  dashboard: '/',
-  websites: '/website',
-  subdomains: '/subdomains',
-  applications: '/applications',
-  ssl: '/ssl',
-  databases: '/database',
-  sftp: '/sftp',
-  cron: '/cron',
-  all_crons: '/all-crons',
-  server_statistics: '/server-statistics',
-  site_stats: '/site-stats',
-  redirects: '/redirects',
-  apache_handlers: '/apache-handlers',
-  files: '/filemanager',
-  backups: '/backups',
-  users: '/users',
-  my_users: '/my-users',
-  suspend: '/suspend',
-  resource_monitor: '/resource-monitor',
-  move_users: '/move-users',
-  message_templates: '/message-templates',
-  change_passwords: '/change-passwords',
-  resellers: '/resellers',
-  reseller_packages: '/reseller-packages',
-  administrators: '/administrators',
-  settings: '/settings',
-  'panel-settings': '/panel-settings',
-  name_servers: '/name-servers',
-  message_all: '/message-all',
-  security: '/security',
-  php: '/php',
-  firewall: '/firewall',
-  waf: '/waf',
-  'waf-site': '/waf-site',
-  'malware-scan': '/malware-scan',
-  malware: '/malware',
-  'access-logs': '/access-logs',
-  updates: '/updates',
-  services: '/services',
-  custom_httpd: '/custom-httpd',
-  custombuild: '/custombuild',
-  maintenance: '/maintenance',
-  server_tls: '/server-tls',
-  brute_force: '/brute-force-monitor',
-  process_monitor: '/process-monitor',
-  addons: '/addons',
-  mcp: '/ai-assistants',
-  notifications: '/notifications',
-  dns: '/dns',
-  mail: '/email',
-  mail_forwarders: '/mail-forwarders',
-  mail_auto: '/mail-autoresponders',
-  mail_spam: '/mail-spam',
-  docker_manager: '/docker-manager',
-  nodejs_manager: '/nodejs-manager',
-  laravel_manager: '/laravel-manager',
-  wordpress_manager: '/wordpress-manager',
-  reseller_settings: '/reseller-settings',
-  ipmanager: '/ipmanager',
-  packages: '/packages',
-  migration: '/migration',
-  multi_server: '/multi-server',
-  licensing: '/licensing',
-};
-
-const ADMIN_ALLOWED_PAGES = new Set([
-  'dashboard',
-  'users',
-  'my_users',
-  'resource_monitor',
-  'packages',
-  'move_users',
-  'message_templates',
-  'change_passwords',
-  'resellers',
-  'reseller_packages',
-  'administrators',
-  'settings',
-  'panel-settings',
-  'custom_httpd',
-  'dns',
-  'ipmanager',
-  'name_servers',
-  'multi_server',
-  'php',
-  'server_tls',
-  'notifications',
-  'custombuild',
-  'backups',
-  'brute_force',
-  'process_monitor',
-  'mail',
-  'services',
-  'migration',
-  'message_all',
-  'reseller_settings',
-  'access-logs',
-  'maintenance',
-  'all_crons',
-  'server_statistics',
-  'addons',
-  'waf',
-  'waf-site',
-  'waf-logs',
-  'malware',
-  'malware-scan',
-  'firewall',
-  'applications',
-  'mcp',
-  'updates',
-  'licensing',
-  'security',
-]);
-
-const RESELLER_ALLOWED_PAGES = new Set([
-  'dashboard',
-  'users',
-  'my_users',
-  'suspend',
-  'resource_monitor',
-  'packages',
-  'change_passwords',
-  'reseller_settings',
-  'backups',
-  'migration',
-  'ipmanager',
-  'server_statistics',
-  'access-logs',
-  'waf',
-  'waf-site',
-  'waf-logs',
-  'applications',
-  'mcp',
-  'security',
-]);
-
-const USER_ALLOWED_PAGES = new Set([
-  'dashboard',
-  'websites',
-  'subdomains',
-  'dns',
-  'ssl',
-  'sftp',
-  'databases',
-  'redirects',
-  'mail',
-  'mail_forwarders',
-  'mail_auto',
-  'mail_spam',
-  'applications',
-  'docker_manager',
-  'nodejs_manager',
-  'laravel_manager',
-  'wordpress_manager',
-  'waf',
-  'waf-site',
-  'waf-logs',
-  'cron',
-  'backups',
-  'security',
-  'mcp',
-  'apache_handlers',
-  'files',
-  'access-logs',
-  'site_stats',
-]);
-
-function isPageAllowedForRole(targetPage, role) {
-  const normalizedPage = targetPage || 'dashboard';
-  if (role === 'admin') return ADMIN_ALLOWED_PAGES.has(normalizedPage);
-  if (role === 'reseller') return RESELLER_ALLOWED_PAGES.has(normalizedPage);
-  return USER_ALLOWED_PAGES.has(normalizedPage);
-}
-
-/* ---------------------------------------------------------------
-   Theme (light / dark)
-   The initial value is applied by the inline script in index.html,
-   so React only has to keep it in sync from here on.
---------------------------------------------------------------- */
-const THEME_STORAGE_KEY = 'spanel-theme';
-const THEME_EVENT = 'spanel-theme-change';
-
-function readStoredTheme() {
-  try {
-    const stored = localStorage.getItem(THEME_STORAGE_KEY);
-    return stored === 'dark' || stored === 'light' ? stored : null;
-  } catch { return null; }
-}
-
-function systemTheme() {
-  try { return window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'; }
-  catch { return 'light'; }
-}
-
-function currentTheme() {
-  const attr = document.documentElement.getAttribute('data-theme');
-  if (attr === 'dark' || attr === 'light') return attr;
-  return readStoredTheme() || systemTheme();
-}
-
-function applyTheme(theme) {
-  const root = document.documentElement;
-  root.setAttribute('data-theme', theme);
-  root.style.colorScheme = theme;
-  document.dispatchEvent(new CustomEvent(THEME_EVENT, { detail: theme }));
-}
-
-/* Subscribe to the active theme without owning it. */
-function useThemeName() {
-  const [theme, setTheme] = useState(currentTheme);
-  useEffect(() => {
-    const handler = event => setTheme(event.detail);
-    document.addEventListener(THEME_EVENT, handler);
-    return () => document.removeEventListener(THEME_EVENT, handler);
-  }, []);
-  return theme;
-}
-
-/* Owns the theme: persists the user's choice, follows the OS until they pick one. */
-function useTheme() {
-  const [theme, setTheme] = useState(currentTheme);
-
-  useEffect(() => { applyTheme(theme); }, [theme]);
-
-  useEffect(() => {
-    let media;
-    try { media = window.matchMedia('(prefers-color-scheme: dark)'); } catch { return undefined; }
-    const onChange = () => { if (!readStoredTheme()) setTheme(systemTheme()); };
-    media.addEventListener('change', onChange);
-    return () => media.removeEventListener('change', onChange);
-  }, []);
-
-  const toggleTheme = useCallback(() => {
-    setTheme(prev => {
-      const next = prev === 'dark' ? 'light' : 'dark';
-      try { localStorage.setItem(THEME_STORAGE_KEY, next); } catch { }
-      return next;
-    });
-  }, []);
-
-  const setThemeExplicit = useCallback(next => {
-    if (next !== 'dark' && next !== 'light') return;
-    try { localStorage.setItem(THEME_STORAGE_KEY, next); } catch { }
-    setTheme(next);
-  }, []);
-
-  return [theme, toggleTheme, setThemeExplicit];
-}
-
-function ThemeToggle({ theme, onToggle, className = '' }) {
-  const isDark = theme === 'dark';
-  const label = isDark ? 'Switch to light mode' : 'Switch to dark mode';
-  return <button
-    type="button"
-    className={`theme-toggle ${className}`.trim()}
-    onClick={onToggle}
-    title={label}
-    aria-label={label}
-    aria-pressed={isDark}
-  >{isDark ? <Sun size={16} /> : <Moon size={16} />}</button>;
-}
-
-// Chrome's password manager writes the saved panel username into text fields
-// that are not login fields at all - the website search opened as "admin",
-// and so did the passkey name beside a password box - whatever autocomplete
-// says. It never fills a read-only field, so this one stays read-only until a
-// pointer or the keyboard actually lands on it. Unlocking on pointerdown,
-// before focus, keeps a phone's keyboard coming up on the first tap.
-
-
-function LanguageToggle({ language, onChange, className = '' }) {
-  /* A button, not a select. There are two languages and English is the one the
-   * panel is written in, so the only thing anybody wants is to flip to the
-   * other - a dropdown asks them to open a list to choose between two items.
-   *
-   * It shows the language you get by pressing it, which is how the theme
-   * toggle next to it behaves: in dark mode that button shows a sun.
-   *
-   * Two letters and no icon. EN and VI already are the picture - a globe or
-   * a speech bubble beside them says nothing the letters do not, and any
-   * flag would name a country instead of a language. */
-  const next = language === 'vi' ? 'en' : 'vi';
-  const label = next === 'vi' ? 'Chuyển sang Tiếng Việt' : 'Switch to English';
-  return <button
-    type="button"
-    className={`language-toggle ${className}`.trim()}
-    onClick={() => onChange(next)}
-    title={label}
-    aria-label={label}
-  >
-    {next === 'vi' ? 'VI' : 'EN'}
-  </button>;
 }
 
 function WordPressIcon({ size = 14 }) {
@@ -610,53 +332,6 @@ const WAF_ACCESS_LOG_DEFAULTS = {
   limit: 50,
   refresh: 0,
 };
-const ROUTE_PAGES = new Map([
-  ...Object.entries(PAGE_ROUTES).map(([pageName, path]) => [path, pageName]),
-  ['/dashboard', 'dashboard'],
-  ['/websites', 'websites'],
-  ['/databases', 'databases'],
-  ['/sftp-accounts', 'sftp'],
-  ['/files', 'files'],
-  ['/file-manager', 'files'],
-  ['/website', 'websites'],
-  ['/log-viewer', 'access-logs'],
-  // API tokens moved into Panel settings. Old links still land somewhere real.
-  ['/api-token', 'panel-settings'],
-  ['/api-tokens', 'panel-settings'],
-]);
-
-function pageFromPathname(pathname) {
-  const normalized = `/${String(pathname || '').replace(/^\/+|\/+$/g, '')}`.toLowerCase();
-  return ROUTE_PAGES.get(normalized) || 'dashboard';
-}
-
-function routeForPage(pageName) {
-  return PAGE_ROUTES[pageName] || PAGE_ROUTES.dashboard;
-}
-
-function sortPhpVersions(versions = []) {
-  return [...versions].sort((a, b) => {
-    const ai = PHP_VERSION_ORDER.indexOf(a);
-    const bi = PHP_VERSION_ORDER.indexOf(b);
-    if (ai !== -1 || bi !== -1) return (ai === -1 ? 999 : ai) - (bi === -1 ? 999 : bi);
-    return String(a).localeCompare(String(b), undefined, { numeric: true });
-  });
-}
-
-function normalizeHttpFloodConfig(config = {}) {
-  let value = config;
-  if (typeof value === 'string') {
-    try { value = value.trim() ? JSON.parse(value) : {}; } catch { value = {}; }
-  }
-  if (!value || typeof value !== 'object') value = {};
-  return Object.fromEntries(Object.entries(HTTP_FLOOD_DEFAULTS).map(([key, fallback]) => {
-    const number = value[key] === '' ? NaN : Number(value[key]);
-    return [key, Number.isFinite(number) ? number : fallback];
-  }));
-}
-
-// The one website mode served by proxying to an installed application.
-const PROXIED_APP_TYPES = ['application'];
 const EMPTY_SITE_APP_DRAFT = {
   name: 'app',
   kind: 'node',
@@ -699,64 +374,6 @@ const WEBSITE_MODES = [
   ['application', 'Application'],
 ];
 
-function isProxiedAppType(appType) {
-  return PROXIED_APP_TYPES.includes(appType);
-}
-
-function websiteConfigForm(site = {}) {
-  const appType = site.app_type || 'wordpress';
-  return {
-    app_type: appType,
-    php_version: site.php_version || '8.4',
-    app_id: site.app_id ? String(site.app_id) : '',
-    permissions_policy: site.permissions_policy || '',
-    nginx_rewrite_mode: appType === 'wordpress'
-      ? 'front_controller'
-      : appType === 'static' || isProxiedAppType(appType)
-        ? 'none'
-        : site.nginx_rewrite_mode || 'none',
-  };
-}
-
-function formatAccessLogTime(value = '') {
-  if (!value) return '';
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return value;
-  return date.toLocaleString(undefined, {
-    month: 'short',
-    day: 'numeric',
-    hour: '2-digit',
-    minute: '2-digit',
-    second: '2-digit',
-  });
-}
-
-function accessLogBadgeClass(verdict = '') {
-  if (verdict === 'allow') return 'access-log-verdict allow';
-  if (verdict === 'error') return 'access-log-verdict error';
-  return 'access-log-verdict block';
-}
-
-function accessLogVerdictLabel(verdict = '') {
-  if (verdict === 'allow') return 'Allow';
-  if (verdict === 'error') return 'Error';
-  return 'Block';
-}
-
-function accessLogCountryLabel(item = {}) {
-  const country = item.country || '';
-  const code = item.country_code || '';
-  if (country && code && country !== code) return `${country} (${code})`;
-  return country || code || '-';
-}
-
-function csvCell(value) {
-  const text = String(value ?? '');
-  return `"${text.replace(/"/g, '""')}"`;
-}
-
-
-
 function editorParamsFromLocation() {
   const params = new URLSearchParams(window.location.search);
   if (params.get('view') !== 'editor') return null;
@@ -767,22 +384,6 @@ function editorParamsFromLocation() {
   return { websiteId: websiteId ? String(websiteId) : '', appId: appId ? String(appId) : '', path };
 }
 
-function aceModeName(mode) {
-  if (mode === 'PHP') return 'php';
-  if (mode === 'JavaScript') return 'javascript';
-  if (mode === 'CSS') return 'css';
-  if (mode === 'HTML') return 'html';
-  if (mode === 'JSON') return 'json';
-  if (mode === 'YAML') return 'yaml';
-  if (mode === 'Config') return 'ini'; // .env, .htaccess, .ini, .conf -> Ace's ini mode
-  return 'text';
-}
-
-// --- File permissions (chmod) ------------------------------------------------
-// The listing reports POSIX modes as octal strings ("644", and "2755" or the
-// like when a folder carries a special bit), so the dialog works on the same
-// representation.
-// Monday first, matching datetime.weekday() on the server.
 const WEEKDAY_LABELS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 const MALWARE_SCHEDULES_DEFAULT = {
   websites: { enabled: false, weekday: 6, hour: 3, weekday_label: '', next_run_at: '', last_run_at: '', last_status: '' },
@@ -792,106 +393,6 @@ const MALWARE_SCHEDULE_LABELS = {
   websites: 'All websites',
   server: 'Whole server',
 };
-// The malware scan schedule is stored and sent to the API as UTC weekday/hour
-// (matching datetime.weekday() on the server) - nobody running a Vietnamese
-// host should have to do +7 math to pick a quiet hour. These convert only
-// for display/input; malwareSchedulesForm itself always stays in UTC.
-const VN_UTC_OFFSET_HOURS = 7;
-function utcScheduleToVn(weekday, hour) {
-  const vnHour = (hour + VN_UTC_OFFSET_HOURS) % 24;
-  const dayShift = hour + VN_UTC_OFFSET_HOURS >= 24 ? 1 : 0;
-  return { weekday: (weekday + dayShift) % 7, hour: vnHour };
-}
-function vnScheduleToUtc(weekday, hour) {
-  const utcHour = (hour - VN_UTC_OFFSET_HOURS + 24) % 24;
-  const dayShift = hour - VN_UTC_OFFSET_HOURS < 0 ? -1 : 0;
-  return { weekday: (weekday + dayShift + 7) % 7, hour: utcHour };
-}
-
-const PERMISSION_CLASSES = [
-  { key: 'owner', label: 'Owner' },
-  { key: 'group', label: 'Group' },
-  { key: 'other', label: 'Public' },
-];
-const PERMISSION_BITS = [
-  { key: 'read', label: 'Read', value: 4 },
-  { key: 'write', label: 'Write', value: 2 },
-  { key: 'execute', label: 'Execute', value: 1 },
-];
-const PERMISSION_PRESETS = {
-  file: [['644', 'Default'], ['755', 'Executable'], ['600', 'Private'], ['444', 'Read-only']],
-  dir: [['755', 'Default'], ['750', 'Group read'], ['775', 'Group write'], ['700', 'Private']],
-};
-
-function normalizeOctalMode(mode) {
-  const value = String(mode ?? '').trim();
-  return /^[0-7]{3,4}$/.test(value) ? value : '';
-}
-
-function octalToPermissionBits(mode) {
-  const padded = (normalizeOctalMode(mode) || '0644').padStart(4, '0');
-  return {
-    special: Number(padded[0]),
-    owner: Number(padded[1]),
-    group: Number(padded[2]),
-    other: Number(padded[3]),
-  };
-}
-
-function permissionBitsToOctal({ special, owner, group, other }) {
-  const body = `${owner}${group}${other}`;
-  return special ? `${special}${body}` : body;
-}
-
-function permissionSymbols(mode) {
-  const bits = octalToPermissionBits(mode);
-  return PERMISSION_CLASSES
-    .map(({ key }) => PERMISSION_BITS.map(bit => (bits[key] & bit.value ? bit.key[0] : '-')).join(''))
-    .join('');
-}
-
-function formatApiError(detail, fallback = 'Request failed.') {
-  /* Backend messages pass through t() on their way to the screen.
-   *
-   * The server does not know what language the reader wants, and teaching it
-   * would mean a header, a dependency and a second dictionary. Translating on
-   * display costs a lookup: a sentence the dictionary knows is shown in
-   * Vietnamese, and anything it does not know is shown in the English the
-   * server wrote - which is the same fallback the rest of the interface uses.
-   */
-  if (detail === null || detail === undefined || detail === '') return t(fallback);
-  if (typeof detail === 'string') {
-    const cleaned = detail.replace(/^Value error,\s*/i, '');
-    // "Line 3: <a sentence the dictionary knows>" - the DNS template's check.
-    const line = cleaned.match(/^Line (\d+): (.+)$/s);
-    if (line) return t('Line {n}: {reason}', { n: line[1], reason: t(line[2]) });
-    return cleaned ? t(cleaned) : t(fallback);
-  }
-  if (typeof detail === 'number' || typeof detail === 'boolean') return String(detail);
-
-  if (Array.isArray(detail)) {
-    const messages = detail.map(item => formatApiErrorItem(item)).filter(Boolean);
-    return messages.length ? messages.join('\n') : fallback;
-  }
-
-  if (typeof detail === 'object') {
-    if (detail.detail !== undefined) return formatApiError(detail.detail, fallback);
-    if (detail.message !== undefined) return formatApiError(detail.message, fallback);
-    if (detail.msg !== undefined) return formatApiError(detail.msg, fallback);
-    try { return JSON.stringify(detail); } catch { return fallback; }
-  }
-
-  return fallback;
-}
-
-function formatApiErrorItem(item) {
-  if (!item || typeof item !== 'object') return formatApiError(item, '');
-  const message = formatApiError(item.msg ?? item.message ?? item.detail, 'Invalid value');
-  const loc = Array.isArray(item.loc)
-    ? item.loc.filter(part => part !== 'body' && part !== 'query' && part !== 'path').join('.')
-    : '';
-  return loc ? `${loc}: ${message}` : message;
-}
 
 function NotificationToast({ type, message, onClose }) {
   if (!message) return null;
@@ -1105,7 +606,10 @@ function AppContent() {
   const isAdmin = effectiveRole === 'admin';
   const isReseller = effectiveRole === 'reseller';
   const isUser = effectiveRole === 'user' || effectiveRole === 'end_user';
-  const [page, setPage] = useState(() => pageFromPathname(window.location.pathname));
+  const initialLocation = parsePanelLocation(window.location.pathname, window.location.search);
+  const [page, setPage] = useState(() => initialLocation.page);
+  const [workspaceDomain, setWorkspaceDomain] = useState(() => initialLocation.workspaceDomain);
+  const [workspaceTab, setWorkspaceTab] = useState(() => initialLocation.workspaceTab);
   const [domain, setDomain] = useState('');
   const [adminEmail, setAdminEmail] = useState('');
   const [wpAdminUser, setWpAdminUser] = useState('admin');
@@ -1511,7 +1015,6 @@ function AppContent() {
   const [userMenuOpen, setUserMenuOpen] = useState(false);
   const [notificationsOpen, setNotificationsOpen] = useState(false);
   const [donateModalOpen, setDonateModalOpen] = useState(false);
-  const [donateCopiedField, setDonateCopiedField] = useState("");
   const notificationsRef = useRef();
   const userMenuRef = useRef(null);
   const mainScrollRef = useRef(null);
@@ -1778,14 +1281,27 @@ function AppContent() {
     const resolvedPage = activeUser && !isPageAllowedForRole(nextPage, activeRole)
       ? 'dashboard'
       : nextPage;
-    const route = routeForPage(resolvedPage);
-    if (!route) return;
-    const nextUrl = route;
+    const nextUrl = buildPanelUrl(resolvedPage, {
+      domain: options.domain,
+      tab: options.tab,
+      siteId: options.siteId,
+    });
+    if (!nextUrl) return;
+    const currentFull = `${window.location.pathname}${window.location.search}`;
     const shouldReplace = Boolean(options.replace || resolvedPage !== nextPage);
-    if (!shouldReplace && window.location.pathname !== route) {
+    if (!shouldReplace && currentFull !== nextUrl) {
       window.history.pushState({}, '', nextUrl);
-    } else if (shouldReplace && window.location.pathname !== route) {
+    } else if (shouldReplace && currentFull !== nextUrl) {
       window.history.replaceState({}, '', nextUrl);
+    }
+    if (resolvedPage === 'site_workspace' && options.domain) {
+      setWorkspaceDomain(String(options.domain).trim().toLowerCase());
+      setWorkspaceTab(options.tab || 'overview');
+    } else if (resolvedPage !== 'site_workspace') {
+      setWorkspaceDomain('');
+    }
+    if (options.siteId) {
+      setSelectedWebsiteId(String(options.siteId));
     }
     // The sidebar's DNS Manager opens the list, not the zone last looked at.
     if (resolvedPage === 'dns') { setDnsZone(null); setDnsTab('zones'); }
@@ -1793,6 +1309,17 @@ function AppContent() {
     activeActionBtnRef.current = null;
     setPage(resolvedPage);
   }, [currentUser, effectiveRole, clearPendingActionButton]);
+
+  const openSiteWorkspace = useCallback((siteOrDomain, tab = 'overview', options = {}) => {
+    const targetDomain = typeof siteOrDomain === 'string'
+      ? siteOrDomain
+      : (siteOrDomain?.domain || '');
+    if (!targetDomain) return;
+    if (typeof siteOrDomain === 'object' && siteOrDomain?.id) {
+      setSelectedWebsiteId(String(siteOrDomain.id));
+    }
+    navigateToPage('site_workspace', { ...options, domain: targetDomain, tab });
+  }, [navigateToPage]);
 
   // Every page opens at its top. The window is the scroller and nothing
   // reset it, so the next page opened at the last one's offset - part-way
@@ -3398,7 +2925,13 @@ function AppContent() {
 
   useEffect(() => {
     if (standaloneEditor) return undefined;
-    const syncPageFromLocation = () => setPage(pageFromPathname(window.location.pathname));
+    const syncPageFromLocation = () => {
+      const parsed = parsePanelLocation(window.location.pathname, window.location.search);
+      setPage(parsed.page);
+      setWorkspaceDomain(parsed.workspaceDomain);
+      setWorkspaceTab(parsed.workspaceTab);
+      if (parsed.siteId) setSelectedWebsiteId(String(parsed.siteId));
+    };
     syncPageFromLocation();
     window.addEventListener('popstate', syncPageFromLocation);
     return () => window.removeEventListener('popstate', syncPageFromLocation);
@@ -5189,305 +4722,7 @@ function AppContent() {
       onClose={() => setCmdPaletteOpen(false)}
     />
 
-    {donateModalOpen && (
-      <div
-        className="modal-backdrop donate-modal-backdrop"
-        onClick={() => setDonateModalOpen(false)}
-        style={{
-          position: 'fixed',
-          inset: 0,
-          zIndex: 1200,
-          background: 'rgba(15, 23, 42, 0.62)',
-          backdropFilter: 'blur(5px)',
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'center',
-          padding: '14px',
-        }}
-      >
-        <div
-          className="modal donate-modal-card"
-          onClick={e => e.stopPropagation()}
-          style={{
-            width: '100%',
-            maxWidth: '430px',
-            borderRadius: '18px',
-            background: 'var(--bg-elevated, var(--surface))',
-            border: '1px solid var(--border-strong, var(--border))',
-            boxShadow: '0 24px 48px rgba(15, 23, 42, 0.28)',
-            overflow: 'hidden',
-          }}
-        >
-          <div
-            className="modal-header"
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'space-between',
-              gap: '12px',
-              padding: '16px 20px',
-              borderBottom: '1px solid var(--border)',
-              background: 'linear-gradient(135deg, rgba(225, 29, 72, 0.08) 0%, rgba(244, 63, 94, 0.03) 100%)',
-            }}
-          >
-            <div style={{ display: 'flex', alignItems: 'center', gap: '10px', minWidth: 0 }}>
-              <div
-                style={{
-                  width: '36px',
-                  height: '36px',
-                  borderRadius: '10px',
-                  background: 'rgba(225, 29, 72, 0.14)',
-                  color: '#e11d48',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  flexShrink: 0,
-                }}
-              >
-                <Heart size={18} fill="currentColor" />
-              </div>
-              <div style={{ minWidth: 0 }}>
-                <h3 style={{ margin: 0, fontSize: '16px', fontWeight: 700, color: 'var(--text)' }}>
-                  {t('Donate to SPanel')}
-                </h3>
-                <small style={{ display: 'block', fontSize: '12px', color: 'var(--text-muted)', marginTop: '1px' }}>
-                  {t('Support SPanel open-source development')}
-                </small>
-              </div>
-            </div>
-            <button
-              type="button"
-              className="secondary-light"
-              onClick={() => setDonateModalOpen(false)}
-              style={{ width: '32px', minWidth: '32px', height: '32px', minHeight: '32px', padding: 0, borderRadius: '8px' }}
-              aria-label={t('Close')}
-            >
-              <X size={16} />
-            </button>
-          </div>
-
-          <div
-            className="modal-body"
-            style={{
-              padding: '18px 20px',
-              display: 'flex',
-              flexDirection: 'column',
-              gap: '14px',
-            }}
-          >
-            {/* VietQR Frame */}
-            <div
-              style={{
-                background: '#ffffff',
-                border: '1px solid #e2e8f0',
-                borderRadius: '14px',
-                padding: '14px 16px 12px',
-                display: 'flex',
-                flexDirection: 'column',
-                alignItems: 'center',
-                boxShadow: '0 4px 14px rgba(15, 23, 42, 0.05)',
-              }}
-            >
-              <div
-                style={{
-                  width: '100%',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                  marginBottom: '10px',
-                  paddingBottom: '8px',
-                  borderBottom: '1px dashed #e2e8f0',
-                }}
-              >
-                <span
-                  style={{
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    gap: '6px',
-                    fontSize: '12.5px',
-                    fontWeight: 800,
-                    color: '#1e3a8a',
-                    letterSpacing: '0.02em',
-                  }}
-                >
-                  <span
-                    style={{
-                      display: 'inline-block',
-                      width: '8px',
-                      height: '8px',
-                      borderRadius: '999px',
-                      background: '#dc2626',
-                    }}
-                  />
-                  MB BANK
-                </span>
-                <span
-                  style={{
-                    fontSize: '11px',
-                    fontWeight: 700,
-                    color: '#0284c7',
-                    background: '#f0f9ff',
-                    border: '1px solid #bae6fd',
-                    padding: '2px 8px',
-                    borderRadius: '999px',
-                  }}
-                >
-                  VietQR • Napas247
-                </span>
-              </div>
-
-              <div
-                style={{
-                  width: '204px',
-                  height: '204px',
-                  padding: '6px',
-                  background: '#ffffff',
-                  borderRadius: '10px',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                }}
-              >
-                <svg
-                  viewBox="-1 -1 39 39"
-                  width="192"
-                  height="192"
-                  shapeRendering="crispEdges"
-                  role="img"
-                  aria-label="VietQR MB Bank 978579798888 Tran Quang Quoc Dung"
-                  style={{ width: '100%', height: '100%', display: 'block' }}
-                >
-                  <rect x="-1" y="-1" width="39" height="39" fill="#ffffff" />
-                  <path d="M0 0h7v1h-7zM10 0h3v1h-3zM15 0h1v1h-1zM21 0h1v1h-1zM25 0h1v1h-1zM28 0h1v1h-1zM30 0h7v1h-7zM0 1h1v1h-1zM6 1h1v1h-1zM10 1h2v1h-2zM20 1h3v1h-3zM24 1h1v1h-1zM26 1h1v1h-1zM30 1h1v1h-1zM36 1h1v1h-1zM0 2h1v1h-1zM2 2h3v1h-3zM6 2h1v1h-1zM8 2h1v1h-1zM10 2h3v1h-3zM14 2h2v1h-2zM17 2h1v1h-1zM24 2h1v1h-1zM26 2h1v1h-1zM30 2h1v1h-1zM32 2h3v1h-3zM36 2h1v1h-1zM0 3h1v1h-1zM2 3h3v1h-3zM6 3h1v1h-1zM8 3h1v1h-1zM12 3h2v1h-2zM15 3h1v1h-1zM18 3h1v1h-1zM20 3h1v1h-1zM23 3h1v1h-1zM25 3h3v1h-3zM30 3h1v1h-1zM32 3h3v1h-3zM36 3h1v1h-1zM0 4h1v1h-1zM2 4h3v1h-3zM6 4h1v1h-1zM8 4h2v1h-2zM12 4h6v1h-6zM19 4h1v1h-1zM21 4h1v1h-1zM23 4h1v1h-1zM25 4h2v1h-2zM30 4h1v1h-1zM32 4h3v1h-3zM36 4h1v1h-1zM0 5h1v1h-1zM6 5h1v1h-1zM8 5h5v1h-5zM14 5h1v1h-1zM16 5h2v1h-2zM19 5h1v1h-1zM21 5h1v1h-1zM23 5h2v1h-2zM27 5h1v1h-1zM30 5h1v1h-1zM36 5h1v1h-1zM0 6h7v1h-7zM8 6h1v1h-1zM10 6h1v1h-1zM12 6h1v1h-1zM14 6h1v1h-1zM16 6h1v1h-1zM18 6h1v1h-1zM20 6h1v1h-1zM22 6h1v1h-1zM24 6h1v1h-1zM26 6h1v1h-1zM28 6h1v1h-1zM30 6h7v1h-7zM8 7h1v1h-1zM10 7h1v1h-1zM12 7h1v1h-1zM15 7h5v1h-5zM24 7h2v1h-2zM27 7h1v1h-1zM0 8h1v1h-1zM2 8h5v1h-5zM9 8h4v1h-4zM15 8h2v1h-2zM21 8h1v1h-1zM26 8h2v1h-2zM30 8h5v1h-5zM1 9h1v1h-1zM7 9h3v1h-3zM12 9h1v1h-1zM14 9h2v1h-2zM17 9h2v1h-2zM20 9h2v1h-2zM27 9h2v1h-2zM30 9h2v1h-2zM33 9h2v1h-2zM0 10h7v1h-7zM8 10h2v1h-2zM12 10h1v1h-1zM15 10h5v1h-5zM21 10h4v1h-4zM30 10h1v1h-1zM33 10h1v1h-1zM36 10h1v1h-1zM1 11h1v1h-1zM3 11h2v1h-2zM8 11h2v1h-2zM13 11h1v1h-1zM15 11h1v1h-1zM17 11h5v1h-5zM23 11h2v1h-2zM27 11h7v1h-7zM35 11h1v1h-1zM3 12h1v1h-1zM6 12h2v1h-2zM10 12h1v1h-1zM14 12h7v1h-7zM23 12h1v1h-1zM25 12h1v1h-1zM30 12h2v1h-2zM33 12h1v1h-1zM36 12h1v1h-1zM0 13h2v1h-2zM5 13h1v1h-1zM8 13h4v1h-4zM14 13h1v1h-1zM18 13h1v1h-1zM21 13h3v1h-3zM25 13h3v1h-3zM30 13h2v1h-2zM36 13h1v1h-1zM0 14h3v1h-3zM5 14h3v1h-3zM9 14h3v1h-3zM14 14h1v1h-1zM18 14h1v1h-1zM20 14h1v1h-1zM24 14h2v1h-2zM27 14h1v1h-1zM30 14h1v1h-1zM33 14h1v1h-1zM0 15h4v1h-4zM5 15h1v1h-1zM8 15h5v1h-5zM14 15h3v1h-3zM21 15h1v1h-1zM24 15h1v1h-1zM27 15h1v1h-1zM29 15h2v1h-2zM33 15h1v1h-1zM36 15h1v1h-1zM0 16h4v1h-4zM6 16h1v1h-1zM8 16h3v1h-3zM12 16h4v1h-4zM18 16h1v1h-1zM24 16h1v1h-1zM26 16h3v1h-3zM32 16h2v1h-2zM36 16h1v1h-1zM0 17h1v1h-1zM4 17h1v1h-1zM7 17h4v1h-4zM12 17h1v1h-1zM14 17h4v1h-4zM27 17h2v1h-2zM31 17h1v1h-1zM36 17h1v1h-1zM2 18h6v1h-6zM14 18h1v1h-1zM20 18h6v1h-6zM30 18h3v1h-3zM36 18h1v1h-1zM0 19h1v1h-1zM2 19h4v1h-4zM7 19h2v1h-2zM10 19h1v1h-1zM12 19h1v1h-1zM16 19h1v1h-1zM18 19h2v1h-2zM21 19h1v1h-1zM28 19h1v1h-1zM30 19h1v1h-1zM32 19h1v1h-1zM36 19h1v1h-1zM0 20h1v1h-1zM5 20h2v1h-2zM8 20h1v1h-1zM10 20h1v1h-1zM12 20h1v1h-1zM14 20h1v1h-1zM18 20h1v1h-1zM22 20h2v1h-2zM26 20h1v1h-1zM29 20h2v1h-2zM32 20h3v1h-3zM36 20h1v1h-1zM0 21h2v1h-2zM3 21h2v1h-2zM7 21h1v1h-1zM17 21h2v1h-2zM21 21h3v1h-3zM26 21h2v1h-2zM30 21h2v1h-2zM33 21h2v1h-2zM36 21h1v1h-1zM1 22h1v1h-1zM4 22h1v1h-1zM6 22h3v1h-3zM10 22h3v1h-3zM15 22h1v1h-1zM17 22h1v1h-1zM19 22h1v1h-1zM27 22h1v1h-1zM31 22h1v1h-1zM33 22h4v1h-4zM0 23h1v1h-1zM2 23h4v1h-4zM8 23h1v1h-1zM10 23h1v1h-1zM12 23h7v1h-7zM21 23h1v1h-1zM23 23h3v1h-3zM27 23h2v1h-2zM30 23h1v1h-1zM32 23h2v1h-2zM35 23h2v1h-2zM1 24h1v1h-1zM5 24h7v1h-7zM14 24h1v1h-1zM16 24h1v1h-1zM21 24h1v1h-1zM25 24h1v1h-1zM28 24h1v1h-1zM30 24h2v1h-2zM34 24h1v1h-1zM0 25h1v1h-1zM4 25h1v1h-1zM7 25h2v1h-2zM11 25h3v1h-3zM15 25h1v1h-1zM17 25h2v1h-2zM25 25h1v1h-1zM27 25h4v1h-4zM32 25h2v1h-2zM36 25h1v1h-1zM0 26h1v1h-1zM2 26h2v1h-2zM6 26h1v1h-1zM13 26h1v1h-1zM15 26h5v1h-5zM23 26h2v1h-2zM33 26h2v1h-2zM36 26h1v1h-1zM0 27h1v1h-1zM2 27h1v1h-1zM4 27h2v1h-2zM8 27h2v1h-2zM11 27h2v1h-2zM14 27h2v1h-2zM18 27h2v1h-2zM21 27h4v1h-4zM27 27h1v1h-1zM32 27h5v1h-5zM0 28h1v1h-1zM2 28h1v1h-1zM6 28h1v1h-1zM9 28h1v1h-1zM11 28h1v1h-1zM13 28h1v1h-1zM15 28h2v1h-2zM22 28h1v1h-1zM24 28h1v1h-1zM28 28h6v1h-6zM35 28h2v1h-2zM8 29h1v1h-1zM11 29h1v1h-1zM13 29h4v1h-4zM18 29h2v1h-2zM21 29h2v1h-2zM24 29h1v1h-1zM26 29h3v1h-3zM32 29h1v1h-1zM35 29h1v1h-1zM0 30h7v1h-7zM9 30h3v1h-3zM13 30h3v1h-3zM18 30h1v1h-1zM20 30h2v1h-2zM24 30h3v1h-3zM28 30h1v1h-1zM30 30h1v1h-1zM32 30h1v1h-1zM36 30h1v1h-1zM0 31h1v1h-1zM6 31h1v1h-1zM8 31h1v1h-1zM10 31h1v1h-1zM14 31h2v1h-2zM20 31h3v1h-3zM25 31h1v1h-1zM27 31h2v1h-2zM32 31h2v1h-2zM35 31h2v1h-2zM0 32h1v1h-1zM2 32h3v1h-3zM6 32h1v1h-1zM8 32h4v1h-4zM15 32h1v1h-1zM18 32h1v1h-1zM20 32h2v1h-2zM23 32h4v1h-4zM28 32h5v1h-5zM0 33h1v1h-1zM2 33h3v1h-3zM6 33h1v1h-1zM8 33h5v1h-5zM15 33h2v1h-2zM27 33h1v1h-1zM30 33h2v1h-2zM36 33h1v1h-1zM0 34h1v1h-1zM2 34h3v1h-3zM6 34h1v1h-1zM8 34h3v1h-3zM12 34h1v1h-1zM14 34h1v1h-1zM17 34h1v1h-1zM21 34h1v1h-1zM23 34h2v1h-2zM27 34h1v1h-1zM29 34h2v1h-2zM33 34h1v1h-1zM36 34h1v1h-1zM0 35h1v1h-1zM6 35h1v1h-1zM9 35h1v1h-1zM13 35h1v1h-1zM16 35h1v1h-1zM18 35h2v1h-2zM21 35h1v1h-1zM24 35h1v1h-1zM26 35h2v1h-2zM33 35h1v1h-1zM35 35h2v1h-2zM0 36h7v1h-7zM8 36h2v1h-2zM12 36h1v1h-1zM17 36h3v1h-3zM21 36h1v1h-1zM24 36h5v1h-5zM32 36h2v1h-2zM36 36h1v1h-1z" fill="#0f172a" />
-                </svg>
-              </div>
-
-              <div
-                style={{
-                  marginTop: '8px',
-                  fontSize: '11.5px',
-                  fontWeight: 500,
-                  color: '#64748b',
-                  textAlign: 'center',
-                }}
-              >
-                {t('Scan QR with any Banking or E-Wallet app')}
-              </div>
-            </div>
-
-            {/* Bank Account Details List */}
-            <div
-              style={{
-                display: 'flex',
-                flexDirection: 'column',
-                gap: '8px',
-                background: 'var(--surface-alt)',
-                border: '1px solid var(--border)',
-                borderRadius: '12px',
-                padding: '12px 14px',
-              }}
-            >
-              {[
-                { key: 'bank', label: t('Bank'), value: 'MB Bank', mono: false },
-                { key: 'stk', label: t('Account Number'), value: '978579798888', mono: true, highlight: true },
-                { key: 'holder', label: t('Account Holder'), value: 'Tran Quang Quoc Dung', mono: false },
-                { key: 'msg', label: t('Transfer Message'), value: 'Donate Spanel', mono: true, badge: true },
-              ].map(row => (
-                <div
-                  key={row.key}
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'space-between',
-                    gap: '10px',
-                    padding: '4px 0',
-                    borderBottom: row.key !== 'msg' ? '1px dashed var(--border)' : 'none',
-                  }}
-                >
-                  <div style={{ minWidth: 0, flex: '1 1 auto' }}>
-                    <div style={{ fontSize: '11.5px', color: 'var(--text-muted)', fontWeight: 500 }}>
-                      {row.label}
-                    </div>
-                    <div
-                      style={{
-                        fontSize: row.highlight ? '15px' : '13.5px',
-                        fontWeight: 700,
-                        color: row.highlight ? 'var(--primary)' : 'var(--text)',
-                        fontFamily: row.mono ? 'var(--font-mono)' : 'inherit',
-                        letterSpacing: row.highlight ? '0.03em' : 'normal',
-                        wordBreak: 'break-word',
-                      }}
-                    >
-                      {row.value}
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    className="secondary-light mini"
-                    onClick={() => {
-                      navigator.clipboard?.writeText(row.value);
-                      setDonateCopiedField(row.key);
-                      setTimeout(() => setDonateCopiedField(''), 2000);
-                    }}
-                    style={{
-                      width: 'auto',
-                      minWidth: '78px',
-                      height: '28px',
-                      minHeight: '28px',
-                      padding: '0 10px',
-                      fontSize: '11.5px',
-                      fontWeight: 600,
-                      borderRadius: '7px',
-                      flexShrink: 0,
-                      color: donateCopiedField === row.key ? '#16a34a' : 'var(--text-secondary)',
-                      borderColor: donateCopiedField === row.key ? 'rgba(22, 163, 74, 0.4)' : 'var(--border)',
-                    }}
-                  >
-                    {donateCopiedField === row.key ? (
-                      <>
-                        <Check size={13} />
-                        <span>{t('Copied')}</span>
-                      </>
-                    ) : (
-                      <>
-                        <Copy size={12} />
-                        <span>{t('Copy')}</span>
-                      </>
-                    )}
-                  </button>
-                </div>
-              ))}
-            </div>
-          </div>
-
-          <div
-            className="modal-footer"
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'space-between',
-              gap: '10px',
-              padding: '12px 20px',
-              borderTop: '1px solid var(--border)',
-              background: 'var(--surface-alt)',
-            }}
-          >
-            <span style={{ fontSize: '12px', color: 'var(--text-muted)', display: 'inline-flex', alignItems: 'center', gap: '5px' }}>
-              <Heart size={13} fill="#e11d48" color="#e11d48" />
-              {t('Thank you for supporting SPanel!')}
-            </span>
-            <button
-              type="button"
-              className="secondary-light"
-              onClick={() => setDonateModalOpen(false)}
-              style={{ height: '34px', minHeight: '34px', padding: '0 16px', width: 'auto' }}
-            >
-              {t('Close')}
-            </button>
-          </div>
-        </div>
-      </div>
-    )}
+    <DonateModal open={donateModalOpen} onClose={() => setDonateModalOpen(false)} />
     {renderNotifications()}
   </main></AppContext.Provider>;
 }
