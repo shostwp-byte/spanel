@@ -38,8 +38,27 @@ logger = logging.getLogger("spanel.alerts")
 DATA_DIR = Path(os.environ.get("SPANEL_DATA_DIR") or os.environ.get("spanel_DATA_DIR") or "/var/lib/spanel")
 CONFIG_FILE = DATA_DIR / "alert-webhooks.json"
 FORMATS = ("slack", "discord", "generic")
-EVENTS = ("service_down", "service_recovered", "maintenance_job_failed", "backup_verify_failed",
-          "panel_dr_failed", "panel_db_restored")
+EVENTS = (
+    "service_down",
+    "service_recovered",
+    "maintenance_job_failed",
+    "backup_verify_failed",
+    "panel_dr_failed",
+    "panel_db_restored",
+    # PR-12 proactive operational alert events
+    "disk_usage_high",
+    "ssl_expiring_soon",
+    "malware_detected",
+    "brute_force_spike",
+    "backup_failed",
+)
+DEFAULT_THRESHOLDS = {
+    "disk_warn_percent": 85,
+    "disk_crit_percent": 95,
+    "ssl_expiry_days": 14,
+    "brute_force_bans_per_hour": 20,
+}
+MAX_HISTORY = 50
 DEFAULTS = {
     "enabled": False,
     "url_enc": "",
@@ -48,7 +67,9 @@ DEFAULTS = {
     "endpoints_enabled": True,
     "events": list(EVENTS),
     "cooldown_minutes": 30,
+    "thresholds": dict(DEFAULT_THRESHOLDS),
     "sent": {},
+    "history": [],
 }
 TIMEOUT = 8
 
@@ -88,8 +109,25 @@ def validate_url(raw: str) -> str:
     return url
 
 
+def _normalize_thresholds(raw: Optional[dict]) -> dict[str, int]:
+    merged = dict(DEFAULT_THRESHOLDS)
+    if isinstance(raw, dict):
+        if "disk_warn_percent" in raw and raw["disk_warn_percent"] is not None:
+            merged["disk_warn_percent"] = max(50, min(98, int(raw["disk_warn_percent"])))
+        if "disk_crit_percent" in raw and raw["disk_crit_percent"] is not None:
+            merged["disk_crit_percent"] = max(60, min(99, int(raw["disk_crit_percent"])))
+        if "ssl_expiry_days" in raw and raw["ssl_expiry_days"] is not None:
+            merged["ssl_expiry_days"] = max(1, min(60, int(raw["ssl_expiry_days"])))
+        if "brute_force_bans_per_hour" in raw and raw["brute_force_bans_per_hour"] is not None:
+            merged["brute_force_bans_per_hour"] = max(5, min(1000, int(raw["brute_force_bans_per_hour"])))
+    if merged["disk_crit_percent"] <= merged["disk_warn_percent"]:
+        merged["disk_crit_percent"] = min(99, merged["disk_warn_percent"] + 5)
+    return merged
+
+
 def public_config(config: Optional[dict] = None) -> dict:
     config = config or load_config()
+    history = config.get("history") if isinstance(config.get("history"), list) else []
     return {
         "enabled": bool(config["enabled"]),
         "url_set": bool(config["url_enc"]),
@@ -99,7 +137,31 @@ def public_config(config: Optional[dict] = None) -> dict:
         "events": [e for e in config["events"] if e in EVENTS],
         "all_events": list(EVENTS),
         "cooldown_minutes": int(config["cooldown_minutes"]),
+        "thresholds": _normalize_thresholds(config.get("thresholds")),
+        "history": history[:MAX_HISTORY],
     }
+
+
+def get_history(limit: int = MAX_HISTORY) -> list[dict]:
+    config = load_config()
+    history = config.get("history") if isinstance(config.get("history"), list) else []
+    return history[: max(1, min(MAX_HISTORY, int(limit or MAX_HISTORY)))]
+
+
+def _append_history(config: dict, *, event: str, title: str, delivered: int, status: str, dedupe_key: Optional[str] = None) -> None:
+    history = list(config.get("history") or [])
+    history.insert(
+        0,
+        {
+            "timestamp": datetime.now(timezone.utc).isoformat(),
+            "event": event,
+            "title": str(title)[:200],
+            "delivered": int(delivered),
+            "status": status,
+            "dedupe_key": dedupe_key or "",
+        },
+    )
+    config["history"] = history[:MAX_HISTORY]
 
 
 def save_config(changes: dict) -> dict:
@@ -121,6 +183,10 @@ def save_config(changes: dict) -> dict:
         config["events"] = [e for e in EVENTS if e in changes["events"]]
     if changes.get("cooldown_minutes") is not None:
         config["cooldown_minutes"] = max(0, min(1440, int(changes["cooldown_minutes"])))
+    if changes.get("thresholds") is not None:
+        merged = dict(config.get("thresholds") or DEFAULT_THRESHOLDS)
+        merged.update(changes["thresholds"] or {})
+        config["thresholds"] = _normalize_thresholds(merged)
     _write(config)
     return public_config(config)
 
@@ -196,11 +262,19 @@ def alert(event: str, title: str, text: str, data: Optional[dict] = None, *,
                 logger.warning("chat webhook to %s failed: %s", config.get("url_host"), type(exc).__name__)
         if config["endpoints_enabled"]:
             sent += _send_to_endpoints(event, title, text, data, host, db)
+        fresh = load_config()
         if dedupe_key:
-            fresh = load_config()
             fresh["sent"] = {k: v for k, v in (fresh.get("sent") or {}).items() if now - float(v) < 86400}
             fresh["sent"][dedupe_key] = now
-            _write(fresh)
+        _append_history(
+            fresh,
+            event=event,
+            title=title,
+            delivered=sent,
+            status="delivered" if sent > 0 else "no_target",
+            dedupe_key=dedupe_key,
+        )
+        _write(fresh)
         return sent
     except Exception as exc:  # noqa: BLE001 - see the docstring
         logger.warning("alert %s not sent: %s", event, exc)
@@ -246,4 +320,102 @@ def send_test() -> dict:
         raise ValueError(f"Could not reach {config.get('url_host')} ({type(exc).__name__})") from None
     if not 200 <= status < 300:
         raise ValueError(f"The webhook answered HTTP {status}")
+    fresh = load_config()
+    _append_history(fresh, event="test", title="SPanel alert test", delivered=1, status="delivered")
+    _write(fresh)
     return {"ok": True, "status": status}
+
+
+def evaluate_proactive_thresholds(
+    *,
+    disk_percent: Optional[float] = None,
+    expiring_ssl_domains: Optional[list[dict]] = None,
+    malware_infected: int = 0,
+    brute_force_bans: int = 0,
+    backup_failed_label: Optional[str] = None,
+    db=None,
+) -> list[str]:
+    """Evaluate configured proactive thresholds and fire cooldown-protected alerts.
+
+    Never raises so watchdog/background loops remain resilient.
+    Returns list of triggered event names.
+    """
+    triggered: list[str] = []
+    try:
+        config = load_config()
+        th = _normalize_thresholds(config.get("thresholds"))
+
+        if disk_percent is not None:
+            pct = float(disk_percent)
+            if pct >= th["disk_crit_percent"]:
+                alert(
+                    "disk_usage_high",
+                    f"CRITICAL: Disk usage at {pct:.1f}%",
+                    f"Server disk usage reached {pct:.1f}% (critical threshold: {th['disk_crit_percent']}%).",
+                    {"disk_percent": pct, "severity": "critical"},
+                    dedupe_key="disk_usage_critical",
+                    db=db,
+                )
+                triggered.append("disk_usage_high")
+            elif pct >= th["disk_warn_percent"]:
+                alert(
+                    "disk_usage_high",
+                    f"Warning: Disk usage at {pct:.1f}%",
+                    f"Server disk usage reached {pct:.1f}% (warning threshold: {th['disk_warn_percent']}%).",
+                    {"disk_percent": pct, "severity": "warning"},
+                    dedupe_key="disk_usage_warning",
+                    db=db,
+                )
+                triggered.append("disk_usage_high")
+
+        for item in (expiring_ssl_domains or []):
+            days = int(item.get("days_remaining", 999))
+            domain = str(item.get("domain") or "").strip()
+            if domain and days <= th["ssl_expiry_days"]:
+                alert(
+                    "ssl_expiring_soon",
+                    f"SSL expiring soon: {domain} ({days}d left)",
+                    f"Certificate for {domain} expires in {days} day(s) (threshold: {th['ssl_expiry_days']} days).",
+                    {"domain": domain, "days_remaining": days},
+                    dedupe_key=f"ssl_expiring:{domain}",
+                    db=db,
+                )
+                triggered.append("ssl_expiring_soon")
+
+        if int(malware_infected or 0) > 0:
+            count = int(malware_infected)
+            alert(
+                "malware_detected",
+                f"Malware detected: {count} infected file(s)",
+                f"ClamAV/YARA scanner detected {count} malicious file(s). Inspect Malware Scanner immediately.",
+                {"infected_count": count},
+                dedupe_key="malware_detected",
+                db=db,
+            )
+            triggered.append("malware_detected")
+
+        if int(brute_force_bans or 0) >= th["brute_force_bans_per_hour"]:
+            bans = int(brute_force_bans)
+            alert(
+                "brute_force_spike",
+                f"Brute-force spike: {bans} IP bans/hr",
+                f"Fail2ban recorded {bans} bans (threshold: {th['brute_force_bans_per_hour']}/hr).",
+                {"bans": bans},
+                dedupe_key="brute_force_spike",
+                db=db,
+            )
+            triggered.append("brute_force_spike")
+
+        if backup_failed_label:
+            alert(
+                "backup_failed",
+                f"Backup failed: {backup_failed_label}",
+                f"Scheduled or remote backup job '{backup_failed_label}' failed.",
+                {"target": backup_failed_label},
+                dedupe_key=f"backup_failed:{backup_failed_label}",
+                db=db,
+            )
+            triggered.append("backup_failed")
+    except Exception:  # noqa: BLE001
+        logger.debug("Proactive alert evaluation error", exc_info=True)
+    return triggered
