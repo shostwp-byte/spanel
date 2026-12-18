@@ -1,4 +1,5 @@
-# /usr/local/lib/spanel-helper.d/40-firewall.sh
+# shellcheck shell=bash
+# Module: /usr/local/lib/spanel-helper.d/40-firewall.sh
 # Sourced strictly via spanel-helper's allowlisted module loader.
 
 ##############################################################################

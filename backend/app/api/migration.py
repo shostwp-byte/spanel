@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import base64
 import datetime as _dt
-import ftplib
+import ftplib  # nosec B402 - optional user-selected legacy FTP migration import
 import ipaddress
 import json
 import logging
@@ -232,7 +232,7 @@ def _download_via_ftp(host: str, port: int, user: str, password: str, remote_pat
     if not rel:
         raise ValueError("Đường dẫn file trên FTP (ftp_path) không được để trống.")
 
-    ftp = ftplib.FTP()
+    ftp = ftplib.FTP()  # nosec B321 - optional user-selected legacy FTP migration import
     try:
         ftp.connect(host=host, port=port or 21, timeout=30)
         ftp.login(user=user, passwd=password or "")
@@ -268,7 +268,7 @@ def _download_via_sftp(
     from app.services import da_import
 
     ssh = paramiko.SSHClient()
-    ssh.set_missing_host_key_policy(paramiko.AutoAddPolicy())
+    ssh.set_missing_host_key_policy(paramiko.AutoAddPolicy())  # nosec B507 - one-shot user-supplied migration host
     try:
         ssh.connect(
             hostname=host,

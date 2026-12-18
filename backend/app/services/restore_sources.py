@@ -23,7 +23,7 @@ against the key seen when it was listed.
 """
 from __future__ import annotations
 
-import ftplib
+import ftplib  # nosec B402 - optional legacy FTP/FTPS restore source protocol
 import posixpath
 import re
 import shutil
@@ -239,7 +239,7 @@ def _ftp_open(source: dict) -> ftplib.FTP:
         context.minimum_version = ssl.TLSVersion.TLSv1_2
         ftp: ftplib.FTP = ftplib.FTP_TLS(context=context, timeout=TIMEOUT)
     else:
-        ftp = ftplib.FTP(timeout=TIMEOUT)
+        ftp = ftplib.FTP(timeout=TIMEOUT)  # nosec B321 - explicit user-selected plain FTP restore source
     host, port = source["host"], int(source.get("port") or DEFAULT_PORTS[source["protocol"]])
     try:
         ftp.connect(host, port)

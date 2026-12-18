@@ -409,6 +409,151 @@ jobs:
         working-directory: frontend
         run: node e2e/smoke.mjs
 
+  nginx-validation:
+    name: Nginx Config Validation (Live nginx -t)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: |
+            backend/requirements.txt
+      - name: Install Nginx and Python dependencies
+        run: |
+          sudo apt-get update
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y nginx
+          pip install -r backend/requirements.txt
+      - name: Render SPanel vhost templates and validate with live nginx -t
+        env:
+          PYTHONPATH: backend
+          COMMAND_DRY_RUN: "true"
+        run: |
+          python - <<'PY'
+          import shutil, subprocess, tempfile
+          from pathlib import Path
+          from app.services import nginx
+
+          tmp = Path(tempfile.mkdtemp(prefix="spanel-nginx-ci-"))
+          sites_dir = tmp / "sites"
+          cache_dir = tmp / "fastcgi_cache"
+          sites_dir.mkdir(parents=True, exist_ok=True)
+          cache_dir.mkdir(parents=True, exist_ok=True)
+          for inc in ("fastcgi_params", "proxy_params", "mime.types"):
+              src = Path("/etc/nginx") / inc
+              if src.is_file():
+                  shutil.copy(src, tmp / inc)
+
+          # Prepare managed SSL & custom include directories expected by render_vhost()
+          ssl_dir = Path("/etc/nginx/spanel/ssl/sites/wp.ci.example.com")
+          custom_dir = Path("/etc/nginx/spanel/custom")
+          subprocess.run(["sudo", "mkdir", "-p", str(ssl_dir), str(custom_dir)], check=True)
+          cert = ssl_dir / "cert.pem"
+          key = ssl_dir / "key.pem"
+          subprocess.run(
+              ["sudo", "openssl", "req", "-x509", "-newkey", "rsa:2048", "-keyout", str(key), "-out", str(cert),
+               "-days", "1", "-nodes", "-subj", "/CN=wp.ci.example.com"],
+              check=True, capture_output=True,
+          )
+          for dom in ("wp.ci.example.com", "laravel.ci.example.com", "static.ci.example.com", "node.ci.example.com"):
+              subprocess.run(["sudo", "touch", str(custom_dir / f"{dom}.conf")], check=True)
+
+          # Render ALL 4 representative vhosts (WordPress+SSL+FastCGI Cache, Laravel+Cache Bypass, Static, Node.js Proxy)
+          wp_conf = nginx.render_vhost(
+              domain="wp.ci.example.com",
+              root_path="/home/ciuser/wp.ci.example.com",
+              php_version="8.3",
+              app_type="wordpress",
+              waf_enabled=False,
+              ssl_cert_path=str(cert),
+              ssl_key_path=str(key),
+          )
+          wp_conf = nginx._replace_fastcgi_cache_blocks(wp_conf, True)
+          (sites_dir / "wp.conf").write_text(wp_conf, encoding="utf-8")
+
+          laravel_conf = nginx.render_vhost(
+              domain="laravel.ci.example.com",
+              root_path="/home/ciuser/laravel.ci.example.com",
+              php_version="8.3",
+              app_type="php",
+              rewrite_mode="laravel",
+              waf_enabled=False,
+          )
+          laravel_conf = nginx._replace_fastcgi_cache_blocks(laravel_conf, True)
+          laravel_conf = nginx._replace_laravel_cache_bypass(laravel_conf, True)
+          (sites_dir / "laravel.conf").write_text(laravel_conf, encoding="utf-8")
+
+          static_conf = nginx.render_vhost(
+              domain="static.ci.example.com",
+              root_path="/home/ciuser/static.ci.example.com",
+              app_type="static",
+              waf_enabled=False,
+          )
+          (sites_dir / "static.conf").write_text(static_conf, encoding="utf-8")
+
+          node_conf = nginx.render_vhost(
+              domain="node.ci.example.com",
+              root_path="/home/ciuser/node.ci.example.com",
+              app_type="application",
+              app_port=3000,
+              waf_enabled=False,
+          )
+          (sites_dir / "node.conf").write_text(node_conf, encoding="utf-8")
+
+          main_conf = tmp / "nginx.conf"
+          main_conf.write_text(f"""
+          worker_processes 1;
+          pid {tmp}/nginx.pid;
+          events {{ worker_connections 128; }}
+          http {{
+              include /etc/nginx/mime.types;
+              default_type application/octet-stream;
+              map $http_upgrade $connection_upgrade {{ default upgrade; '' close; }}
+              fastcgi_cache_path {cache_dir} levels=1:2 keys_zone=SPANEL_FASTCGI:10m inactive=10m;
+              map $upstream_http_permissions_policy $spanel_pp_camera {{ default "camera=()"; ~*camera= ""; }}
+              map $upstream_http_permissions_policy $spanel_pp_microphone {{ default "microphone=()"; ~*microphone= ""; }}
+              map $upstream_http_permissions_policy $spanel_pp_geolocation {{ default "geolocation=()"; ~*geolocation= ""; }}
+              map $upstream_http_permissions_policy $spanel_pp_payment {{ default "payment=()"; ~*payment= ""; }}
+              map $upstream_http_permissions_policy $spanel_pp_usb {{ default "usb=()"; ~*usb= ""; }}
+              map $upstream_http_permissions_policy $spanel_pp_bluetooth {{ default "bluetooth=()"; ~*bluetooth= ""; }}
+              map $upstream_http_permissions_policy $spanel_pp_magnetometer {{ default "magnetometer=()"; ~*magnetometer= ""; }}
+              map $upstream_http_permissions_policy $spanel_pp_gyroscope {{ default "gyroscope=()"; ~*gyroscope= ""; }}
+              map $upstream_http_permissions_policy $spanel_pp_accelerometer {{ default "accelerometer=()"; ~*accelerometer= ""; }}
+              include {sites_dir}/*.conf;
+          }}
+          """, encoding="utf-8")
+
+          proc = subprocess.run(["sudo", "nginx", "-t", "-c", str(main_conf)], capture_output=True, text=True)
+          print(proc.stdout)
+          print(proc.stderr)
+          assert proc.returncode == 0, f"nginx -t failed with exit code {proc.returncode}"
+          print("LIVE NGINX -T VALIDATION PASSED FOR WORDPRESS, LARAVEL, STATIC, AND NODE.JS VHOSTS!")
+          PY
+
+  security-static:
+    name: Security Static Analysis (shellcheck, bandit, pip-audit)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install static analysis tools
+        run: |
+          sudo apt-get update
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y shellcheck
+          pip install --quiet bandit pip-audit
+      - name: Run shellcheck (error severity) on installer & helper modules
+        run: |
+          shellcheck -s bash --severity=error installer/*.sh installer/files/*.sh installer/files/helper.d/*.sh install.sh
+      - name: Run Bandit high-severity security scan on backend/app
+        run: |
+          bandit -lll -ii -q -r backend/app --skip B105,B106,B107
+      - name: Audit Python requirements for known CVEs (report)
+        run: |
+          pip-audit -r backend/requirements.txt --progress-spinner off || echo "::warning::pip-audit reported upstream dependency advisories (review output above)"
+
   large-deletion-guard:
     name: Large deletion guard
     if: github.event_name == 'pull_request'

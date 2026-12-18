@@ -1,4 +1,5 @@
-# /usr/local/lib/spanel-helper.d/50-maldet.sh
+# shellcheck shell=bash
+# Module: /usr/local/lib/spanel-helper.d/50-maldet.sh
 # Sourced strictly via spanel-helper's allowlisted module loader.
 
 # --- Linux Malware Detect (LMD / maldet) ------------------------------------

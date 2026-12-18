@@ -1,4 +1,5 @@
-# /usr/local/lib/spanel-helper.d/30-mail.sh
+# shellcheck shell=bash
+# Module: /usr/local/lib/spanel-helper.d/30-mail.sh
 # Sourced strictly via spanel-helper's allowlisted module loader.
 
 # ---- Email (Exim + Dovecot + webmail, optional) --------------------------------
