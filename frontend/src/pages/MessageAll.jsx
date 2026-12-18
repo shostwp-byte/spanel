@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { Mail, Send, AlertCircle } from 'lucide-react';
 import { useAppContext } from '../contexts/AppContext.jsx';
 import { t } from '../i18n.js';
+import { confirmDialog } from '../components/ui/ConfirmDialog.jsx';
 
 export function MessageAllPage({ request, isAdmin }) {
   const { setNotice, setError } = useAppContext();
@@ -20,7 +21,7 @@ export function MessageAllPage({ request, isAdmin }) {
       return;
     }
     
-    if (!confirm(t('Are you sure you want to send this message to all selected users?'))) return;
+    if (!(await confirmDialog(t('Are you sure you want to send this message to all selected users?')))) return;
 
     setLoading(true);
     try {

@@ -8,6 +8,7 @@ import { EmptyState } from '../components/EmptyState.jsx';
 import { PasswordField } from '../components/PasswordField.jsx';
 import { useAppContext } from '../contexts/AppContext.jsx';
 import { t } from '../i18n.js';
+import { confirmDialog, promptDialog } from '../components/ui/ConfirmDialog.jsx';
 
 const INTEGRATION_PLATFORMS = [
   {
@@ -379,13 +380,13 @@ export function SettingsPage({ request, isAdmin, users = [], loadPanelSettings, 
       return;
     }
     if (
-      !confirm(
+      !(await confirmDialog(
         t(
           enable
             ? "Enable IPv6 for every website and the panel?\n\nspanel adds listen [::] to every website's nginx config, checks it with nginx -t, and rolls back on any error. The panel restarts."
             : 'Disable IPv6?\n\nWebsites and the panel will accept IPv4 only. If a domain still has an AAAA record, visitors arriving over IPv6 will not get through.'
         )
-      )
+      ))
     )
       return;
     const data = await request(
@@ -463,7 +464,7 @@ export function SettingsPage({ request, isAdmin, users = [], loadPanelSettings, 
   }
 
   async function clearWebhookDeliveriesLog() {
-    if (!confirm('Xóa toàn bộ lịch sử gửi Webhook?')) return;
+    if (!(await confirmDialog('Xóa toàn bộ lịch sử gửi Webhook?'))) return;
     const res = await request('/resellers/webhooks/deliveries', { method: 'DELETE' }, 'Đang xóa lịch sử Webhook...');
     if (res) {
       setNotice(res.message || 'Đã xóa lịch sử Webhook.');
@@ -532,7 +533,7 @@ export function SettingsPage({ request, isAdmin, users = [], loadPanelSettings, 
   }
 
   async function revokeApiToken(token) {
-    if (!confirm(`Thu hồi API token "${token.name}"? Các hệ thống Billing/CRM đang dùng token này sẽ ngừng kết nối.`)) return;
+    if (!(await confirmDialog(`Thu hồi API token "${token.name}"? Các hệ thống Billing/CRM đang dùng token này sẽ ngừng kết nối.`))) return;
     const data = await request(
       `/provisioning/v1/tokens/${token.id}`,
       { method: 'DELETE' },
@@ -545,10 +546,10 @@ export function SettingsPage({ request, isAdmin, users = [], loadPanelSettings, 
   }
 
   async function rotateApiToken(token) {
-    const graceInput = prompt(
+    const graceInput = (await promptDialog(
       `Xoay vòng (rotate) API token "${token.name}". Token cũ còn dùng được thêm bao nhiêu phút để kịp cập nhật WHMCS? (0 = ngừng ngay)`,
       '60'
-    );
+    ));
     if (graceInput === null) return;
     const grace = Math.max(0, Math.min(10080, parseInt(graceInput, 10) || 0));
     const data = await request(
@@ -568,10 +569,10 @@ export function SettingsPage({ request, isAdmin, users = [], loadPanelSettings, 
     const targetScope = isResellerTok ? 'sso:reseller' : 'sso:admin';
     let nextIps = String(token.allowed_ips || '').trim();
     if (!nextIps) {
-      const ipInput = prompt(
+      const ipInput = (await promptDialog(
         `Để bật nút "Login to SPanel" (${targetScope}) trên WHMCS, vui lòng nhập địa chỉ IP máy chủ WHMCS (VD: 160.191.248.77):`,
         ''
-      );
+      ));
       if (ipInput === null) return;
       nextIps = ipInput.trim();
       if (!nextIps) {
@@ -687,7 +688,7 @@ export function SettingsPage({ request, isAdmin, users = [], loadPanelSettings, 
   }
 
   async function deleteWebhook(wh) {
-    if (!confirm(`Xóa kết nối Webhook tới "${wh.url}"?`)) return;
+    if (!(await confirmDialog(`Xóa kết nối Webhook tới "${wh.url}"?`))) return;
     setLoading(t('Deleting...'));
     try {
       const res = await request(`/resellers/webhooks/${wh.id}`, { method: 'DELETE' });

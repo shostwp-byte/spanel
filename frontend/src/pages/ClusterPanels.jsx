@@ -3,6 +3,7 @@ import { ArrowRightLeft, RefreshCw, RotateCcw, Send, Trash2 } from 'lucide-react
 import { EmptyState } from '../components/EmptyState.jsx';
 import { useAppContext } from '../contexts/AppContext.jsx';
 import { t } from '../i18n.js';
+import { confirmDialog } from '../components/ui/ConfirmDialog.jsx';
 
 /* The Multi Server page's DNS sync and account transfer tabs. Kept apart
  * from MultiServer.jsx so the node list and the Remote MySQL tab stay as
@@ -61,7 +62,7 @@ export function ClusterDnsSyncPanel({ request }) {
   }
 
   async function discard(row) {
-    if (!confirm(t('Drop the queued change of {zone} for {node}?').replace('{zone}', row.zone).replace('{node}', row.node_name))) return;
+    if (!(await confirmDialog(t('Drop the queued change of {zone} for {node}?').replace('{zone}', row.zone).replace('{node}', row.node_name)))) return;
     const res = await request(`/multi-server/dns-sync/outbox/${row.id}`, { method: 'DELETE' }, t('Removing...'));
     if (res) await load();
   }
@@ -237,7 +238,7 @@ export function ClusterTransfersPanel({ request, nodes }) {
     const user = users.find((u) => String(u.id) === String(form.user_id));
     const node = hostNodes.find((n) => n.id === form.node_id);
     if (!user || !node) return;
-    if (!confirm(t('Move {user} to {node}?').replace('{user}', user.username).replace('{node}', node.name))) return;
+    if (!(await confirmDialog(t('Move {user} to {node}?').replace('{user}', user.username).replace('{node}', node.name)))) return;
     const res = await request('/multi-server/transfers', {
       method: 'POST',
       body: JSON.stringify({ ...form, user_id: Number(form.user_id) }),

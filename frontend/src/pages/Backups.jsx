@@ -12,6 +12,7 @@ import { WebsiteSelect } from '../components/WebsiteSelect.jsx';
 import { ServerBackupTab } from '../components/ServerBackupTab.jsx';
 import { PasswordField, PasswordResultBox, CopyPasswordButton, generateStrongPassword } from '../components/PasswordField.jsx';
 import { formatBytes, BACKUP_SCHEDULE_PRESETS, isPresetSchedule } from '../utils/helpers.js';
+import { confirmDialog, promptDialog } from '../components/ui/ConfirmDialog.jsx';
 
 const S3_PRESETS = [
   { id: 'aws', label: 'Amazon S3', endpoint: 's3.amazonaws.com', region: 'us-east-1' },
@@ -295,7 +296,7 @@ export function BackupsPage({ request, isAdmin, isReseller, API }) {
       database_only: 'Chỉ Cơ sở dữ liệu (Database Only)',
       mail_only: 'Chỉ Hộp thư Email (Mail Only)',
     };
-    if (!window.confirm(`Bạn có chắc chắn muốn khôi phục bản sao lưu "${label}" theo chế độ [${modeLabels[userRestoreMode] || userRestoreMode}]?`)) return;
+    if (!(await confirmDialog(`Bạn có chắc chắn muốn khôi phục bản sao lưu "${label}" theo chế độ [${modeLabels[userRestoreMode] || userRestoreMode}]?`))) return;
     setLoading(true);
     setError('');
     setLastRestoredUserCredentials(null);
@@ -343,7 +344,10 @@ export function BackupsPage({ request, isAdmin, isReseller, API }) {
         }),
       });
       if (res?.status === 'passphrase_required' || (res?.encrypted && !res?.valid)) {
-        const entered = window.prompt('Bản sao lưu đã được mã hóa AES-256-CBC + HMAC-SHA256. Nhập mật khẩu (tối thiểu 12 ký tự) để xác thực:');
+        const entered = await promptDialog({
+          message: 'Bản sao lưu đã được mã hóa AES-256-CBC + HMAC-SHA256. Nhập mật khẩu (tối thiểu 12 ký tự) để xác thực:',
+          inputType: 'password',
+        });
         if (!entered) {
           setLoading(false);
           return;
@@ -421,7 +425,7 @@ export function BackupsPage({ request, isAdmin, isReseller, API }) {
 
   async function deleteUserBackupItem(item) {
     if (!item?.backup_file) return;
-    if (!window.confirm(t('confirmDeleteBackup', { name: item.filename }))) return;
+    if (!(await confirmDialog(t('confirmDeleteBackup', { name: item.filename })))) return;
     setLoading(true);
     setError('');
     try {
@@ -566,7 +570,7 @@ export function BackupsPage({ request, isAdmin, isReseller, API }) {
   }
 
   async function deleteBackupSchedule(item) {
-    if (!window.confirm(t('confirmDeleteBackupSchedule'))) return;
+    if (!(await confirmDialog(t('confirmDeleteBackupSchedule')))) return;
     setLoading(true);
     setError('');
     try {
@@ -688,7 +692,7 @@ export function BackupsPage({ request, isAdmin, isReseller, API }) {
     const msg = willOverwrite.length > 0
       ? t('confirmRestoreOverwrite', { count: restorePicks.length, overwrite: willOverwrite.join(', ') })
       : t('confirmRestoreAccounts', { count: restorePicks.length });
-    if (!window.confirm(msg)) return;
+    if (!(await confirmDialog(msg))) return;
 
     const byKey = new Map((restoreListing.items || []).map((it) => [it.key, it]));
     const items = restorePicks.map((acct) => {
@@ -739,7 +743,7 @@ export function BackupsPage({ request, isAdmin, isReseller, API }) {
   }
 
   async function deleteSftpTarget(target) {
-    if (!window.confirm(t('confirmDeleteSftpTarget', { name: target.name }))) return;
+    if (!(await confirmDialog(t('confirmDeleteSftpTarget', { name: target.name })))) return;
     setLoading(true);
     setError('');
     try {
@@ -807,7 +811,7 @@ export function BackupsPage({ request, isAdmin, isReseller, API }) {
       files_only: 'Chỉ Mã nguồn Website (Files Only)',
       database_only: 'Chỉ Cơ sở dữ liệu SQL (Database Only)',
     };
-    if (!window.confirm(`Bạn có chắc chắn muốn khôi phục website từ bản sao lưu "${filename}" theo chế độ [${modeLabels[siteRestoreMode] || siteRestoreMode}]?`)) return;
+    if (!(await confirmDialog(`Bạn có chắc chắn muốn khôi phục website từ bản sao lưu "${filename}" theo chế độ [${modeLabels[siteRestoreMode] || siteRestoreMode}]?`))) return;
     setLoading(true);
     setError('');
     try {
@@ -830,7 +834,7 @@ export function BackupsPage({ request, isAdmin, isReseller, API }) {
   async function deleteBackupFile(backupFile) {
     if (!selectedWebsiteId) return;
     const filename = backupFile.split('/').pop() || backupFile;
-    if (!window.confirm(t('confirmDeleteBackup', { name: filename }))) return;
+    if (!(await confirmDialog(t('confirmDeleteBackup', { name: filename })))) return;
     setLoading(true);
     setError('');
     try {

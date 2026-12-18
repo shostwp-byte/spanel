@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { RefreshCw, Trash2, ChevronLeft, ChevronRight } from 'lucide-react';
 import { useAppContext } from '../contexts/AppContext.jsx';
 import { t } from '../i18n.js';
+import { confirmDialog } from '../components/ui/ConfirmDialog.jsx';
 
 export function ProcessMonitorPage({ request, isAdmin }) {
   const { setNotice, setError } = useAppContext();
@@ -37,7 +38,7 @@ export function ProcessMonitorPage({ request, isAdmin }) {
   }, [isAdmin, searchTerm, autoReload, showThreads]);
 
   async function handleKill(pid) {
-    if (!window.confirm(t(`Send SIGKILL to process ${pid}?`))) return;
+    if (!(await confirmDialog(t(`Send SIGKILL to process ${pid}?`)))) return;
     try {
       const res = await request(`/processes/${pid}/kill`, { method: 'POST' });
       if (res && res.success) {

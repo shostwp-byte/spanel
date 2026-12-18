@@ -5,6 +5,7 @@ import { PasswordField, CopyPasswordButton } from '../components/PasswordField.j
 import { useAppContext } from '../contexts/AppContext.jsx';
 import { t } from '../i18n.js';
 import { WebsiteSelect } from '../components/WebsiteSelect.jsx';
+import { confirmDialog } from '../components/ui/ConfirmDialog.jsx';
 
 export function SftpPage({ request, currentUser, appVersion }) {
   const {
@@ -146,7 +147,7 @@ export function SftpPage({ request, currentUser, appVersion }) {
   }
 
   async function deleteSftpAccount(account) {
-    if (!confirm(`Delete SFTP account ${account.username}? The login stops working immediately. Site files are not touched.`)) return;
+    if (!(await confirmDialog(`Delete SFTP account ${account.username}? The login stops working immediately. Site files are not touched.`))) return;
     await request(`/sftp-accounts/${account.id}`, { method: 'DELETE' }, t('Removing SFTP account...'));
     if (createdSftpInfo?.id === account.id) setCreatedSftpInfo(null);
     await loadSftpAccounts();

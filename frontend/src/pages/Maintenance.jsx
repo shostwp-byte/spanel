@@ -6,6 +6,7 @@ import {
 } from 'lucide-react';
 import { useAppContext } from '../contexts/AppContext.jsx';
 import { t } from '../i18n.js';
+import { confirmDialog } from '../components/ui/ConfirmDialog.jsx';
 
 const MAINT_LOG_KEY = 'spanel_maintenance_logs';
 
@@ -205,7 +206,7 @@ export function MaintenancePage({ request, isAdmin, websites: propWebsites, user
   }
 
   async function handleCleanupStaging() {
-    if (!confirm(t('Clean up temporary restore & migration staging archives?'))) return;
+    if (!(await confirmDialog(t('Clean up temporary restore & migration staging archives?')))) return;
     setLoading(t('Cleaning up temporary staging archives...'));
     const deleted = [];
     try {

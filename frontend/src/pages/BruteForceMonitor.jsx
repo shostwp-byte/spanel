@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { Shield, ShieldAlert, ShieldCheck, RefreshCw, Trash2, AlertCircle, Lock, Activity, Play, RotateCcw, Download } from 'lucide-react';
 import { useAppContext } from '../contexts/AppContext.jsx';
 import { t } from '../i18n.js';
+import { confirmDialog } from '../components/ui/ConfirmDialog.jsx';
 
 export function BruteForceMonitorPage({ request, isAdmin }) {
   const { setNotice, loadAddons } = useAppContext();
@@ -87,7 +88,7 @@ export function BruteForceMonitorPage({ request, isAdmin }) {
   }
 
   async function handleUnban(ip) {
-    if (!window.confirm(t('Are you sure you want to unban IP {ip}?', { ip }))) return;
+    if (!(await confirmDialog(t('Are you sure you want to unban IP {ip}?', { ip })))) return;
     const res = await request('/fail2ban/unban', {
       method: 'POST',
       body: JSON.stringify({ ip, jail: selectedJail || 'sshd' }),

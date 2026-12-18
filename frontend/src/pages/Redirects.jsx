@@ -6,6 +6,7 @@ import {
 import { useAppContext } from '../contexts/AppContext.jsx';
 import { t } from '../i18n.js';
 import { WebsiteSelect } from '../components/WebsiteSelect.jsx';
+import { confirmDialog } from '../components/ui/ConfirmDialog.jsx';
 
 const REWRITE_LINE_RE = /^\s*rewrite\s+(\S+)\s+(\S+)(?:\s+(last|break))?\s*;\s*$/i;
 
@@ -127,7 +128,7 @@ export function RedirectsPage({ request }) {
 
   async function handleDeleteDomainRedirect(alias) {
     if (!selectedSite) return;
-    if (!window.confirm(t('Remove domain rule for {d}?', { d: alias.domain }))) return;
+    if (!(await confirmDialog(t('Remove domain rule for {d}?', { d: alias.domain })))) return;
     const res = await request(
       `/websites/${selectedSite.id}/aliases/${alias.id}`,
       { method: 'DELETE' },

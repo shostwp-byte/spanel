@@ -17,6 +17,7 @@ import { EmptyState } from '../components/EmptyState.jsx';
 import { useAppContext } from '../contexts/AppContext.jsx';
 import { t } from '../i18n.js';
 import { formatBytes } from '../utils/helpers.js';
+import { confirmDialog, promptDialog } from '../components/ui/ConfirmDialog.jsx';
 
 function humanSize(bytes) {
   if (bytes === 0 || !bytes) return '0 B';
@@ -300,9 +301,9 @@ export function FilesPage({ request, API, navigateToPage, standaloneEditor }) {
     setTreeExpanded(prev => ({ ...prev, ...nextExpanded }));
   }, []);
 
-  function closeInlineEditorIfAllowed() {
+  async function closeInlineEditorIfAllowed() {
     if (editingFilePath && fileContent !== originalFileContent) {
-      if (!window.confirm(t('You have unsaved changes. Discard them and leave the editor?'))) return false;
+      if (!(await confirmDialog(t('You have unsaved changes. Discard them and leave the editor?')))) return false;
     }
     setEditingFilePath('');
     return true;
@@ -312,32 +313,32 @@ export function FilesPage({ request, API, navigateToPage, standaloneEditor }) {
     return virtualView === 'target' && !!(currentFileApp() || currentSite);
   }
 
-  function openVirtualHome() {
-    if (!closeInlineEditorIfAllowed()) return;
+  async function openVirtualHome() {
+    if (!(await closeInlineEditorIfAllowed())) return;
     setUserNavigatedVirtual(true);
     setVirtualView('home');
     setSelectedFilePaths([]);
   }
 
-  function openVirtualDomains() {
-    if (!closeInlineEditorIfAllowed()) return;
+  async function openVirtualDomains() {
+    if (!(await closeInlineEditorIfAllowed())) return;
     setUserNavigatedVirtual(true);
     setVirtualView('domains');
     setSelectedFilePaths([]);
     setTreeExpanded(prev => ({ ...prev, 'root:domains': true }));
   }
 
-  function openVirtualApplications() {
-    if (!closeInlineEditorIfAllowed()) return;
+  async function openVirtualApplications() {
+    if (!(await closeInlineEditorIfAllowed())) return;
     setUserNavigatedVirtual(true);
     setVirtualView('applications');
     setSelectedFilePaths([]);
     setTreeExpanded(prev => ({ ...prev, 'root:applications': true }));
   }
 
-  function openSiteFolder(site, initialPath = 'public_html') {
+  async function openSiteFolder(site, initialPath = 'public_html') {
     if (!site) return;
-    if (!closeInlineEditorIfAllowed()) return;
+    if (!(await closeInlineEditorIfAllowed())) return;
     const sameTarget = !fileAppId && String(selectedWebsiteId) === String(site.id);
     setUserNavigatedVirtual(false);
     setFileAppId('');
@@ -355,9 +356,9 @@ export function FilesPage({ request, API, navigateToPage, standaloneEditor }) {
     }
   }
 
-  function openAppFolder(app, initialPath = '') {
+  async function openAppFolder(app, initialPath = '') {
     if (!app) return;
-    if (!closeInlineEditorIfAllowed()) return;
+    if (!(await closeInlineEditorIfAllowed())) return;
     const sameTarget = String(fileAppId) === String(app.id);
     setUserNavigatedVirtual(false);
     setFileAppId(String(app.id));
@@ -735,7 +736,7 @@ export function FilesPage({ request, API, navigateToPage, standaloneEditor }) {
 
   async function makeFileDirectory() {
     if (!hasFileTarget()) return;
-    const name = prompt('Folder name:');
+    const name = (await promptDialog('Folder name:'));
     if (!name) return;
     const data = await request('/maintenance/files/mkdir', { method: 'POST', body: JSON.stringify({ ...fileTargetBody(), path: fileListPath || '', name }) }, t('Creating folder...'));
     if (data) await listFiles(fileListPath);
@@ -743,7 +744,7 @@ export function FilesPage({ request, API, navigateToPage, standaloneEditor }) {
 
   async function makeFile() {
     if (!hasFileTarget()) return;
-    const name = prompt('File name:', 'new-file.txt');
+    const name = (await promptDialog('File name:', 'new-file.txt'));
     if (!name) return;
     const data = await request('/maintenance/files/create', { method: 'POST', body: JSON.stringify({ ...fileTargetBody(), path: fileListPath || '', name }) }, t('Creating file...'));
     if (data) {
@@ -755,7 +756,7 @@ export function FilesPage({ request, API, navigateToPage, standaloneEditor }) {
 
   async function renameFileItem(item) {
     if (!item) return;
-    const newName = prompt('New name:', item.name);
+    const newName = (await promptDialog('New name:', item.name));
     if (!newName || newName === item.name) return;
     const data = await request('/maintenance/files/rename', { method: 'POST', body: JSON.stringify({ ...fileTargetBody(), path: item.path, new_name: newName }) }, t('Renaming...'));
     if (data) await listFiles(fileListPath);
@@ -763,7 +764,7 @@ export function FilesPage({ request, API, navigateToPage, standaloneEditor }) {
 
   async function deleteSelectedFiles() {
     if (selectedFilePaths.length === 0) return;
-    if (!confirm(t('Delete {n} selected item(s)?', { n: selectedFilePaths.length }))) return;
+    if (!(await confirmDialog(t('Delete {n} selected item(s)?', { n: selectedFilePaths.length })))) return;
     const data = await request('/maintenance/files/delete', { method: 'POST', body: JSON.stringify({ ...fileTargetBody(), paths: selectedFilePaths }) }, t('Deleting selected files...'));
     if (data) { await listFiles(fileListPath); await loadCurrentUser(); }
   }
@@ -771,7 +772,7 @@ export function FilesPage({ request, API, navigateToPage, standaloneEditor }) {
   async function transferFileItems(action, paths) {
     if (!hasFileTarget() || !paths?.length) return;
     const verb = action === 'copy' ? 'Copy' : 'Move';
-    const destination = prompt(`${verb} to folder:`, fileListPath || 'public_html');
+    const destination = (await promptDialog(`${verb} to folder:`, fileListPath || 'public_html'));
     if (destination === null) return;
     const targetPath = destination.trim() || fileListPath || 'public_html';
     const data = await request(`/maintenance/files/${action}`, {
@@ -792,7 +793,7 @@ export function FilesPage({ request, API, navigateToPage, standaloneEditor }) {
   async function archiveSelectedFiles() {
     if (selectedFilePaths.length === 0) return;
     const ext = archiveFormat === 'tar.gz' ? 'tar.gz' : 'zip';
-    const outputName = prompt('Archive file name:', `archive-${Date.now()}.${ext}`);
+    const outputName = (await promptDialog('Archive file name:', `archive-${Date.now()}.${ext}`));
     if (!outputName) return;
     const data = await request('/maintenance/files/archive', {
       method: 'POST',
@@ -803,7 +804,7 @@ export function FilesPage({ request, API, navigateToPage, standaloneEditor }) {
 
   async function extractArchiveFile(path) {
     if (!hasFileTarget() || !path) return;
-    const destination = prompt('Extract to folder:', fileListPath || '.');
+    const destination = (await promptDialog('Extract to folder:', fileListPath || '.'));
     if (destination === null) return;
     const targetPath = destination.trim() || fileListPath || '.';
     const data = await request('/maintenance/files/extract', {
@@ -2283,7 +2284,7 @@ export function FilesPage({ request, API, navigateToPage, standaloneEditor }) {
                 {isTargetActive && (activeFileApp || currentSite) && (
                   <>
                     <ChevronRight size={14} className="da-crumb-sep" />
-                    <button type="button" className={`da-crumb-link ${crumbs.length === 0 && !editingFilePath ? 'da-crumb-current' : ''}`} onClick={() => { if (closeInlineEditorIfAllowed()) listFiles(''); }}>
+                    <button type="button" className={`da-crumb-link ${crumbs.length === 0 && !editingFilePath ? 'da-crumb-current' : ''}`} onClick={async () => { if (await closeInlineEditorIfAllowed()) listFiles(''); }}>
                       {activeFileApp ? activeFileApp.name : currentSite.domain}
                     </button>
                   </>
@@ -2291,7 +2292,7 @@ export function FilesPage({ request, API, navigateToPage, standaloneEditor }) {
                 {crumbs.map((crumb, idx) => (
                   <React.Fragment key={crumb.path}>
                     <ChevronRight size={14} className="da-crumb-sep" />
-                    <button type="button" className={`da-crumb-link ${idx === crumbs.length - 1 && !editingFilePath ? 'da-crumb-current' : ''}`} onClick={() => { if (closeInlineEditorIfAllowed()) listFiles(crumb.path); }}>
+                    <button type="button" className={`da-crumb-link ${idx === crumbs.length - 1 && !editingFilePath ? 'da-crumb-current' : ''}`} onClick={async () => { if (await closeInlineEditorIfAllowed()) listFiles(crumb.path); }}>
                       {crumb.label}
                     </button>
                   </React.Fragment>

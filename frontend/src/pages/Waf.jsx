@@ -3,6 +3,7 @@ import { Archive, ArchiveRestore, ArrowLeft, Ban, Bot, Boxes, Check, ChevronDown
 import { EmptyState } from '../components/EmptyState.jsx';
 import { useAppContext } from '../contexts/AppContext.jsx';
 import { t } from '../i18n.js';
+import { confirmDialog } from '../components/ui/ConfirmDialog.jsx';
 
 export function WafPage({ request, API, setPage, page, isReseller, WAF_ACCESS_LOG_DEFAULTS, HTTP_FLOOD_DEFAULTS, websites }) {
   const {
@@ -115,10 +116,10 @@ export function WafPage({ request, API, setPage, page, isReseller, WAF_ACCESS_LO
   }
 
   async function saveCrsMode(mode) {
-    if (mode === 'block' && !confirm(
+    if (mode === 'block' && !(await confirmDialog(
       t('Switch OWASP CRS to blocking?') + '\n\n'
       + t('Websites with CRS on will start refusing requests that score above the threshold. Run Detect only first and read the logs, or a request somebody depends on may be the one it stops.')
-    )) return;
+    ))) return;
     const data = await request('/waf/crs', {
       method: 'PUT',
       body: JSON.stringify({ mode }),
@@ -129,7 +130,7 @@ export function WafPage({ request, API, setPage, page, isReseller, WAF_ACCESS_LO
   async function toggleSiteCrs(config) {
     const turningOn = !config.crs_enabled;
     const domain = config.domain;
-    if (turningOn && !confirm(t('Turn on OWASP CRS for {domain}? It uses about {n} MB of server RAM.', { domain, n: crs?.rss_mb_per_site || 50 }))) return;
+    if (turningOn && !(await confirmDialog(t('Turn on OWASP CRS for {domain}? It uses about {n} MB of server RAM.', { domain, n: crs?.rss_mb_per_site || 50 })))) return;
     const data = await request(`/waf/websites/${config.website_id}/crs`, {
       method: 'PUT',
       body: JSON.stringify({ enabled: turningOn }),
@@ -217,7 +218,7 @@ export function WafPage({ request, API, setPage, page, isReseller, WAF_ACCESS_LO
   async function clearWafAccessLogs() {
     const selected = websites.find(site => String(site.id) === String(wafAccessLogFilters.websiteId));
     const label = selected?.domain || 'all websites';
-    if (!confirm(`Clear access logs for ${label}?`)) return;
+    if (!(await confirmDialog(`Clear access logs for ${label}?`))) return;
     const params = new URLSearchParams();
     if (wafAccessLogFilters.websiteId) params.set('website_id', wafAccessLogFilters.websiteId);
     const suffix = params.toString() ? `?${params.toString()}` : '';

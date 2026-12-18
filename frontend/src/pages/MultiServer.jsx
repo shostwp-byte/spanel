@@ -9,6 +9,7 @@ import { RemoteDbHostsPanel } from '../components/RemoteDbHosts.jsx';
 import { ClusterDnsSyncPanel, ClusterTransfersPanel } from './ClusterPanels.jsx';
 import { useAppContext } from '../contexts/AppContext.jsx';
 import { t } from '../i18n.js';
+import { confirmDialog } from '../components/ui/ConfirmDialog.jsx';
 
 export function MultiServerPage({ request, isAdmin }) {
   const { loading, setError, setNotice } = useAppContext();
@@ -174,7 +175,7 @@ export function MultiServerPage({ request, isAdmin }) {
   }
 
   async function removeNode(node) {
-    if (!confirm(`Gỡ bỏ máy chủ "${node.name}" (${node.url}) khỏi cụm Multi-Server?`)) return;
+    if (!(await confirmDialog(`Gỡ bỏ máy chủ "${node.name}" (${node.url}) khỏi cụm Multi-Server?`))) return;
     const res = await request(
       `/multi-server/nodes/${node.id}`,
       { method: 'DELETE' },

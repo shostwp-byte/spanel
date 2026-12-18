@@ -6,6 +6,7 @@ import { PasswordField, PasswordResultBox } from '../components/PasswordField.js
 import { useAppContext } from '../contexts/AppContext.jsx';
 import { t } from '../i18n.js';
 import { PERMISSIONS_UI_ITEMS, parsePermissionsPolicy, buildPermissionsPolicy } from '../utils/permissionsPolicy.js';
+import { confirmDialog } from '../components/ui/ConfirmDialog.jsx';
 
 const Terminal = React.lazy(() =>
   import('../components/Terminal')
@@ -135,7 +136,7 @@ export function WebsitesPage({
   }
 
   async function deleteWebsite(id) {
-    if (!confirm(t('Delete this website including files, vhost, database, and its SSL certificate?'))) return;
+    if (!(await confirmDialog(t('Delete this website including files, vhost, database, and its SSL certificate?')))) return;
     const data = await request(`/websites/${id}?delete_files=true&delete_database=true`, { method: 'DELETE' }, t('Deleting website...'));
     if (data) {
       await loadWebsiteList(websiteSearch, false);
@@ -172,7 +173,7 @@ export function WebsitesPage({
 
   async function deleteWebsiteAlias(site, alias) {
     const label = alias.mode === 'redirect' ? 'redirect' : 'alias';
-    if (!confirm(`Remove ${label} ${alias.domain} from ${site.domain}?`)) return;
+    if (!(await confirmDialog(`Remove ${label} ${alias.domain} from ${site.domain}?`))) return;
     const data = await request(`/websites/${site.id}/aliases/${alias.id}`, { method: 'DELETE' }, `Removing ${label} ${alias.domain}...`);
     if (data) {
       setNotice(`Removed ${label} ${alias.domain}.`);
@@ -300,7 +301,7 @@ export function WebsitesPage({
 
   async function resetNginxDefault() {
     if (!nginxCustomEditing) return;
-    if (!confirm(`Clear Custom Nginx for ${nginxCustomEditing.domain}?`)) return;
+    if (!(await confirmDialog(`Clear Custom Nginx for ${nginxCustomEditing.domain}?`))) return;
     const data = await request(`/websites/${nginxCustomEditing.id}/nginx-custom`, {
       method: 'PUT',
       body: JSON.stringify({ nginx_custom: '' }),
@@ -826,7 +827,7 @@ export function WebsitesPage({
 
   async function deleteSelectedSubdomains() {
     if (!selectedSubdomainIds.length) return;
-    if (!confirm(t('Delete {n} selected subdomain(s) including files, virtual host, and SSL certificate?', { n: selectedSubdomainIds.length }))) return;
+    if (!(await confirmDialog(t('Delete {n} selected subdomain(s) including files, virtual host, and SSL certificate?', { n: selectedSubdomainIds.length })))) return;
     for (const id of selectedSubdomainIds) {
       await request(`/websites/${id}?delete_files=true&delete_database=true`, { method: 'DELETE' }, t('Deleting subdomain...'));
     }
@@ -867,7 +868,7 @@ export function WebsitesPage({
 
   async function handleDeleteSelectedDomains() {
     if (!selectedDomainIds.length) return;
-    if (!confirm(t('Delete {n} selected domain(s) including files, virtual host, database, and SSL certificate?', { n: selectedDomainIds.length }))) return;
+    if (!(await confirmDialog(t('Delete {n} selected domain(s) including files, virtual host, database, and SSL certificate?', { n: selectedDomainIds.length })))) return;
     for (const id of selectedDomainIds) {
       await request(`/websites/${id}?delete_files=true&delete_database=true`, { method: 'DELETE' }, t('Deleting website...'));
     }

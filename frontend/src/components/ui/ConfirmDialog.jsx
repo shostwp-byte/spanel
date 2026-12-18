@@ -7,15 +7,25 @@ const ConfirmContext = createContext(null);
 
 let imperativeBridge = null;
 
+const DESTRUCTIVE_RE = /\b(delete|remove|uninstall|revoke|destroy|drop|sigkill|wipe|permanently|purge|clear)\b|xóa|xoá|gỡ bỏ|gỡ cài|thu hồi|vĩnh viễn/i;
+const WARNING_RE = /\b(restore|suspend|disable|reset|replace|discard|unsaved|stop|restart)\b|khôi phục|tạm khóa|tắt|thay thế/i;
+
+export function inferDialogTone(mode, message, requireText) {
+  if (mode === 'alert') return 'info';
+  if (requireText) return 'danger';
+  if (mode === 'confirm') {
+    const text = String(message || '');
+    if (DESTRUCTIVE_RE.test(text)) return 'danger';
+    if (WARNING_RE.test(text)) return 'warning';
+  }
+  return 'default';
+}
+
 export function normalizeDialogRequest(mode, input, extra = {}) {
   const base = typeof input === 'string' ? { message: input, ...extra } : { ...(input || {}), ...extra };
   const tone = ['danger', 'warning', 'info', 'default'].includes(base.tone)
     ? base.tone
-    : mode === 'alert'
-      ? 'info'
-      : base.requireText
-        ? 'danger'
-        : 'default';
+    : inferDialogTone(mode, base.message, base.requireText);
 
   return {
     mode,

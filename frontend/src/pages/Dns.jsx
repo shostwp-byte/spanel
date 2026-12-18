@@ -3,6 +3,7 @@ import { Archive, ArchiveRestore, ArrowLeft, Ban, Bot, Boxes, Check, ChevronDown
 import { EmptyState } from '../components/EmptyState.jsx';
 import { useAppContext } from '../contexts/AppContext.jsx';
 import { t } from '../i18n.js';
+import { confirmDialog, promptDialog } from '../components/ui/ConfirmDialog.jsx';
 
 // Types beyond the everyday ones, and those whose priority has its own field.
 const MORE_DNS_TYPES = ['HTTPS', 'SVCB', 'TLSA', 'SSHFP', 'DS', 'NAPTR', 'PTR'];
@@ -109,7 +110,7 @@ export function DnsPage({ request, isAdmin, users, emptyDnsRecord, renderCopyBlo
   }
 
   async function importZoneFile() {
-    if (zoneFile.mode === 'replace' && !confirm(t('Replace every record set the file has? Records of those names and types that are not in the file are deleted.'))) return;
+    if (zoneFile.mode === 'replace' && !(await confirmDialog(t('Replace every record set the file has? Records of those names and types that are not in the file are deleted.')))) return;
     const data = await request(`${dnsPath(dnsZone.zone)}/import`, { method: 'POST', body: JSON.stringify({ text: zoneFile.text, mode: zoneFile.mode }) }, t('Importing...'));
     if (!data) return;
     applyDnsRecords(data);
@@ -127,7 +128,7 @@ export function DnsPage({ request, isAdmin, users, emptyDnsRecord, renderCopyBlo
   async function toggleZoneDnssec(enable) {
     if (!dnsZone?.zone) return;
     const zName = dnsZone.zone.name || dnsZone.zone;
-    if (!enable && !window.confirm(`Bạn có chắc chắn muốn tắt DNSSEC cho tên miền ${zName}? Hãy đảm bảo bạn đã xóa bản ghi DS tại nhà đăng ký tên miền (Registrar) trước khi tắt để tránh lỗi phân giải DNS.`)) {
+    if (!enable && !(await confirmDialog(`Bạn có chắc chắn muốn tắt DNSSEC cho tên miền ${zName}? Hãy đảm bảo bạn đã xóa bản ghi DS tại nhà đăng ký tên miền (Registrar) trước khi tắt để tránh lỗi phân giải DNS.`))) {
       return;
     }
     const endpoint = enable ? `${dnsPath(dnsZone.zone)}/dnssec/enable` : `${dnsPath(dnsZone.zone)}/dnssec/disable`;
@@ -179,7 +180,7 @@ export function DnsPage({ request, isAdmin, users, emptyDnsRecord, renderCopyBlo
     const question = record.mail
       ? t('The Email addon keeps this record for {domain} and writes it again when the email settings of {domain} change. Delete the {type} record of {name} anyway?', { domain: record.mail, type: record.type, name: record.name })
       : t('Delete the {type} record of {name}: {value}?', { type: record.type, name: record.name, value: record.value });
-    if (!confirm(question)) return;
+    if (!(await confirmDialog(question))) return;
     const data = await request(`${dnsPath(dnsZone.zone)}/records/delete`, { method: 'POST', body: JSON.stringify(dnsRecordKey(record)) }, t('Deleting the record...'));
     if (!data) return;
     applyDnsRecords(data);
@@ -188,7 +189,7 @@ export function DnsPage({ request, isAdmin, users, emptyDnsRecord, renderCopyBlo
   }
 
   async function restoreDnsDefaults() {
-    if (!confirm(t('Put back the records the panel manages for {zone}: nameservers, websites and email. Records you added are kept.', { zone: dnsZone.zone.name }))) return;
+    if (!(await confirmDialog(t('Put back the records the panel manages for {zone}: nameservers, websites and email. Records you added are kept.', { zone: dnsZone.zone.name })))) return;
     const data = await request(`${dnsPath(dnsZone.zone)}/defaults`, { method: 'POST' }, t("Restoring the panel's records..."));
     if (!data) return;
     applyDnsRecords(data);
@@ -196,7 +197,7 @@ export function DnsPage({ request, isAdmin, users, emptyDnsRecord, renderCopyBlo
   }
 
   async function deleteDnsZone(zone) {
-    const typed = prompt(t('Every record of {zone} is deleted, and the domain stops resolving once its nameservers point here. Type the domain name to confirm.', { zone: zone.name }));
+    const typed = (await promptDialog(t('Every record of {zone} is deleted, and the domain stops resolving once its nameservers point here. Type the domain name to confirm.', { zone: zone.name })));
     if (typed === null) return;
     if (typed.trim().toLowerCase().replace(/\.$/, '') !== zone.name) { setError(t('The name did not match; nothing was deleted.')); return; }
     const data = await request(dnsPath(zone), { method: 'DELETE' }, t('Deleting the zone...'));

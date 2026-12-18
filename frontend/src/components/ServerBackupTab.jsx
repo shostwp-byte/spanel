@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { KeyRound, Play, RefreshCw, Save, ShieldCheck } from 'lucide-react';
 import { CopyPasswordButton } from './PasswordField.jsx';
 import { t } from '../i18n.js';
+import { confirmDialog } from './ui/ConfirmDialog.jsx';
 
 const WEEKDAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 
@@ -44,9 +45,9 @@ function PanelDrCard({ request, setNotice, loading, targets }) {
   async function createPassphrase(rotate) {
     if (
       rotate &&
-      !window.confirm(
+      !(await confirmDialog(
         t('Rotate the passphrase? Archives made before now still need the OLD passphrase; keep both copies until those archives have expired.')
-      )
+      ))
     ) {
       return;
     }

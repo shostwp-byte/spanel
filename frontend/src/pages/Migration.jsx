@@ -22,6 +22,7 @@ import {
   EyeOff,
 } from 'lucide-react';
 import { t } from '../i18n.js';
+import { confirmDialog } from '../components/ui/ConfirmDialog.jsx';
 
 const PANEL_CARDS = [
   {
@@ -215,7 +216,7 @@ export function Migration({ request, setError, setNotice, loading }) {
   }
 
   async function handleDeleteArchive(archivePath) {
-    if (!window.confirm('Bạn có chắc muốn xóa file backup này khỏi máy chủ?')) return;
+    if (!(await confirmDialog('Bạn có chắc muốn xóa file backup này khỏi máy chủ?'))) return;
     const res = await request('/migration/backups', {
       method: 'DELETE',
       body: JSON.stringify({ archive_path: archivePath }),

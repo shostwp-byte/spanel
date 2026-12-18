@@ -27,7 +27,7 @@ import { ShellBanners } from './components/shell/ShellBanners.jsx';
 import { CommandPaletteModal } from './components/shell/CommandPaletteModal.jsx';
 import { DashboardView } from './components/dashboard/DashboardView.jsx';
 import { LoginView } from './components/auth/LoginView.jsx';
-import { ConfirmProvider } from './components/ui/ConfirmDialog.jsx';
+import { ConfirmProvider, confirmDialog, promptDialog } from './components/ui/ConfirmDialog.jsx';
 import {
   getNotificationMessages,
   resolveSyncedPreferences,
@@ -2469,11 +2469,14 @@ function AppContent() {
     if (pw !== editingUserForm.confirm_password) { setError(t('Passwords do not match.')); return null; }
     const payload = { password: pw };
     if (user.id === currentUser?.id) {
-      const currentPassword = prompt('Enter your current password to confirm this change:');
+      const currentPassword = await promptDialog({
+        message: 'Enter your current password to confirm this change:',
+        inputType: 'password',
+      });
       if (!currentPassword) return null;
       payload.current_password = currentPassword;
       if (currentUser?.totp_enabled) {
-        const code = prompt('Enter the 6-digit code from your authenticator:');
+        const code = await promptDialog('Enter the 6-digit code from your authenticator:');
         if (!code) return null;
         payload.code = code.trim();
       }
@@ -2828,7 +2831,7 @@ function AppContent() {
   }
 
   async function deleteRelay(relay) {
-    if (!confirm(t('Delete the relay {name}?\n\nDomains that use it go back to the default relay.', { name: relay.name }))) return;
+    if (!(await confirmDialog(t('Delete the relay {name}?\n\nDomains that use it go back to the default relay.', { name: relay.name })))) return;
     const data = await request(`/mail/relays/${relay.id}`, { method: 'DELETE' }, t('Deleting...'));
     if (data) { setMailRelays(data); setNotice(t('{name} deleted.', { name: relay.name })); }
   }

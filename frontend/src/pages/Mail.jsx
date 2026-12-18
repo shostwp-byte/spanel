@@ -4,6 +4,7 @@ import { EmptyState } from '../components/EmptyState.jsx';
 import { PasswordField, PasswordResultBox } from '../components/PasswordField.jsx';
 import { useAppContext } from '../contexts/AppContext.jsx';
 import { t } from '../i18n.js';
+import { confirmDialog, promptDialog } from '../components/ui/ConfirmDialog.jsx';
 
 export function MailPage({ request, API, isAdmin, users, isReseller, renderCopyBlock, renderDnsRecordEditor, dnsTtlLabel, setPanelSettingsTab, setPage }) {
   const {
@@ -147,7 +148,7 @@ export function MailPage({ request, API, isAdmin, users, isReseller, renderCopyB
   }
 
   async function deleteMailDomain(domain) {
-    const typed = prompt(t('This deletes every mailbox of {domain} with all its mail, and its forwarders. It cannot be undone.\n\nType the domain name to confirm:', { domain: domain.domain }));
+    const typed = (await promptDialog(t('This deletes every mailbox of {domain} with all its mail, and its forwarders. It cannot be undone.\n\nType the domain name to confirm:', { domain: domain.domain })));
     if (typed === null) return;
     if (typed.trim().toLowerCase() !== domain.domain) { setError(t('The name did not match; nothing was deleted.')); return; }
     const data = await request(`/mail/domains/${domain.id}?confirm=${encodeURIComponent(domain.domain)}`, { method: 'DELETE' }, t('Deleting...'));
@@ -159,14 +160,14 @@ export function MailPage({ request, API, isAdmin, users, isReseller, renderCopyB
   }
 
   async function rotateMailDkim(domain) {
-    if (!confirm(t('Start a DKIM key rotation for {domain}?\n\nA new key is published under a selector of its own while mail is still signed with the current one. Mail switches to the new key only once public DNS shows its record, and the old key stays published for a few days after.', { domain: domain.domain }))) return;
+    if (!(await confirmDialog(t('Start a DKIM key rotation for {domain}?\n\nA new key is published under a selector of its own while mail is still signed with the current one. Mail switches to the new key only once public DNS shows its record, and the old key stays published for a few days after.', { domain: domain.domain })))) return;
     const data = await request(`/mail/domains/${domain.id}/dkim/rotate`, { method: 'POST' }, t('Creating a new key...'));
     if (data) { setNotice(t('New DKIM key published. Mail switches to it once DNS shows its record.')); applyMailDnsView(domain, data); }
   }
 
   async function advanceMailDkim(domain) {
     const retiring = mailDns?.dkim?.state === 'retiring';
-    if (retiring && !confirm(t('Remove the previous DKIM key of {domain} now?\n\nMail signed with it in the last few days and still on its way can no longer be verified.', { domain: domain.domain }))) return;
+    if (retiring && !(await confirmDialog(t('Remove the previous DKIM key of {domain} now?\n\nMail signed with it in the last few days and still on its way can no longer be verified.', { domain: domain.domain })))) return;
     const data = await request(`/mail/domains/${domain.id}/dkim/advance`, { method: 'POST' }, t('Checking DNS...'));
     if (data) {
       setNotice(data.step === 'switch' ? t('Mail is now signed with the new DKIM key.') : data.step === 'retire' ? t('The previous DKIM key is removed.') : t('Nothing to do yet.'));
@@ -175,15 +176,15 @@ export function MailPage({ request, API, isAdmin, users, isReseller, renderCopyB
   }
 
   async function cancelMailDkim(domain) {
-    if (!confirm(t('Drop the new DKIM key of {domain}? Mail stays signed with the current one.', { domain: domain.domain }))) return;
+    if (!(await confirmDialog(t('Drop the new DKIM key of {domain}? Mail stays signed with the current one.', { domain: domain.domain })))) return;
     const data = await request(`/mail/domains/${domain.id}/dkim/cancel`, { method: 'POST' }, t('Saving...'));
     if (data) { setNotice(t('DKIM key rotation cancelled.')); applyMailDnsView(domain, data); }
   }
 
   async function saveMailHosts(domain, off = false) {
     const names = hostsDraft.map(label => `${label}.${domain.domain}`).join(', ');
-    if (!off && !confirm(t("Serve {names} with a Let's Encrypt certificate of their own?\n\nEach name must already point at this server. Mail apps and other mail servers then see mail.{domain} with a certificate that matches it.", { names, domain: domain.domain }))) return;
-    if (off && !confirm(t('Stop serving the mail hosts of {domain}? Mail apps go back to the server name and its certificate.', { domain: domain.domain }))) return;
+    if (!off && !(await confirmDialog(t("Serve {names} with a Let's Encrypt certificate of their own?\n\nEach name must already point at this server. Mail apps and other mail servers then see mail.{domain} with a certificate that matches it.", { names, domain: domain.domain })))) return;
+    if (off && !(await confirmDialog(t('Stop serving the mail hosts of {domain}? Mail apps go back to the server name and its certificate.', { domain: domain.domain })))) return;
     const data = await request(`/mail/domains/${domain.id}/mail-hosts`, off ? { method: 'DELETE' } : { method: 'POST', body: JSON.stringify({ hosts: hostsDraft }) },
       off ? t('Removing...') : t('Issuing a certificate for {names}...', { names }));
     if (data) { setNotice(off ? t('The mail hosts of {domain} are no longer served.', { domain: domain.domain }) : t('{names} served with their own certificate.', { names })); applyMailDnsView(domain, data); loadMailInfo(); }
@@ -191,7 +192,7 @@ export function MailPage({ request, API, isAdmin, users, isReseller, renderCopyB
 
   async function saveMailMtaSts(domain) {
     const mode = mtaStsForm.mode;
-    if (mode === 'enforce' && !confirm(t('Enforce MTA-STS for {domain}?\n\nOther mail servers will then deliver only over TLS to mail.{domain} with a valid certificate, and remember that for a week. Run it in testing mode first, with TLS reports on.', { domain: domain.domain }))) return;
+    if (mode === 'enforce' && !(await confirmDialog(t('Enforce MTA-STS for {domain}?\n\nOther mail servers will then deliver only over TLS to mail.{domain} with a valid certificate, and remember that for a week. Run it in testing mode first, with TLS reports on.', { domain: domain.domain })))) return;
     const data = await request(`/mail/domains/${domain.id}/mta-sts`, { method: 'PUT', body: JSON.stringify({ mode, tls_rpt: splitAddresses(mtaStsForm.tls_rpt || '') }) }, t('Saving...'));
     if (data) { setNotice(t('MTA-STS and TLS reporting saved.')); applyMailDnsView(domain, data); }
   }
@@ -206,13 +207,13 @@ export function MailPage({ request, API, isAdmin, users, isReseller, renderCopyB
 
   async function queueAction(action, ids) {
     const labels = { retry: t('Retry'), freeze: t('Hold'), thaw: t('Release'), delete: t('Delete') };
-    if (action === 'delete' && !confirm(t('Delete {n} message(s) from the queue? They are not delivered and nobody is told.', { n: ids.length }))) return;
+    if (action === 'delete' && !(await confirmDialog(t('Delete {n} message(s) from the queue? They are not delivered and nobody is told.', { n: ids.length })))) return;
     const data = await request('/mail/queue/action', { method: 'POST', body: JSON.stringify({ action, ids }) }, t('{action}...', { action: labels[action] }));
     if (data) { setNotice(t('{action}: {n} message(s).', { action: labels[action], n: ids.length })); setQueueDetail(null); loadQueue(); }
   }
 
   async function queueRetryAll() {
-    if (!confirm(t('Try every message in the queue again now, held ones included?'))) return;
+    if (!(await confirmDialog(t('Try every message in the queue again now, held ones included?')))) return;
     const data = await request('/mail/queue/retry-all', { method: 'POST' }, t('Retrying...'));
     if (data) { setNotice(t('The whole queue is being retried.')); setTimeout(() => loadQueue(), 3000); }
   }
@@ -292,8 +293,8 @@ export function MailPage({ request, API, isAdmin, users, isReseller, renderCopyB
   }
 
   async function toggleWebmailHost(domain, enabled) {
-    if (enabled && !confirm(t("Serve webmail at webmail.{domain}?\n\nIts A record must already point at this server: a Let's Encrypt certificate is issued for it now.", { domain: domain.domain }))) return;
-    if (!enabled && !confirm(t("Stop serving webmail at webmail.{domain}? Webmail stays available on the server's own address.", { domain: domain.domain }))) return;
+    if (enabled && !(await confirmDialog(t("Serve webmail at webmail.{domain}?\n\nIts A record must already point at this server: a Let's Encrypt certificate is issued for it now.", { domain: domain.domain })))) return;
+    if (!enabled && !(await confirmDialog(t("Stop serving webmail at webmail.{domain}? Webmail stays available on the server's own address.", { domain: domain.domain })))) return;
     const data = await request(`/mail/domains/${domain.id}/webmail-host`, { method: 'POST', body: JSON.stringify({ enabled }) },
       enabled ? t('Issuing a certificate for webmail.{domain}...', { domain: domain.domain }) : t('Removing...'));
     if (data) {
@@ -344,13 +345,13 @@ export function MailPage({ request, API, isAdmin, users, isReseller, renderCopyB
   }
 
   async function setMailboxEnabled(box, enabled) {
-    if (!enabled && !confirm(t('Suspend {address}?\n\nIt keeps receiving mail, but nobody can sign in to it or send from it until it is resumed.', { address: box.address }))) return;
+    if (!enabled && !(await confirmDialog(t('Suspend {address}?\n\nIt keeps receiving mail, but nobody can sign in to it or send from it until it is resumed.', { address: box.address })))) return;
     const data = await request(`/mail/mailboxes/${box.id}`, { method: 'PUT', body: JSON.stringify({ enabled }) }, t('Saving...'));
     if (data) { setNotice(enabled ? t('{address} resumed.', { address: box.address }) : t('{address} suspended.', { address: box.address })); loadMailboxes(); }
   }
 
   async function deleteMailbox(box) {
-    if (!confirm(t('Delete {address} and all of its mail?\n\nThis cannot be undone.', { address: box.address }))) return;
+    if (!(await confirmDialog(t('Delete {address} and all of its mail?\n\nThis cannot be undone.', { address: box.address })))) return;
     const data = await request(`/mail/mailboxes/${box.id}`, { method: 'DELETE' }, t('Deleting...'));
     if (data) { setNotice(t('{address} deleted.', { address: box.address })); loadMailboxes(); loadMailInfo(); }
   }
@@ -387,7 +388,7 @@ export function MailPage({ request, API, isAdmin, users, isReseller, renderCopyB
   }
 
   async function allowMailSender(value) {
-    if (!confirm(t('Never block mail from {sender}?', { sender: value }))) return;
+    if (!(await confirmDialog(t('Never block mail from {sender}?', { sender: value })))) return;
     const data = await request('/mail/rspamd/allow', { method: 'POST', body: JSON.stringify({ value }) }, t('Saving...'));
     if (data) {
       setNotice(t('{sender} is on the allowlist. Ask the sender to send the message again.', { sender: value }));
@@ -397,7 +398,7 @@ export function MailPage({ request, API, isAdmin, users, isReseller, renderCopyB
   }
 
   async function blockMailSender(value) {
-    if (!confirm(`Chặn vĩnh viễn toàn bộ thư gửi từ "${value}" (Sender / Domain Blacklist)?`)) return;
+    if (!(await confirmDialog(`Chặn vĩnh viễn toàn bộ thư gửi từ "${value}" (Sender / Domain Blacklist)?`))) return;
     const data = await request('/mail/rspamd/block', { method: 'POST', body: JSON.stringify({ value }) }, t('Saving...'));
     if (data) {
       setNotice(`Đã thêm ${value} vào danh sách chặn (Blacklist).`);
@@ -477,7 +478,7 @@ export function MailPage({ request, API, isAdmin, users, isReseller, renderCopyB
   }
 
   async function deleteForwarder(item) {
-    if (!confirm(t('Delete the forwarder {address}?', { address: item.address }))) return;
+    if (!(await confirmDialog(t('Delete the forwarder {address}?', { address: item.address })))) return;
     const data = await request(`/mail/forwarders/${item.id}`, { method: 'DELETE' }, t('Deleting...'));
     if (data) { setNotice(t('{address} deleted.', { address: item.address })); loadForwarders(); loadMailInfo(); }
   }

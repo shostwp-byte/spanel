@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { HardDrive, RefreshCw } from 'lucide-react';
 import { t } from '../i18n.js';
+import { confirmDialog } from './ui/ConfirmDialog.jsx';
 
 const STATE_LABELS = {
   active: 'Kernel quota active',
@@ -64,7 +65,7 @@ export function DiskQuotaCard({ request, setNotice, busy }) {
     const promptText = quota?.state === 'needs-quotaon'
       ? t('Build the quota files and switch on kernel disk quota enforcement for {mount} now?', { mount })
       : t('Install the quota tools and add user quota to /etc/fstab for {mount}? Nothing is remounted or rebooted; if a reboot is needed, SPanel will finish switching kernel quota on automatically after reboot.', { mount });
-    if (!window.confirm(promptText)) return;
+    if (!(await confirmDialog(promptText))) return;
     setWorking(true);
     try {
       const res = await request('/resources/disk-quota/enable', { method: 'POST' }, t('Enabling kernel disk quota...'));
