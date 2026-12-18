@@ -278,7 +278,11 @@ def _assert_raises_reserved(fn, *args, **kwargs):
 
 def test_installer_and_updater_python_heredocs_compile_cleanly():
     pattern = re.compile(r"<<'(PY_[A-Z0-9_]+|PYEOF|PY)'(?:\s|$|\"|\))")
-    for rel_path in ("installer/update.sh", "installer/files/spanel-helper.sh"):
+    helper_d_paths = [
+        p.relative_to(REPO_ROOT).as_posix()
+        for p in sorted((REPO_ROOT / "installer" / "files" / "helper.d").glob("*.sh"))
+    ]
+    for rel_path in ("installer/update.sh", "installer/files/spanel-helper.sh", *helper_d_paths):
         script_path = REPO_ROOT / rel_path
         lines = script_path.read_text(encoding="utf-8").splitlines()
         i = 0
@@ -303,7 +307,8 @@ def test_installer_and_updater_python_heredocs_compile_cleanly():
                 compile(source, f"{rel_path}:{start_line}", "exec")
                 blocks_checked += 1
             i += 1
-        assert blocks_checked > 0
+        if rel_path in ("installer/update.sh", "installer/files/spanel-helper.sh"):
+            assert blocks_checked > 0
 
 
 def test_mariadb_rejects_reserved_databases():

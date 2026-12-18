@@ -471,9 +471,10 @@ def test_p1_cron_jail_audit_hmac_backup_etm_yara_exim4():
     assert "apt-mark unhold" in php_upgrade_body
     assert "apt-mark hold " not in php_upgrade_body
 
-    # P1.7: Exim4 outbound rate-limit ACL & Rspamd blocklist wired in spanel-helper.sh
-    assert "acl_check_not_smtp:" in helper_text
-    assert "/etc/exim4/spanel_ratelimits" in helper_text
+    # P1.7: Exim4 outbound rate-limit ACL & Rspamd blocklist wired in spanel-helper (30-mail.sh)
+    mail_mod_text = (repo_root / "installer" / "files" / "helper.d" / "30-mail.sh").read_text(encoding="utf-8")
+    assert "acl_check_not_smtp:" in mail_mod_text
+    assert "/etc/exim4/spanel_ratelimits" in mail_mod_text
 
 
 def test_p2_fastcgi_cache_http3_limits_github_hmac_remote_mysql(tmp_path):

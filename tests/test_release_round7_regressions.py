@@ -513,15 +513,17 @@ def test_all_python_heredocs_compile():
     installer/files/spanel-helper.sh must be valid Python syntax without
     stray shell lines."""
     heredoc_re = re.compile(r"<<'(PY[A-Z0-9_]*)'[^\n]*\n(.*?)\n[ \t]*\1(?=\n|$)", re.S)
-    counts: dict[str, int] = {}
-    for script_path in (UPDATE_SH, HELPER):
+    helper_files = [HELPER] + sorted((HELPER.parent / "helper.d").glob("*.sh"))
+    counts: dict[str, int] = {"update.sh": 0, "spanel-helper": 0}
+    for script_path in (UPDATE_SH, *helper_files):
         text = script_path.read_text(encoding="utf-8")
         matches = list(heredoc_re.finditer(text))
-        counts[script_path.name] = len(matches)
+        bucket = "update.sh" if script_path == UPDATE_SH else "spanel-helper"
+        counts[bucket] += len(matches)
         for idx, match in enumerate(matches, start=1):
             tag = match.group(1)
             source = match.group(2)
             compile(source, f"{script_path.name}:{tag}#{idx}", "exec")
 
     assert counts["update.sh"] >= 6
-    assert counts["spanel-helper.sh"] >= 29
+    assert counts["spanel-helper"] >= 29
