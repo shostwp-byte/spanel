@@ -348,7 +348,7 @@ spanel/
 │   │   └── templates/        # Mẫu cấu hình Jinja2 cho Nginx vhost, trang mặc định & Webmail
 ├── frontend/                 # Giao diện người dùng React 19 + Vite 8 (Code-Splitting, Dark/Light, VI/EN)
 │   ├── src/
-│   │   ├── components/       # Thành phần giao diện dùng chung (Terminal, AIAssistant, WebsiteSelect, v.v.)
+│   │   ├── components/       # Thành phần giao diện dùng chung (Terminal, TaskDrawer, UI Kit, WebsiteSelect, v.v.)
 │   │   ├── contexts/         # Quản lý trạng thái ứng dụng (AppContext)
 │   │   ├── locales/          # Từ điển đa ngôn ngữ Tiếng Việt (vi.js) & Tiếng Anh
 │   │   └── pages/            # 47 phân trang chức năng tải động (React.lazy) cho Admin, Reseller & End User
@@ -365,6 +365,8 @@ spanel/
 ├── tools/i18n/               # Công cụ kiểm tra và đồng bộ từ điển đa ngôn ngữ
 ├── docs/                     # Tài liệu kỹ thuật chi tiết & giao diện GitHub Pages
 ├── install.sh                # Kịch bản bootstrap cài đặt nhanh từ GitHub
+├── LICENSE                   # Toàn văn giấy phép mã nguồn mở GNU AGPL-3.0
+├── NOTICE                    # Ghi nhận bản quyền gốc (BNIX/BPanel) & lịch sử chỉnh sửa theo Điều 4–5 AGPL-3.0
 └── VERSION                   # Phiên bản phát hành chuẩn SemVer (1.3.0)
 ```
 
@@ -395,4 +397,5 @@ Toàn bộ tài liệu chuyên sâu dành cho Quản trị viên hệ thống v�
 ## 🤝 Hỗ trợ, Đóng góp & Giấy phép
 
 - **Báo lỗi & Đề xuất tính năng:** Vui lòng tạo ticket tại [GitHub Issues](https://github.com/shostwp-byte/spanel/issues).
-- **Giấy phép Bản quyền:** Mã nguồn **SPanel** được phát hành theo giấy phép **GNU Affero General Public License v3.0 (AGPL-3.0)**. Xem toàn văn giấy phép tại tệp [LICENSE](LICENSE).
+- **Giấy phép Bản quyền (`AGPL-3.0`):** Mã nguồn **SPanel** được phát hành theo giấy phép **GNU Affero General Public License v3.0 (AGPL-3.0)** (xem toàn văn tại [LICENSE](LICENSE)).
+- **Ghi nhận Nguồn gốc Phái sinh (Điều 4, 5 & 13 AGPL-3.0):** SPanel là dự án phái sinh được xây dựng và mở rộng từ dự án mã nguồn mở gốc **BPanel** (`Copyright (C) 2026 BNIX`, `AGPL-3.0`). Chi tiết bản quyền gốc và nhật ký các phần cải tiến của SPanel được ghi nhận đầy đủ tại tệp [NOTICE](NOTICE); toàn bộ mã nguồn tương ứng được công khai tại [https://github.com/shostwp-byte/spanel](https://github.com/shostwp-byte/spanel).
