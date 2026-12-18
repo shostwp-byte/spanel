@@ -445,6 +445,7 @@ class SftpBackupTarget(Base):
 
     KIND_SFTP = "sftp"
     KIND_S3 = "s3"
+    KIND_GDRIVE = "gdrive"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
     owner_id: Mapped[Optional[int]] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), nullable=True, index=True)

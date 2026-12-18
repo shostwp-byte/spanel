@@ -22,10 +22,10 @@ from pathlib import Path
 from typing import Optional
 
 from app.core.secrets import decrypt
-from app.services import backup, backup_s3, restore_sources
+from app.services import backup, backup_gdrive, backup_s3, restore_sources
 
 FTP_KINDS = ("ftp", "ftps")
-KINDS = ("sftp", "s3", *FTP_KINDS)
+KINDS = ("sftp", "s3", "gdrive", *FTP_KINDS)
 
 
 class RemoteError(RuntimeError):
@@ -90,6 +90,11 @@ def list_files(target, subpath: Optional[str] = None, *, suffixes: tuple[str, ..
     kind = kind_of(target)
     folder = folder_for(target, subpath)
     rows: list[dict] = []
+    if kind == "gdrive":
+        try:
+            return backup_gdrive.list_files(target, subpath, suffixes=suffixes)
+        except (backup_gdrive.GoogleDriveError, ValueError) as exc:
+            raise RemoteError(str(exc)) from None
     if kind == "s3":
         client = backup_s3._client(target)
         prefix = (folder.rstrip("/") + "/") if folder else None
@@ -137,6 +142,12 @@ def list_files(target, subpath: Optional[str] = None, *, suffixes: tuple[str, ..
 def delete(target, key: str) -> None:
     key = _check_key(key)
     kind = kind_of(target)
+    if kind == "gdrive":
+        try:
+            backup_gdrive.remove(target, key)
+        except (backup_gdrive.GoogleDriveError, ValueError) as exc:
+            raise RemoteError(str(exc)) from None
+        return
     if kind == "s3":
         try:
             backup_s3.remove(target, key)
@@ -170,7 +181,9 @@ def download(target, key: str, destination: str) -> str:
     out = Path(destination)
     out.parent.mkdir(parents=True, exist_ok=True)
     try:
-        if kind == "s3":
+        if kind == "gdrive":
+            backup_gdrive.download(target, key, str(out))
+        elif kind == "s3":
             backup_s3.download(target, key, str(out))
         elif kind == "sftp":
             with restore_sources._target_sftp(target) as (client, _seen):
@@ -202,6 +215,12 @@ def upload(target, local_file: str, remote_name: str, subpath: Optional[str] = N
     if "/" in remote_name or "\\" in remote_name or ".." in remote_name:
         raise RemoteError("Not a valid remote file name")
     kind = kind_of(target)
+    if kind == "gdrive":
+        try:
+            result = backup_gdrive.upload(target, str(path), remote_name=remote_name, subpath=subpath)
+        except (backup_gdrive.GoogleDriveError, ValueError) as exc:
+            raise RemoteError(str(exc)) from None
+        return f"{target.name}:{result['remote_file']}"
     if kind == "s3":
         try:
             result = backup_s3.upload(target, str(path), remote_name=remote_name, subpath=subpath)
@@ -250,6 +269,11 @@ def upload(target, local_file: str, remote_name: str, subpath: Optional[str] = N
 def check(target) -> dict:
     """Prove a destination answers before a schedule depends on it."""
     kind = kind_of(target)
+    if kind == "gdrive":
+        try:
+            return backup_gdrive.check(target)
+        except (backup_gdrive.GoogleDriveError, ValueError) as exc:
+            raise RemoteError(str(exc)) from None
     if kind == "s3":
         return backup_s3.check(target)
     list_files(target, None)
