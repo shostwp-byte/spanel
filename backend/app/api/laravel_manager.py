@@ -811,6 +811,7 @@ def _render_default_env(
     cache_driver: str = "file",
     queue_connection: str = "database",
     session_driver: str = "file",
+    redis_config: Optional[Dict[str, Any]] = None,
 ) -> str:
     key_val = app_key or _generate_laravel_app_key()
     safe_name = (app_name or "Laravel").replace('"', "").replace("\n", " ").strip()
@@ -821,6 +822,35 @@ def _render_default_env(
         .replace("$", "\\$")
     )
     debug_str = "true" if app_debug else "false"
+    if redis_config and redis_config.get("mode") == "unix_socket":
+        redis_block = (
+            "REDIS_CLIENT=phpredis\n"
+            "REDIS_SCHEME=unix\n"
+            f"REDIS_PATH={redis_config['path']}\n"
+            f"REDIS_HOST={redis_config['path']}\n"
+            "REDIS_PORT=0\n"
+            f"REDIS_PREFIX={redis_config.get('prefix', '')}\n\n"
+        )
+    elif redis_config and redis_config.get("password"):
+        safe_rpw = str(redis_config["password"]).replace("\\", "\\\\").replace('"', '\\"').replace("$", "\\$")
+        redis_block = (
+            "REDIS_CLIENT=phpredis\n"
+            f"REDIS_HOST={redis_config.get('host', '127.0.0.1')}\n"
+            f"REDIS_USERNAME={redis_config.get('username', '')}\n"
+            f'REDIS_PASSWORD="{safe_rpw}"\n'
+            f"REDIS_PORT={int(redis_config.get('port', 6379))}\n"
+            f"REDIS_PREFIX={redis_config.get('prefix', '')}\n\n"
+        )
+    else:
+        # Never inject unauthenticated 127.0.0.1:6379 into tenant .env
+        redis_block = (
+            "REDIS_CLIENT=phpredis\n"
+            "# Configure Per-User Redis Socket/ACL from SPanel -> Databases before enabling Redis\n"
+            "REDIS_HOST=\n"
+            "REDIS_USERNAME=\n"
+            "REDIS_PASSWORD=\n"
+            "REDIS_PORT=6379\n\n"
+        )
     return (
         f'APP_NAME="{safe_name}"\n'
         f"APP_ENV={app_env}\n"
@@ -850,10 +880,7 @@ def _render_default_env(
         f"QUEUE_CONNECTION={queue_connection}\n\n"
         f"CACHE_STORE={cache_driver}\n"
         f"CACHE_DRIVER={cache_driver}\n\n"
-        f"REDIS_CLIENT=phpredis\n"
-        f"REDIS_HOST=127.0.0.1\n"
-        f"REDIS_PASSWORD=null\n"
-        f"REDIS_PORT=6379\n\n"
+        f"{redis_block}"
         f"MAIL_MAILER=log\n"
         f"MAIL_HOST=127.0.0.1\n"
         f"MAIL_PORT=2525\n"
@@ -2428,12 +2455,25 @@ def install_laravel_instance(
     url_scheme = "https" if site.ssl_enabled else "http"
     app_url = f"{url_scheme}://{site.domain}"
     generated_key = _generate_laravel_app_key()
+    isolated_redis = None
+    if (payload.cache_driver == "redis" or payload.queue_connection == "redis" or payload.session_driver == "redis"):
+        try:
+            from app.services import pg_redis as pg_redis_svc
+
+            isolated_redis = pg_redis_svc.resolve_app_redis_config(
+                owner_id=site.owner_id,
+                owner_username=current_user.username,
+                linux_user=linux_user,
+            )
+        except Exception:
+            isolated_redis = None
     env_content = _render_default_env(
         app_name=payload.app_name or site.domain,
         app_url=app_url,
         db_name=db_info["db_name"],
         db_user=db_info["db_user"],
         db_password=db_info["db_password"],
+        redis_config=isolated_redis,
         db_host=str(db_info.get("db_host") or "localhost"),
         db_port=int(db_info.get("db_port") or 3306),
         app_env="production",

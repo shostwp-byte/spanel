@@ -25,6 +25,10 @@ class PasswordRotatePayload(BaseModel):
     password: Optional[str] = Field(default=None, min_length=12, max_length=128)
 
 
+class RedisSocketPayload(BaseModel):
+    memory_mb: int = Field(default=128, ge=32, le=4096)
+
+
 @router.get("/status")
 def get_pg_redis_status(current_user: User = Depends(get_current_user)):
     is_admin = is_admin_role(current_user.role)
@@ -33,6 +37,7 @@ def get_pg_redis_status(current_user: User = Depends(get_current_user)):
         **caps,
         "postgres_databases": pg_redis.list_postgres_databases(current_user.id, is_admin=is_admin),
         "redis_acl": pg_redis.get_user_redis_acl(current_user.id),
+        "redis_socket": pg_redis.get_user_redis_socket(current_user.id),
     }
 
 
@@ -134,3 +139,40 @@ def revoke_redis_acl(
     if revoked:
         log_action(db, current_user.id, "revoke_redis_acl", current_user.username, request=request)
     return {"status": "revoked" if revoked else "not_found"}
+
+
+@router.post("/redis/socket")
+def enable_redis_socket(
+    payload: RedisSocketPayload,
+    request: Request,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    from app.services import site_users
+
+    try:
+        linux_user = site_users.linux_user_for_panel_username(current_user.username)
+        res = pg_redis.provision_user_redis_socket(
+            owner_id=current_user.id,
+            linux_user=linux_user,
+            memory_mb=payload.memory_mb,
+        )
+    except (ValueError, RuntimeError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    log_action(db, current_user.id, "enable_redis_socket", res["socket_path"], f"memory_mb={res['memory_mb']}", request=request)
+    return res
+
+
+@router.delete("/redis/socket")
+def disable_redis_socket(
+    request: Request,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    try:
+        disabled = pg_redis.disable_user_redis_socket(owner_id=current_user.id)
+    except RuntimeError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    if disabled:
+        log_action(db, current_user.id, "disable_redis_socket", current_user.username, request=request)
+    return {"status": "disabled" if disabled else "not_found"}
