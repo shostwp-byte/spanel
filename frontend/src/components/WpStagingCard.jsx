@@ -53,10 +53,21 @@ export function WpStagingCard({ site, request, setNotice, initialStaging = null 
 
   async function handlePushToLive() {
     if (!request || !staging) return;
+    const parts = [
+      t('Push staging changes to live site "{domain}"?', { domain: site.domain }),
+    ];
+    if (syncDatabase) {
+      parts.push(
+        t('Warning: Syncing the database will overwrite live orders, comments, and content created since staging was cloned.')
+      );
+    }
+    if (createSnapshot) {
+      parts.push(t('A recovery snapshot will be created before overwriting.'));
+    } else {
+      parts.push(t('No automatic pre-push snapshot will be created.'));
+    }
     const ok = await confirmDialog(
-      t('Push staging changes to live site "{domain}"? A recovery snapshot will be created before overwriting.', {
-        domain: site.domain,
-      }),
+      parts.join(' '),
       { tone: 'danger', title: t('Push Staging to Live') },
     );
     if (!ok) return;
@@ -205,7 +216,7 @@ export function PhpSecurityCard({ site, request, setNotice, initialSecurity = nu
       return undefined;
     }
     setSec(null);
-    if (!site?.id || !request || !['wordpress', 'php'].includes(site.app_type)) return undefined;
+    if (!site?.id || !request || !['wordpress', 'php', 'laravel'].includes(site.app_type)) return undefined;
     let cancelled = false;
     request(`/websites/${site.id}/php-security`, { silent: true })
       .then(data => {
@@ -221,7 +232,9 @@ export function PhpSecurityCard({ site, request, setNotice, initialSecurity = nu
     };
   }, [site?.id, initialSecurity]);
 
-  if (!site || !['wordpress', 'php'].includes(site.app_type) || !sec) return null;
+  if (!site || !['wordpress', 'php', 'laravel'].includes(site.app_type) || !sec) return null;
+
+  const globalLockedSet = new Set(sec.global_disabled_functions || []);
 
   function toggleFunc(fn) {
     if (!sec.can_edit || busy) return;
@@ -284,16 +297,22 @@ export function PhpSecurityCard({ site, request, setNotice, initialSecurity = nu
         <div>
           <div style={{ fontSize: '12.5px', fontWeight: 600, marginBottom: '8px', display: 'flex', alignItems: 'center', gap: '6px' }}>
             <ShieldAlert size={14} />
-            <span>{t('Disabled PHP Functions ({n}/{total} blocked)', { n: disabledSet.size, total: (sec.controllable_functions || []).length })}</span>
+            <span>{t('Disabled PHP Functions ({n}/{total} blocked)', { n: new Set([...disabledSet, ...globalLockedSet]).size, total: (sec.controllable_functions || []).length })}</span>
           </div>
+          {globalLockedSet.size > 0 && (
+            <p className="hint" style={{ margin: '0 0 8px' }}>
+              {t('Functions marked as Global are locked server-wide by PHP-FPM Hardening ({mode}) and cannot be re-enabled per site.', { mode: sec.global_hardening_mode || 'strict' })}
+            </p>
+          )}
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
             {(sec.controllable_functions || []).map(fn => {
-              const blocked = disabledSet.has(fn);
+              const lockedGlobally = globalLockedSet.has(fn);
+              const blocked = lockedGlobally || disabledSet.has(fn);
               return (
                 <button
                   key={fn}
                   type="button"
-                  disabled={!sec.can_edit || busy}
+                  disabled={!sec.can_edit || busy || lockedGlobally}
                   onClick={() => toggleFunc(fn)}
                   className={blocked ? 'secondary-light' : ''}
                   style={{
@@ -301,13 +320,14 @@ export function PhpSecurityCard({ site, request, setNotice, initialSecurity = nu
                     fontSize: '12px',
                     fontFamily: 'var(--font-mono)',
                     borderRadius: '999px',
+                    opacity: lockedGlobally ? 0.85 : 1,
                     background: blocked ? 'var(--danger-bg, #fef2f2)' : 'var(--success-bg, #ecfdf5)',
                     color: blocked ? 'var(--danger-text, #991b1b)' : 'var(--success-text, #065f46)',
                     border: `1px solid ${blocked ? 'var(--danger-border, #fecaca)' : 'var(--success-border, #a7f3d0)'}`,
                   }}
-                  title={blocked ? t('Click to allow') : t('Click to block')}
+                  title={lockedGlobally ? t('Locked globally by PHP-FPM Hardening') : (blocked ? t('Click to allow') : t('Click to block'))}
                 >
-                  {blocked ? '× ' : '✓ '}{fn}
+                  {blocked ? '× ' : '✓ '}{fn}{lockedGlobally ? ` (${t('Global')})` : ''}
                 </button>
               );
             })}

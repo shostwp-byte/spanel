@@ -4101,6 +4101,13 @@ delete_site_php_pools() {
       removed+="${pool_file}"$'\n'
     done
   done
+  # Y16: Also purge per-site PHP pool security overrides (version-independent & legacy versioned).
+  local sec_key sec_f
+  sec_key="spanel-${user}-$(site_root_hash "$target")"
+  rm -f -- "/etc/spanel/php-pool-security/${sec_key}.env" 2>/dev/null || true
+  for sec_f in "/etc/spanel/php-pool-security/${sec_key}-"*.env; do
+    [[ -e "$sec_f" ]] && rm -f -- "$sec_f" 2>/dev/null || true
+  done
   # A master whose last pool went is stopped and removed by the re-sync.
   [[ -n "$removed" ]] && reload_php_pool_owners <<<"$removed"
   return 0
@@ -4917,10 +4924,11 @@ PY
       done
     fi
     _pool_name="$(php_pool_name "$_u" "$_root_target" "$_php_ver")"
+    _sec_key="spanel-${_u}-$(site_root_hash "$_root_target")"
     install -d -o root -g root -m 0755 /etc/spanel/php-pool-security
-    _sec_file="/etc/spanel/php-pool-security/${_pool_name}.env"
+    _sec_file="/etc/spanel/php-pool-security/${_sec_key}.env"
     [[ ! -L "$_sec_file" ]] || deny "refusing symlink at $_sec_file"
-    _sec_tmp="$(mktemp "/etc/spanel/php-pool-security/.${_pool_name}.XXXXXX")"
+    _sec_tmp="$(mktemp "/etc/spanel/php-pool-security/.${_sec_key}.XXXXXX")"
     {
       printf 'OPEN_BASEDIR_ENABLED=%s\n' "$_ob"
       printf 'DISABLE_FUNCTIONS_MODE=%s\n' "$_df_mode"
@@ -4929,8 +4937,9 @@ PY
     chown root:root "$_sec_tmp"
     chmod 0644 "$_sec_tmp"
     mv -f "$_sec_tmp" "$_sec_file"
+    rm -f -- "/etc/spanel/php-pool-security/${_pool_name}.env" 2>/dev/null || true
     ensure_php_pool "$_u" "$_root_target" "$_php_ver"
-    echo "php_pool_security_updated=${_pool_name}"
+    echo "php_pool_security_updated=${_sec_key}"
     ;;
 
   php-pools-retune)
