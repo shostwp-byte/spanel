@@ -39,9 +39,6 @@ terminal_pty_session() {
   [[ ! -L "$resolved_cwd" && -d "$resolved_cwd" ]] || resolved_cwd="$home_dir"
 
   local path_env="/usr/local/bin:/usr/bin:/bin"
-  if [[ -n "$php_ver" && "$php_ver" =~ ^[0-9]+\.[0-9]+$ && -x "/usr/bin/php${php_ver}" ]]; then
-    path_env="/usr/local/bin:/usr/bin:/bin"
-  fi
 
   command -v systemd-run >/dev/null 2>&1 || deny "systemd-run is required for interactive PTY isolation"
 

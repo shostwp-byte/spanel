@@ -339,7 +339,12 @@ def alert(event: str, title: str, text: str, data: Optional[dict] = None, *,
         with _config_file_lock():
             fresh = load_config()
             if dedupe_key:
-                fresh["sent"] = {k: v for k, v in (fresh.get("sent") or {}).items() if now - float(v) < 86400}
+                # Retain malware_detected:<scan_id> keys for 30 days so unresolved scans do not re-alert daily (R26 Y4 / R25 P3 #3).
+                fresh["sent"] = {
+                    k: v
+                    for k, v in (fresh.get("sent") or {}).items()
+                    if now - float(v) < (30 * 86400 if str(k).startswith("malware_detected:") else 86400)
+                }
                 fresh["sent"][dedupe_key] = now
             _append_history(
                 fresh,

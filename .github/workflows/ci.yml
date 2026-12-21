@@ -574,7 +574,9 @@ jobs:
           # Tracked upstream advisories with no compatible fix in current pins:
           # - PYSEC-2026-4298 (python-jose 3.5.0: no fix version published)
           # - PYSEC-2026-1325 (ecdsa 0.19.2 transitive dep of python-jose: no fix version)
-          # - PYSEC-2026-2858 (paramiko 3.4.0: fix requires breaking 5.0.0 major bump)
+          # - PYSEC-2026-2858 (CVE-2026-44405, CVSS 3.4 Low — paramiko 3.4.0 rsakey.py allows legacy
+          #   ssh-rsa/SHA-1; fixed in breaking 5.0.0 major bump. Mitigated via strict SHA-256 host-key
+          #   pinning + disabled_algorithms for ssh-rsa in SSH/SFTP clients.)
           # Any OTHER / newly introduced CVE immediately fails CI.
           pip-audit -r backend/requirements.txt --progress-spinner off \
             --ignore-vuln PYSEC-2026-4298 \
@@ -593,6 +595,9 @@ jobs:
           sudo DEBIAN_FRONTEND=noninteractive apt-get install -y postgresql redis-server
           sudo systemctl enable --now postgresql redis-server
           id spanel >/dev/null 2>&1 || sudo useradd -r -s /usr/sbin/nologin spanel
+          # X2: Pre-create /etc/spanel with exact production mode (0750 root:spanel) so CI catches
+          # any non-traversable path regressions for tenant UIDs.
+          sudo install -d -o root -g spanel -m 0750 /etc/spanel
           sudo install -o root -g root -m 0755 installer/files/spanel-helper.sh /usr/local/sbin/spanel-helper
           sudo install -d -o root -g root -m 0755 /usr/local/lib/spanel-helper.d
           for m in installer/files/helper.d/*.sh; do
@@ -602,69 +607,87 @@ jobs:
           sudo chmod 0440 /etc/sudoers.d/spanel-ci
           sudo install -o root -g root -m 0644 installer/files/spanel-redis@.service /etc/systemd/system/spanel-redis@.service
           sudo systemctl daemon-reload
-      - name: Verify V1 (PostgreSQL SQL/psql injection), V2 (Redis socket symlink), and V6/V7 (Redis ACL)
+      - name: Verify V1/X3/Y1 (PostgreSQL), V2/X2 (Redis socket under 0750 /etc/spanel), V6/V7/Y7 (Redis ACL), FastCGI & helper.d
         run: |
           set -euo pipefail
           helper() { sudo -u spanel sudo -n /usr/local/sbin/spanel-helper "$@"; }
+          expect_fail_msg() {
+            local pattern="$1"; shift
+            local out=""
+            if out="$("$@" 2>&1)"; then
+              echo "FAIL: expected failure matching '${pattern}' but succeeded: $*" >&2
+              exit 1
+            fi
+            if ! grep -qiE "$pattern" <<<"$out"; then
+              echo "FAIL: error output did not match '${pattern}'. Got: ${out}" >&2
+              exit 1
+            fi
+          }
           sudo useradd -m -d /home/citestuser -s /bin/bash citestuser
 
-          # --- V1: Malicious password with $$ and \! must be rejected and never execute ---
-          if printf '%s\n' 'aaaaaaaaaaaa$$ \! touch /tmp/v1_pwned #' | helper pg-db-create citestuser_evil citestuser_evil; then
+          # --- V1 & X3: Malicious password with $$ and \! rejected with specific error; password via stdin ---
+          out_v1=""
+          if out_v1="$(printf '%s\n' 'aaaaaaaaaaaa$$ \! touch /tmp/v1_pwned #' | helper pg-db-create citestuser_evil citestuser_evil 2>&1)"; then
             echo "FAIL: pg-db-create accepted malicious $$ / \! password" >&2
             exit 1
           fi
+          grep -qi 'safe ASCII characters' <<<"$out_v1"
           test ! -e /tmp/v1_pwned
 
-          # --- V1 happy path: safe password creates non-superuser role + DB, rotates, and drops ---
+          # --- V1/X3/Y1 happy path: safe password creates non-superuser role + DB, rotates, and drops ---
           printf '%s\n' 'SafePgPass12345!' | helper pg-db-create citestuser_app citestuser_app
           IS_SUPER="$(sudo -u postgres psql -tAc "SELECT rolsuper FROM pg_roles WHERE rolname = 'citestuser_app'")"
           test "$IS_SUPER" = "f"
-          # Concurrent/duplicate create must fail atomically (no silent ALTER ROLE)
-          if printf '%s\n' 'AnotherPass12345!' | helper pg-db-create citestuser_app citestuser_app; then
+          # Concurrent/duplicate create must fail atomically with role-already-exists error
+          out_dup=""
+          if out_dup="$(printf '%s\n' 'AnotherPass12345!' | helper pg-db-create citestuser_app citestuser_app 2>&1)"; then
             echo "FAIL: duplicate pg-db-create should fail instead of overwriting role password" >&2
             exit 1
           fi
+          grep -qi 'already exists' <<<"$out_dup"
+          # Y1: If DB already exists under a new role name, pg-db-create rolls back the newly created role
+          out_y1=""
+          if out_y1="$(printf '%s\n' 'SafePgPass12345!' | helper pg-db-create citestuser_app citestuser_orphan_test 2>&1)"; then
+            echo "FAIL: pg-db-create succeeded on duplicate DB name" >&2
+            exit 1
+          fi
+          grep -qi 'rolled back role' <<<"$out_y1"
+          ORPHAN_CNT="$(sudo -u postgres psql -tAc "SELECT count(*) FROM pg_roles WHERE rolname = 'citestuser_orphan_test'")"
+          test "$ORPHAN_CNT" = "0"
+
           printf '%s\n' 'RotatedPgPass123!' | helper pg-db-password citestuser_app
           helper pg-db-drop citestuser_app citestuser_app
           GONE="$(sudo -u postgres psql -tAc "SELECT count(*) FROM pg_roles WHERE rolname = 'citestuser_app'")"
           test "$GONE" = "0"
 
-          # --- V2: Symlink attack on ~/.redis/redis.conf and ~/.redis must be denied ---
+          # --- V2: Symlink attack on ~/.redis/redis.conf and ~/.redis must be denied with symlink error ---
           echo "ROOT_SECRET_LINE" | sudo tee /tmp/v2_victim_shadow >/dev/null
           sudo chown root:root /tmp/v2_victim_shadow
           sudo chmod 0600 /tmp/v2_victim_shadow
           sudo -u citestuser mkdir -p -m 0700 /home/citestuser/.redis
           sudo -u citestuser ln -s /tmp/v2_victim_shadow /home/citestuser/.redis/redis.conf
-          if helper redis-socket-enable citestuser 64; then
-            echo "FAIL: redis-socket-enable accepted symlinked redis.conf" >&2
-            exit 1
-          fi
+          expect_fail_msg 'refusing symlink' helper redis-socket-enable citestuser 64
           test "$(sudo cat /tmp/v2_victim_shadow)" = "ROOT_SECRET_LINE"
           test "$(sudo stat -c '%U:%G' /tmp/v2_victim_shadow)" = "root:root"
 
           sudo rm -rf /home/citestuser/.redis
           sudo mkdir -p /tmp/v2_victim_dir
           sudo -u citestuser ln -s /tmp/v2_victim_dir /home/citestuser/.redis
-          if helper redis-socket-enable citestuser 64; then
-            echo "FAIL: redis-socket-enable accepted symlinked .redis dir" >&2
-            exit 1
-          fi
+          expect_fail_msg 'refusing symlink' helper redis-socket-enable citestuser 64
           sudo rm -f /home/citestuser/.redis
 
-          # --- V2 happy path: config lives outside home (/etc/spanel/redis/citestuser.conf 0640 root:citestuser) ---
+          # --- V2 & X2 happy path: /etc/spanel is 0750 root:spanel, config lives in /etc/spanel-redis/ (0755) ---
+          test "$(sudo stat -c '%U:%G:%a' /etc/spanel)" = "root:spanel:750"
           helper redis-socket-enable citestuser 64
-          test -f /etc/spanel/redis/citestuser.conf
+          test -f /etc/spanel-redis/citestuser.conf
           test ! -e /home/citestuser/.redis/redis.conf
-          test "$(sudo stat -c '%U:%G:%a' /etc/spanel/redis/citestuser.conf)" = "root:citestuser:640"
-          for _ in 1 2 3 4 5 6 7 8 9 10; do
-            [[ -S /home/citestuser/.redis/redis.sock ]] && break
-            sleep 0.5
-          done
+          test "$(sudo stat -c '%U:%G:%a' /etc/spanel-redis/citestuser.conf)" = "root:citestuser:640"
+          test -S /home/citestuser/.redis/redis.sock
           test "$(sudo -u citestuser redis-cli -s /home/citestuser/.redis/redis.sock PING)" = "PONG"
           helper redis-socket-disable citestuser
-          test ! -e /etc/spanel/redis/citestuser.conf
+          test ! -e /etc/spanel-redis/citestuser.conf
 
-          # --- V6 & V7: Redis ACL via stdin, keyspace isolated, SCAN and RANDOMKEY denied ---
+          # --- V6, V7 & Y7: Redis ACL via stdin, keyspace isolated, SCAN/RANDOMKEY/FUNCTION/SCRIPT FLUSH denied ---
           printf '%s\n' 'SafeRedisPass123!' | helper redis-acl-set citestuser 'user:citestuser:*'
           test "$(REDISCLI_AUTH='SafeRedisPass123!' redis-cli --user citestuser SET user:citestuser:k1 hello)" = "OK"
           test "$(REDISCLI_AUTH='SafeRedisPass123!' redis-cli --user citestuser GET user:citestuser:k1)" = "hello"
@@ -672,29 +695,22 @@ jobs:
           REDISCLI_AUTH='SafeRedisPass123!' redis-cli --user citestuser SCAN 0 2>&1 | grep -qi 'NOPERM'
           REDISCLI_AUTH='SafeRedisPass123!' redis-cli --user citestuser RANDOMKEY 2>&1 | grep -qi 'NOPERM'
           REDISCLI_AUTH='SafeRedisPass123!' redis-cli --user citestuser CONFIG GET '*' 2>&1 | grep -qi 'NOPERM'
+          REDISCLI_AUTH='SafeRedisPass123!' redis-cli --user citestuser FUNCTION FLUSH 2>&1 | grep -qi 'NOPERM'
+          REDISCLI_AUTH='SafeRedisPass123!' redis-cli --user citestuser SCRIPT FLUSH 2>&1 | grep -qi 'NOPERM'
           helper redis-acl-del citestuser
 
-          # --- PR-22: Strict helper.d root boundary (reject group-writable, non-root, symlink) ---
+          # --- PR-22 & R26: Strict helper.d root boundary (check exact error messages) ---
           sudo chmod 0664 /usr/local/lib/spanel-helper.d/00-common.sh
-          if helper fastcgi-cache-purge-domain shop.example.com >/dev/null 2>&1; then
-            echo "FAIL: spanel-helper accepted group-writable helper.d module" >&2
-            exit 1
-          fi
+          expect_fail_msg 'writable|mode|permission|invalid' helper fastcgi-cache-purge-domain shop.example.com
           sudo chmod 0644 /usr/local/lib/spanel-helper.d/00-common.sh
 
           sudo chown citestuser:citestuser /usr/local/lib/spanel-helper.d/00-common.sh
-          if helper fastcgi-cache-purge-domain shop.example.com >/dev/null 2>&1; then
-            echo "FAIL: spanel-helper accepted non-root helper.d module" >&2
-            exit 1
-          fi
+          expect_fail_msg 'owner|root|uid|invalid' helper fastcgi-cache-purge-domain shop.example.com
           sudo chown root:root /usr/local/lib/spanel-helper.d/00-common.sh
 
           sudo mv /usr/local/lib/spanel-helper.d/00-common.sh /tmp/00-common-moved.sh
           sudo ln -s /tmp/00-common-moved.sh /usr/local/lib/spanel-helper.d/00-common.sh
-          if helper fastcgi-cache-purge-domain shop.example.com >/dev/null 2>&1; then
-            echo "FAIL: spanel-helper accepted symlinked helper.d module" >&2
-            exit 1
-          fi
+          expect_fail_msg 'symlink|invalid|missing' helper fastcgi-cache-purge-domain shop.example.com
           sudo rm -f /usr/local/lib/spanel-helper.d/00-common.sh
           sudo mv /tmp/00-common-moved.sh /usr/local/lib/spanel-helper.d/00-common.sh
           sudo chown root:root /usr/local/lib/spanel-helper.d/00-common.sh
@@ -716,16 +732,10 @@ jobs:
           test -f /var/cache/nginx/spanel-fastcgi/a/01/f_evil
           test -f /var/cache/nginx/spanel-fastcgi/a/01/f_other
 
-          # --- PR-22: php-pool-security-set input validation rejects injection/bad flags ---
+          # --- PR-22: php-pool-security-set input validation rejects injection/bad flags with specific error ---
           sudo install -d -o citestuser -g citestuser -m 0755 /home/citestuser/site.example.com
-          if helper php-pool-security-set 8.3 citestuser /home/citestuser/site.example.com 1 'exec;id' >/dev/null 2>&1; then
-            echo "FAIL: php-pool-security-set accepted injected disable_functions" >&2
-            exit 1
-          fi
-          if helper php-pool-security-set 8.3 citestuser /home/citestuser/site.example.com 2 '__default__' >/dev/null 2>&1; then
-            echo "FAIL: php-pool-security-set accepted invalid open_basedir flag" >&2
-            exit 1
-          fi
+          expect_fail_msg 'unsupported disable_functions' helper php-pool-security-set 8.3 citestuser /home/citestuser/site.example.com 1 'exec;id'
+          expect_fail_msg 'open_basedir must be 0 or 1' helper php-pool-security-set 8.3 citestuser /home/citestuser/site.example.com 2 '__default__'
           echo "LIVE PG/REDIS/FASTCGI/HELPER.D SECURITY INTEGRATION PASSED!"
 
   large-deletion-guard:

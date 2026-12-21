@@ -1,7 +1,8 @@
 rules:
   - id: spanel-no-paramiko-autoadd-policy
-    patterns:
+    pattern-either:
       - pattern: paramiko.AutoAddPolicy(...)
+      - pattern: AutoAddPolicy(...)
     message: >-
       Never use paramiko.AutoAddPolicy(); pin SHA-256 host keys explicitly via
       _PinnedHostKeyPolicy or RejectPolicy (Round 25 P3 #14).
@@ -15,9 +16,12 @@ rules:
       - pattern: subprocess.call(..., shell=True, ...)
       - pattern: subprocess.check_call(..., shell=True, ...)
       - pattern: subprocess.check_output(..., shell=True, ...)
+      - pattern: $FUNC(..., shell=True, ...)
+      - pattern: asyncio.create_subprocess_shell(...)
+      - pattern: create_subprocess_shell(...)
     message: >-
-      Never invoke subprocess with shell=True in backend/app; pass an explicit
-      argv list to avoid shell injection.
+      Never invoke subprocess with shell=True or asyncio.create_subprocess_shell
+      in backend/app; pass an explicit argv list to avoid shell injection (R26 Y15).
     languages: [python]
     severity: ERROR
 
@@ -31,10 +35,14 @@ rules:
     severity: ERROR
 
   - id: spanel-no-unsafe-yaml-load
-    patterns:
+    pattern-either:
       - pattern: yaml.load($DATA)
+      - pattern: yaml.load($DATA, Loader=yaml.Loader)
+      - pattern: yaml.load($DATA, Loader=yaml.UnsafeLoader)
+      - pattern: yaml.load($DATA, Loader=yaml.FullLoader)
+      - pattern: yaml.unsafe_load(...)
     message: >-
-      Use yaml.safe_load() instead of yaml.load() without an explicit SafeLoader.
+      Use yaml.safe_load() instead of yaml.load() with unsafe or default loaders (R26 Y15).
     languages: [python]
     severity: ERROR
 

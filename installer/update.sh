@@ -1341,7 +1341,38 @@ RCONF
     fi
     if [[ -f "$SOURCE_DIR/installer/files/spanel-redis@.service" ]]; then
       install -m 0644 "$SOURCE_DIR/installer/files/spanel-redis@.service" /etc/systemd/system/spanel-redis@.service
+      # X2: Migrate legacy per-user Redis configs (/etc/spanel/redis/*.conf or ~/.redis/redis.conf)
+      # into /etc/spanel-redis/<user>.conf (0755 dir, 0640 root:<user>) so tenant UIDs can traverse it.
+      install -d -o root -g root -m 0755 /etc/spanel-redis
+      local _ru _old_c _new_c
+      for _old_c in /etc/spanel/redis/*.conf; do
+        [[ -f "$_old_c" && ! -L "$_old_c" ]] || continue
+        _ru="$(basename "$_old_c" .conf)"
+        if id "$_ru" >/dev/null 2>&1; then
+          _new_c="/etc/spanel-redis/${_ru}.conf"
+          install -o root -g "$_ru" -m 0640 "$_old_c" "$_new_c"
+          rm -f -- "$_old_c"
+        fi
+      done
+      for _old_c in /etc/systemd/system/spanel-redis@*.service.d/limits.conf; do
+        [[ -f "$_old_c" ]] || continue
+        _ru="$(basename "$(dirname "$_old_c")")"
+        _ru="${_ru#spanel-redis@}"
+        _ru="${_ru%.service.d}"
+        _new_c="/etc/spanel-redis/${_ru}.conf"
+        if [[ ! -f "$_new_c" && -f "/home/${_ru}/.redis/redis.conf" && ! -L "/home/${_ru}/.redis/redis.conf" ]] && id "$_ru" >/dev/null 2>&1; then
+          install -o root -g "$_ru" -m 0640 "/home/${_ru}/.redis/redis.conf" "$_new_c"
+          rm -f -- "/home/${_ru}/.redis/redis.conf"
+        fi
+      done
       systemctl daemon-reload 2>/dev/null || true
+      for _new_c in /etc/spanel-redis/*.conf; do
+        [[ -f "$_new_c" ]] || continue
+        _ru="$(basename "$_new_c" .conf)"
+        if systemctl is-enabled --quiet "spanel-redis@${_ru}.service" 2>/dev/null; then
+          systemctl restart "spanel-redis@${_ru}.service" 2>/dev/null || true
+        fi
+      done
     fi
     systemctl restart redis-server 2>/dev/null || true
     local cur_redis_url

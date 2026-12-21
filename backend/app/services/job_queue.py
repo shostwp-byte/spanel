@@ -22,9 +22,11 @@ from app.core.config import settings
 logger = logging.getLogger("spanel.jobs")
 
 JOB_KEY_PREFIX = "spanel:job:"
+JOB_DISMISSED_PREFIX = "spanel:job:dismissed:"
 JOB_INDEX_KEY = "spanel:jobs:index"
 JOB_USER_INDEX_PREFIX = "spanel:jobs:index:user:"
 JOB_TTL_SECONDS = 86400  # 24 hours
+JOB_DISMISSED_TTL_SECONDS = 7 * 86400
 MAX_LOG_LINES = 200
 MAX_RETAINED_JOBS = 200
 MAX_RETAINED_JOBS_PER_OWNER = 100
@@ -36,8 +38,10 @@ TERMINAL_STATUSES = frozenset({"succeeded", "failed", "cancelled"})
 def _user_index_key(owner_id: int) -> str:
     return f"{JOB_USER_INDEX_PREFIX}{int(owner_id)}"
 
+
 _lock = threading.RLock()
 _mem_jobs: dict[str, dict[str, Any]] = {}
+_dismissed_jobs: set[str] = set()
 _executor: Optional[ThreadPoolExecutor] = None
 _redis_client: Any = None
 _redis_checked = False
@@ -85,8 +89,47 @@ def reset_for_tests(*, use_redis: bool = False) -> None:
     global _redis_client, _redis_checked
     with _lock:
         _mem_jobs.clear()
+        _dismissed_jobs.clear()
         _redis_client = None
         _redis_checked = not use_redis
+
+
+def is_job_dismissed(job_id: str) -> bool:
+    """Return True if a job was explicitly dismissed by the user (Y4)."""
+    jid = str(job_id or "")
+    if not jid:
+        return False
+    with _lock:
+        if jid in _dismissed_jobs:
+            return True
+    client = _get_redis()
+    if client is not None:
+        try:
+            if client.get(f"{JOB_DISMISSED_PREFIX}{jid}"):
+                return True
+        except Exception:  # noqa: BLE001
+            pass
+    return False
+
+
+def reconcile_orphaned_jobs_on_startup() -> int:
+    """Y5: Mark any non-external active jobs left over from a previous backend process as failed."""
+    marked = 0
+    now = _now_iso()
+    for job in _load_all_raw():
+        jid = str(job.get("id") or "")
+        if job.get("status") not in ACTIVE_STATUSES:
+            continue
+        if jid.startswith(("mlw-", "bkp-", "ext-")):
+            continue
+        job["status"] = "failed"
+        job["error"] = "Interrupted by backend restart"
+        job["message"] = "Interrupted by backend restart"
+        job["updated_at"] = now
+        job["finished_at"] = now
+        _save_job(job)
+        marked += 1
+    return marked
 
 
 def _save_job(job: dict[str, Any]) -> None:
@@ -356,6 +399,9 @@ def sync_malware_scan_record(scan_job: dict[str, Any], *, owner_id: int = 1, own
     if not scan_id:
         return None
     job_id = f"mlw-{scan_id}"
+    # Y4: Never resurrect a malware scan job that the admin already dismissed.
+    if is_job_dismissed(job_id):
+        return None
     existing = _load_job_raw(job_id)
     eff_owner_id = int(existing["owner_id"]) if existing and existing.get("owner_id") else int(owner_id)
     eff_owner_user = str(existing["owner_username"]) if existing and existing.get("owner_username") else str(owner_username)
@@ -453,6 +499,7 @@ def dismiss_job(job_id: str, user_id: int, is_admin: bool) -> str:
     owner_id = int(job.get("owner_id") or 0)
     with _lock:
         _mem_jobs.pop(job_id, None)
+        _dismissed_jobs.add(job_id)
     client = _get_redis()
     if client is not None:
         try:
@@ -460,6 +507,7 @@ def dismiss_job(job_id: str, user_id: int, is_admin: bool) -> str:
             pipe.delete(f"{JOB_KEY_PREFIX}{job_id}")
             pipe.zrem(JOB_INDEX_KEY, job_id)
             pipe.zrem(_user_index_key(owner_id), job_id)
+            pipe.setex(f"{JOB_DISMISSED_PREFIX}{job_id}", JOB_DISMISSED_TTL_SECONDS, "1")
             pipe.execute()
         except Exception:  # noqa: BLE001
             pass

@@ -95,6 +95,12 @@ def _sync_dns_zones() -> None:
 
 _sync_dns_zones()
 disk_quota.start_boot_reconciler()
+try:
+    from app.services import job_queue as _boot_job_queue
+
+    _boot_job_queue.reconcile_orphaned_jobs_on_startup()
+except Exception:  # noqa: BLE001
+    logger.debug("Startup job reconciliation skipped", exc_info=True)
 
 # Secure default umask: files get 644 (-rw-r--r--), dirs get 755 (rwxr-xr-x)
 os.umask(0o022)
