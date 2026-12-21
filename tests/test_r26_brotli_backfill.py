@@ -12,8 +12,6 @@ import subprocess
 import sys
 from pathlib import Path
 
-from alembic import command as alembic_command
-from alembic.config import Config as AlembicConfig
 from sqlalchemy import create_engine, text
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -22,7 +20,24 @@ if str(BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(BACKEND_DIR))
 
 
-def test_x14_alembic_backfill_preserves_existing_brotli_and_laravel_vhosts(tmp_path, monkeypatch):
+def _run_alembic(target_rev: str, db_url: str, conf_dir: Path) -> None:
+    env = {
+        **os.environ,
+        "DATABASE_URL": db_url,
+        "SPANEL_NGINX_CONF_DIR": str(conf_dir),
+    }
+    proc = subprocess.run(
+        [sys.executable, "-m", "alembic", "upgrade", target_rev],
+        cwd=str(BACKEND_DIR),
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc.returncode == 0, f"alembic upgrade {target_rev} failed:\n{proc.stdout}\n{proc.stderr}"
+
+
+def test_x14_alembic_backfill_preserves_existing_brotli_and_laravel_vhosts(tmp_path):
     db_file = tmp_path / "x14_upgrade.sqlite"
     conf_dir = tmp_path / "conf.d"
     conf_dir.mkdir()
@@ -41,17 +56,12 @@ def test_x14_alembic_backfill_preserves_existing_brotli_and_laravel_vhosts(tmp_p
         encoding="utf-8",
     )
 
-    monkeypatch.setenv("DATABASE_URL", f"sqlite:///{db_file.as_posix()}")
-    monkeypatch.setenv("SPANEL_NGINX_CONF_DIR", str(conf_dir))
-
-    cfg = AlembicConfig(str(BACKEND_DIR / "alembic.ini"))
-    cfg.set_main_option("script_location", str(BACKEND_DIR / "alembic"))
-    cfg.set_main_option("sqlalchemy.url", f"sqlite:///{db_file.as_posix()}")
+    db_url = f"sqlite:///{db_file.as_posix()}"
 
     # Upgrade to v1.5.0 schema (website_php_security_columns) where brotli_enabled=0, preset='wordpress'
-    alembic_command.upgrade(cfg, "website_php_security_columns")
+    _run_alembic("website_php_security_columns", db_url, conf_dir)
 
-    engine = create_engine(f"sqlite:///{db_file.as_posix()}")
+    engine = create_engine(db_url)
     try:
         with engine.begin() as conn:
             conn.execute(
@@ -77,8 +87,8 @@ def test_x14_alembic_backfill_preserves_existing_brotli_and_laravel_vhosts(tmp_p
                     {"id": idx, "dom": dom, "rp": f"/home/alice/{dom}"},
                 )
 
-        # Now run X14 migration to head
-        alembic_command.upgrade(cfg, "head")
+        # Now run X14 migration to head in isolated subprocess
+        _run_alembic("head", db_url, conf_dir)
 
         with engine.connect() as conn:
             rows = {
