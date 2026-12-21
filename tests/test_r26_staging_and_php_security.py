@@ -45,7 +45,7 @@ def _build_env(tmp_path: Path):
         id=1,
         username="shopuser",
         email="shop@example.com",
-        password_hash="x",
+        hashed_password="x",
         role=Role.admin.value,
         is_active=True,
     )
