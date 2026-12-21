@@ -195,15 +195,37 @@ export function CustomBuildPage({ request, isAdmin, loadPhpVersions, loadService
     });
   }
 
+  async function waitForBackgroundJob(jobId) {
+    for (let i = 0; i < 240; i += 1) {
+      await new Promise(resolve => setTimeout(resolve, 2500));
+      const job = await request(`/jobs/${jobId}`, { silent: true });
+      if (!job) continue;
+      if (job.status === 'done' || job.status === 'completed') return job;
+      if (job.status === 'failed' || job.status === 'error') {
+        throw new Error(job.error || job.message || t('Background job failed.'));
+      }
+    }
+    return null;
+  }
+
   async function handleInstallPhp(version) {
     if (busyRef.current) return;
     if (!(await confirmDialog(t('Install PHP {v} via CustomBuild (apt)?', { v: version })))) return;
     await runLocked(`install-php-${version}`, async () => {
       const res = await request(
-        `/maintenance/php-versions/${version}/install`,
+        `/maintenance/php-versions/${version}/install?async_mode=true`,
         { method: 'POST' }
       );
-      if (res) {
+      if (res?.queued && res?.job?.id) {
+        appendLog(`Install PHP ${version}-FPM`, `Queued background job #${res.job.id}...`, 'ok');
+        setNotice(t('PHP {version} installation queued in background...', { version }));
+        const doneJob = await waitForBackgroundJob(res.job.id);
+        appendLog(`Install PHP ${version}-FPM`, doneJob?.message || `PHP ${version} installed successfully.`, 'ok');
+        setNotice(t('PHP {v} installed successfully.', { v: version }));
+        if (loadPhpVersions) await loadPhpVersions({ silent: true });
+        if (loadServiceNames) await loadServiceNames();
+        await loadStatus(true);
+      } else if (res) {
         appendLog(`Install PHP ${version}-FPM`, res.output || `PHP ${version} installed successfully.`, 'ok');
         setNotice(t('PHP {v} installed successfully.', { v: version }));
         if (loadPhpVersions) await loadPhpVersions({ silent: true });

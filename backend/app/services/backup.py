@@ -2271,6 +2271,7 @@ def upload_to_sftp(
             auth_timeout=20,
             allow_agent=False,
             look_for_keys=False,
+            disabled_algorithms={"pubkeys": ["ssh-rsa"]},
         )
         # Verify the server key we actually negotiated against the pin. The
         # policy catches the "missing" case; this catches the case where the

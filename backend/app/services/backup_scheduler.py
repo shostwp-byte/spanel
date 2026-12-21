@@ -67,6 +67,8 @@ def _upload_if_configured(db, schedule: BackupSchedule, archive: str, username: 
     if (target.kind or "sftp") == "s3":
         result = backup_s3.upload(target, archive, remote_name=remote_name, subpath=subpath)
         return f"{target.name}:{result['remote_file']}"
+    if (target.kind or "sftp") == "gdrive":
+        return backup_remote.upload(target, archive, remote_name, subpath, db=db)
     if (target.kind or "sftp") in backup_remote.FTP_KINDS:
         return backup_remote.upload(target, archive, remote_name, subpath, db=db)
 

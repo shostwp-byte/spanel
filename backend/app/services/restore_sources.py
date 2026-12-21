@@ -40,7 +40,7 @@ import paramiko
 from app.core.config import settings
 from app.core.secrets import decrypt
 from app.models.entities import SftpBackupTarget
-from app.services import backup, backup_s3
+from app.services import backup, backup_gdrive, backup_s3
 
 DEFAULT_PORTS = {"sftp": 22, "ftp": 21, "ftps": 21}
 TIMEOUT = 30
@@ -146,7 +146,7 @@ def _sftp(host: str, port: int, username: str, *, password: str = "", private_ke
         sock = socket.create_connection((host, port), timeout=TIMEOUT)
     except OSError as exc:
         raise RestoreSourceError(f"Cannot reach {host}:{port} ({exc.strerror or type(exc).__name__})") from None
-    transport = paramiko.Transport(sock)
+    transport = paramiko.Transport(sock, disabled_algorithms={"pubkeys": ["ssh-rsa"]})
     try:
         transport.banner_timeout = TIMEOUT
         try:
@@ -331,6 +331,24 @@ def list_source(source: dict, db) -> dict:
         return {"items": list_local(), "location": str(users_dir()), "host_key": None}
     if kind == "target":
         target = _target(db, source.get("target_id"))
+        if (target.kind or "sftp") == "gdrive":
+            prefix = (target.prefix or "").strip("/")
+            try:
+                rows = [
+                    _row(
+                        row["name"],
+                        row["key"],
+                        row["size"],
+                        row["modified"],
+                        username=row.get("username") or "",
+                        hostname=row.get("hostname") or "",
+                    )
+                    for row in backup_gdrive.list_all_archives(target)
+                ]
+            except (backup_gdrive.GoogleDriveError, ValueError) as exc:
+                raise RestoreSourceError(str(exc)) from None
+            loc = f"gdrive://{target.bucket}/{prefix}".rstrip("/")
+            return {"items": _newest_first(rows), "location": loc, "host_key": None}
         if (target.kind or "sftp") == "s3":
             prefix = (target.prefix or "").strip("/")
             try:
@@ -420,6 +438,11 @@ def push(source: dict, local_file: str, db) -> str:
     name = Path(local_file).name
     if source["kind"] == "target":
         target = _target(db, source.get("target_id"))
+        if (target.kind or "sftp") == "gdrive":
+            try:
+                return backup_gdrive.upload(target, local_file, remote_name=name)["remote_file"]
+            except (backup_gdrive.GoogleDriveError, ValueError) as exc:
+                raise RestoreSourceError(str(exc)) from None
         if (target.kind or "sftp") == "s3":
             try:
                 return backup_s3.upload(target, local_file, remote_name=name)["remote_file"]
@@ -502,7 +525,21 @@ def fetch(source: dict, key: str, size: int, db) -> tuple[str, bool]:
         return fetch(_ftp_target_source(target), key, size, db)
     if source["kind"] == "target":
         target = _target(db, source.get("target_id"))
-        if (target.kind or "sftp") == "s3":
+        if (target.kind or "sftp") == "gdrive":
+            file_id = key.split("/", 1)[0]
+            try:
+                backup_gdrive.validate_folder_id(file_id)
+            except ValueError as exc:
+                raise RestoreSourceError(str(exc)) from None
+
+            def pull(destination: str) -> None:
+                try:
+                    backup_gdrive.download(target, file_id, destination)
+                except (backup_gdrive.GoogleDriveError, ValueError) as exc:
+                    raise RestoreSourceError(str(exc)) from None
+
+            staged = backup.stage_remote_backup(pull, name)
+        elif (target.kind or "sftp") == "s3":
             def pull(destination: str) -> None:
                 backup_s3.download(target, key, destination)
             staged = backup.stage_remote_backup(pull, name)
@@ -551,6 +588,12 @@ def fetch_chain(source: dict, key: str, size: int, db) -> tuple[str, list[str], 
         return target_path, [], cleanup_paths
 
     parent_dir = posixpath.dirname(key)
+    gdrive_by_name: dict[str, str] | None = None
+    if source["kind"] == "target":
+        _tgt = _target(db, source.get("target_id"))
+        if (_tgt.kind or "sftp") == "gdrive":
+            gdrive_by_name = {row["name"]: row["key"] for row in backup_gdrive.list_all_archives(_tgt)}
+
     chain_paths: list[str] = []
     try:
         for entry in chain_entries[:-1]:
@@ -566,7 +609,12 @@ def fetch_chain(source: dict, key: str, size: int, db) -> tuple[str, list[str], 
             fetched_layer = ""
             last_err: Exception | None = None
             for cand_name in candidates:
-                cand_key = posixpath.join(parent_dir, cand_name) if parent_dir else cand_name
+                if gdrive_by_name is not None:
+                    cand_key = gdrive_by_name.get(cand_name, "")
+                    if not cand_key:
+                        continue
+                else:
+                    cand_key = posixpath.join(parent_dir, cand_name) if parent_dir else cand_name
                 if cand_key == key:
                     fetched_layer = target_path
                     break

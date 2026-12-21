@@ -1989,7 +1989,7 @@ export function BackupsPage({ request, isAdmin, isReseller, API }) {
                           <option value="">-- Chọn đích lưu trữ --</option>
                           {sftpTargets.map((tg) => (
                             <option key={tg.id} value={tg.id}>
-                              [{String(tg.kind || 'sftp').toUpperCase()}] {tg.name} — {tg.kind === 's3' ? `${tg.endpoint}/${tg.bucket}` : `${tg.host}:${tg.remote_path}`}
+                              [{String(tg.kind || 'sftp').toUpperCase()}] {tg.name} — {tg.kind === 's3' ? `${tg.endpoint}/${tg.bucket}` : tg.kind === 'gdrive' ? `Folder: ${tg.bucket}` : `${tg.host}:${tg.remote_path}`}
                             </option>
                           ))}
                         </select>
@@ -2342,7 +2342,7 @@ export function BackupsPage({ request, isAdmin, isReseller, API }) {
                   }}
                 >
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '10px' }}>
-                    <div style={{ display: 'flex', gap: '8px' }}>
+                    <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
                       <button
                         type="button"
                         className={sftpTargetForm.kind === 'sftp' ? '' : 'secondary-light'}
@@ -2356,6 +2356,13 @@ export function BackupsPage({ request, isAdmin, isReseller, API }) {
                         onClick={() => setSftpTargetForm((p) => ({ ...p, kind: 's3' }))}
                       >
                         <Cloud size={14} /> S3-Compatible Object Storage
+                      </button>
+                      <button
+                        type="button"
+                        className={sftpTargetForm.kind === 'gdrive' ? '' : 'secondary-light'}
+                        onClick={() => setSftpTargetForm((p) => ({ ...p, kind: 'gdrive', host: '', username: '', password: '', private_key: '' }))}
+                      >
+                        <Cloud size={14} /> {t('Google Drive')}
                       </button>
                       {['ftp', 'ftps'].map((ftpKind) => (
                         <button
@@ -2390,7 +2397,37 @@ export function BackupsPage({ request, isAdmin, isReseller, API }) {
                     )}
                   </div>
 
-                  {sftpTargetForm.kind !== 's3' ? (
+                  {sftpTargetForm.kind === 'gdrive' ? (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+                      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '12px' }}>
+                        <label style={{ margin: 0 }}>
+                          <span style={{ display: 'block', fontSize: '0.78rem', color: 'var(--text-muted)', marginBottom: '4px' }}>{t('Destination Name')}</span>
+                          <input value={sftpTargetForm.name} onChange={(e) => setSftpTargetForm((p) => ({ ...p, name: e.target.value }))} placeholder="Google Drive Backups" required />
+                        </label>
+                        <label style={{ margin: 0 }}>
+                          <span style={{ display: 'block', fontSize: '0.78rem', color: 'var(--text-muted)', marginBottom: '4px' }}>{t('Google Drive Folder ID')}</span>
+                          <input value={sftpTargetForm.bucket} onChange={(e) => setSftpTargetForm((p) => ({ ...p, bucket: e.target.value }))} placeholder="1AbCdEfGhIjKlMnOpQrStUvWxYz" required />
+                        </label>
+                        <label style={{ margin: 0 }}>
+                          <span style={{ display: 'block', fontSize: '0.78rem', color: 'var(--text-muted)', marginBottom: '4px' }}>{t('Subfolder Prefix (optional)')}</span>
+                          <input value={sftpTargetForm.prefix} onChange={(e) => setSftpTargetForm((p) => ({ ...p, prefix: e.target.value }))} placeholder={isManager ? `${serverHostname}` : 'backups'} />
+                        </label>
+                      </div>
+                      <label style={{ margin: 0 }}>
+                        <span style={{ display: 'block', fontSize: '0.78rem', color: 'var(--text-muted)', marginBottom: '4px' }}>{t('Google OAuth2 / Service Account Credentials JSON')}</span>
+                        <textarea
+                          rows={4}
+                          value={sftpTargetForm.secret_key}
+                          onChange={(e) => setSftpTargetForm((p) => ({ ...p, secret_key: e.target.value }))}
+                          placeholder='{"type":"oauth2","client_id":"...","client_secret":"...","refresh_token":"..."}'
+                          required
+                        />
+                      </label>
+                      <p className="hint" style={{ margin: 0 }}>
+                        {t('OAuth2 Refresh Token JSON works with personal My Drive and Shared Drives. Service Account JSON (drive.file scope) requires a Google Workspace Shared Drive where the service account is a Content Manager.')}
+                      </p>
+                    </div>
+                  ) : sftpTargetForm.kind !== 's3' ? (
                     <>
                       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '12px' }}>
                         <label style={{ margin: 0 }}>
@@ -2471,6 +2508,8 @@ export function BackupsPage({ request, isAdmin, isReseller, API }) {
                           <code style={{ color: 'var(--accent-primary)' }}>
                             {sftpTargetForm.kind === 's3'
                               ? `${sftpTargetForm.bucket || '<bucket>'}/${sftpTargetForm.prefix ? `${sftpTargetForm.prefix.replace(/^\/+|\/+$/g, '')}/` : ''}${serverHostname}/<user>/<file>.tar.gz`
+                              : sftpTargetForm.kind === 'gdrive'
+                              ? `gdrive://${sftpTargetForm.bucket || '<folder_id>'}/${sftpTargetForm.prefix ? `${sftpTargetForm.prefix.replace(/^\/+|\/+$/g, '')}/` : ''}${serverHostname}/<user>/<file>.tar.gz`
                               : `${(sftpTargetForm.remote_path || '/backups').replace(/\/+$/g, '')}/${serverHostname}/<user>/<file>.tar.gz`}
                           </code>
                         </>
@@ -2504,7 +2543,7 @@ export function BackupsPage({ request, isAdmin, isReseller, API }) {
                   </thead>
                   <tbody>
                     {sftpTargets.map((target) => {
-                      const basePrefix = target.kind === 's3'
+                      const basePrefix = target.kind === 's3' || target.kind === 'gdrive'
                         ? (target.prefix || '').replace(/^\/+|\/+$/g, '')
                         : (target.remote_path || '/').replace(/\/+$/g, '');
                       const structurePreview = isManager
@@ -2516,8 +2555,8 @@ export function BackupsPage({ request, isAdmin, isReseller, API }) {
                           <td>
                             <span style={{
                               padding: '2px 8px', borderRadius: '999px', fontSize: '0.74rem', fontWeight: 700,
-                              background: target.kind === 's3' ? 'rgba(59, 130, 246, 0.14)' : 'rgba(13, 148, 136, 0.14)',
-                              color: target.kind === 's3' ? '#3b82f6' : 'var(--accent-primary)',
+                              background: target.kind === 's3' ? 'rgba(59, 130, 246, 0.14)' : target.kind === 'gdrive' ? 'rgba(16, 185, 129, 0.14)' : 'rgba(13, 148, 136, 0.14)',
+                              color: target.kind === 's3' ? '#3b82f6' : target.kind === 'gdrive' ? '#10b981' : 'var(--accent-primary)',
                             }}>
                               {String(target.kind || 'sftp').toUpperCase()}
                             </span>
@@ -2525,12 +2564,16 @@ export function BackupsPage({ request, isAdmin, isReseller, API }) {
                           <td>
                             {target.kind === 's3'
                               ? <span><code>{target.endpoint}</code> · Bucket: <strong>{target.bucket}</strong></span>
+                              : target.kind === 'gdrive'
+                              ? <span>Google Drive · Folder: <code>{target.bucket}</code></span>
                               : <span><code>{target.username}@{target.host}:{target.port}</code></span>}
                           </td>
                           <td><code style={{ color: 'var(--accent-primary)' }}>{structurePreview}</code></td>
                           <td style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>
                             {target.kind === 's3'
                               ? (target.secure ? 'HTTPS (TLS)' : 'HTTP')
+                              : target.kind === 'gdrive'
+                              ? t('Google API (HTTPS / Pinned Host)')
                               : (target.host_key_fingerprint ? `Pinned: ${target.host_key_fingerprint.slice(0, 22)}...` : 'Ghim SSH Key ở lần kết nối đầu')}
                           </td>
                           <td style={{ textAlign: 'right' }}>

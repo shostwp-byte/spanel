@@ -288,13 +288,20 @@ def _download_via_sftp(
                     if any(e.filename.lower().endswith(s) for s in da_import.ARCHIVE_SUFFIXES)
                 ]
                 if account_hint:
-                    hint_lower = account_hint.lower()
+                    import fnmatch as _fnmatch
+
+                    hint_clean = account_hint.strip()
+                    anchored_pats = ssh_migrate._anchored_archive_patterns("", hint_clean)
                     matched = [
                         e for e in archives
-                        if hint_lower in e.filename.lower()
+                        if any(_fnmatch.fnmatch(e.filename.lower(), pat.lower()) for pat in anchored_pats)
+                        or e.filename.lower().startswith(f"{hint_clean.lower()}.")
                     ]
-                    if matched:
-                        archives = matched
+                    if not matched:
+                        raise FileNotFoundError(
+                            f"Không tìm thấy file backup khớp chính xác tài khoản '{account_hint}' trong '{target_remote}'"
+                        )
+                    archives = matched
                 if not archives:
                     raise FileNotFoundError(
                         f"Không tìm thấy file backup nén nào trong thư mục SFTP '{target_remote}'"
