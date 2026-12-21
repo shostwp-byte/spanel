@@ -680,9 +680,10 @@ jobs:
           test "$(sudo stat -c '%U:%G:%a' /etc/spanel)" = "root:spanel:750"
           helper redis-socket-enable citestuser 64
           test -f /etc/spanel-redis/citestuser.conf
-          test ! -e /home/citestuser/.redis/redis.conf
+          sudo test ! -e /home/citestuser/.redis/redis.conf
           test "$(sudo stat -c '%U:%G:%a' /etc/spanel-redis/citestuser.conf)" = "root:citestuser:640"
-          test -S /home/citestuser/.redis/redis.sock
+          sudo systemctl is-active --quiet spanel-redis@citestuser.service
+          sudo test -S /home/citestuser/.redis/redis.sock
           test "$(sudo -u citestuser redis-cli -s /home/citestuser/.redis/redis.sock PING)" = "PONG"
           helper redis-socket-disable citestuser
           test ! -e /etc/spanel-redis/citestuser.conf
