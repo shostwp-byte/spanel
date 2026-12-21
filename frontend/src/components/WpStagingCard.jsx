@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { ExternalLink, GitBranch, RefreshCw, ShieldAlert, Trash2, UploadCloud } from 'lucide-react';
+import { Copy, ExternalLink, GitBranch, RefreshCw, ShieldAlert, Trash2, UploadCloud, Zap } from 'lucide-react';
 import { t } from '../i18n.js';
 import { confirmDialog } from './ui/ConfirmDialog.jsx';
 import { SectionCard } from './ui/SectionCard.jsx';
@@ -345,6 +345,135 @@ export function PhpSecurityCard({ site, request, setNotice, initialSecurity = nu
             </button>
           </div>
         )}
+      </div>
+    </SectionCard>
+  );
+}
+
+export function WpRedisCacheCard({ site, request, setNotice, initialStatus = null }) {
+  const [status, setStatus] = useState(initialStatus);
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    setStatus(initialStatus);
+    if (!site?.id || !request || initialStatus !== null) return undefined;
+    let cancelled = false;
+    request(`/wordpress-manager/${site.id}/redis-object-cache`, { silent: true })
+      .then(data => {
+        if (!cancelled && data) setStatus(data);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [site?.id, initialStatus]);
+
+  if (!site || site.app_type !== 'wordpress') return null;
+
+  async function handleToggle(enable) {
+    if (!request) return;
+    setBusy(true);
+    try {
+      const res = await request(`/wordpress-manager/${site.id}/redis-object-cache`, {
+        method: 'POST',
+        body: JSON.stringify({ enabled: enable, use_unix_socket: true }),
+      });
+      if (res) {
+        setStatus(prev => ({
+          ...(prev || {}),
+          enabled: Boolean(res.enabled),
+          mode: res.mode || (enable ? 'unix_socket' : 'disabled'),
+          socket_path: res.socket_path || prev?.socket_path || '',
+          prefix: res.prefix || prev?.prefix || `${site.domain}:`,
+          user_socket_active: enable ? true : prev?.user_socket_active,
+        }));
+        setNotice?.(
+          enable
+            ? t('WordPress Redis Object Cache enabled via isolated Unix socket.')
+            : t('WordPress Redis Object Cache disabled.'),
+        );
+      }
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function copySocketPath() {
+    if (!status?.socket_path || typeof navigator === 'undefined' || !navigator.clipboard) return;
+    navigator.clipboard.writeText(status.socket_path)
+      .then(() => setNotice?.(t('Copied socket path to clipboard.')))
+      .catch(() => {});
+  }
+
+  const isEnabled = Boolean(status?.enabled);
+  const badgeText = isEnabled
+    ? (status?.mode === 'acl' ? t('Active (ACL)') : t('Active (Unix Socket)'))
+    : (status?.redis_installed === false ? t('Not installed') : t('Disabled'));
+
+  return (
+    <SectionCard
+      title={t('WordPress Redis Object Cache')}
+      actions={
+        <StatusBadge tone={isEnabled ? 'success' : 'neutral'} dot>
+          {badgeText}
+        </StatusBadge>
+      }
+    >
+      <div className="sp-ui-stack-sm">
+        <p className="hint" style={{ margin: 0 }}>
+          {t('System Redis (127.0.0.1:6379) requires authentication to isolate tenants. Enable 1-Click Redis Object Cache to run a private per-user Unix socket and automatically configure wp-config.php.')}
+        </p>
+
+        {status?.socket_path && (
+          <div className="sp-ui-kv-row">
+            <span className="sp-ui-muted">{t('Unix Socket Path')}</span>
+            <span className="sp-ui-inline-row" style={{ gap: '6px' }}>
+              <code>{status.socket_path}</code>
+              <button
+                type="button"
+                className="mini secondary-light icon-only"
+                onClick={copySocketPath}
+                title={t('Copy socket path')}
+              >
+                <Copy size={12} />
+              </button>
+            </span>
+          </div>
+        )}
+
+        {status?.prefix && (
+          <div className="sp-ui-kv-row">
+            <span className="sp-ui-muted">{t('Key Prefix')}</span>
+            <code>{status.prefix}</code>
+          </div>
+        )}
+
+        <div className="sp-ui-inline-row" style={{ gap: '8px', flexWrap: 'wrap', paddingTop: '4px' }}>
+          {isEnabled ? (
+            <button
+              type="button"
+              className="secondary-light"
+              disabled={busy}
+              onClick={() => handleToggle(false)}
+            >
+              <Trash2 size={14} />
+              <span>{busy ? t('Disabling...') : t('Disable Redis Object Cache')}</span>
+            </button>
+          ) : (
+            <button
+              type="button"
+              disabled={busy || status?.redis_installed === false}
+              onClick={() => handleToggle(true)}
+            >
+              <Zap size={14} />
+              <span>{busy ? t('Enabling...') : t('Enable Redis Object Cache (1-Click)')}</span>
+            </button>
+          )}
+        </div>
+
+        <small className="sp-ui-muted">
+          {t('For LiteSpeed Cache or W3 Total Cache, set Redis Host to the Unix socket path above and Port to 0 (leave password blank).')}
+        </small>
       </div>
     </SectionCard>
   );

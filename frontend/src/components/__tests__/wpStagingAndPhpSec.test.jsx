@@ -2,7 +2,7 @@ import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 
-import { PhpSecurityCard, WpStagingCard } from '../WpStagingCard.jsx';
+import { PhpSecurityCard, WpRedisCacheCard, WpStagingCard } from '../WpStagingCard.jsx';
 
 describe('PR-20: WordPress Staging & PHP-FPM Security Cards', () => {
   const wpSite = { id: 7, domain: 'blog.example.com', app_type: 'wordpress', php_version: '8.4' };
@@ -46,5 +46,24 @@ describe('PR-20: WordPress Staging & PHP-FPM Security Cards', () => {
     expect(html).toContain('exec');
     expect(html).toContain('proc_open');
     expect(html).toContain('Save PHP Security');
+  });
+
+  it('renders WordPress 1-Click Redis Object Cache card with isolated Unix socket', () => {
+    const html = renderToStaticMarkup(
+      <WpRedisCacheCard
+        site={wpSite}
+        initialStatus={{
+          enabled: true,
+          mode: 'unix_socket',
+          socket_path: '/home/alice/.redis/redis.sock',
+          prefix: 'blog.example.com:',
+          redis_installed: true,
+        }}
+      />,
+    );
+    expect(html).toContain('WordPress Redis Object Cache');
+    expect(html).toContain('Active (Unix Socket)');
+    expect(html).toContain('/home/alice/.redis/redis.sock');
+    expect(html).toContain('Disable Redis Object Cache');
   });
 });
