@@ -8,10 +8,12 @@ paramiko.AutoAddPolicy() (closes Round 25 P3 #14).
 from __future__ import annotations
 
 import base64
+import datetime as _dt
 import hashlib
 import hmac
 import re
 import shlex
+import shutil
 import socket
 import stat as _stat
 from pathlib import Path
@@ -20,8 +22,11 @@ from typing import Any, Callable, Optional
 import paramiko
 
 SUPPORTED_PANELS = ("directadmin", "cpanel", "fastpanel", "bpanel", "spanel")
+SUPPORTED_PULL_PANELS = ("cpanel", "directadmin", "spanel")
 _SAFE_ACCOUNT_RE = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$")
 _SAFE_HOST_RE = re.compile(r"^[A-Za-z0-9._:-]{1,255}$")
+_SSH_DISABLED_ALGORITHMS = {"pubkeys": ["ssh-rsa"]}
+_MIN_FREE_DISK_MARGIN = 512 * 1024 * 1024  # 512 MB safety buffer
 
 
 class SshMigrationError(RuntimeError):
@@ -81,7 +86,7 @@ def probe_ssh_host_key(host: str, port: int = 22, timeout: int = 10) -> dict[str
     """Perform an unauthenticated SSH transport handshake to inspect the remote host key."""
     clean_host, clean_port = _validate_host_port(host, port)
     sock = socket.create_connection((clean_host, clean_port), timeout=timeout)
-    transport = paramiko.Transport(sock)
+    transport = paramiko.Transport(sock, disabled_algorithms=_SSH_DISABLED_ALGORITHMS)
     try:
         transport.start_client(timeout=timeout)
         key = transport.get_remote_server_key()
@@ -141,6 +146,7 @@ def connect_pinned_ssh(
             timeout=timeout,
             allow_agent=False,
             look_for_keys=False,
+            disabled_algorithms=_SSH_DISABLED_ALGORITHMS,
         )
     except SshHostKeyMismatch:
         ssh.close()
@@ -249,6 +255,82 @@ def discover_remote_accounts(ssh: paramiko.SSHClient, panel_type: Optional[str] 
     return {"panel_type": detected, "accounts": accounts, "count": len(accounts)}
 
 
+def _anchored_archive_patterns(panel_type: str, account: str) -> list[str]:
+    """Return anchored glob patterns matching only exact account archives (Y12)."""
+    panel = (panel_type or "").strip().lower()
+    if panel == "cpanel":
+        return [
+            f"cpmove-{account}.tar.gz",
+            f"cpmove-{account}.tar",
+            f"cpmove-{account}.tgz",
+            f"backup-*_{account}.tar.gz",
+            f"backup-*_{account}.tgz",
+            f"backup-*-{account}.tar.gz",
+        ]
+    if panel == "directadmin":
+        return [
+            f"user.*.{account}.tar.zst",
+            f"user.*.{account}.tar.gz",
+            f"user.*.{account}.tgz",
+            f"reseller.*.{account}.tar.zst",
+            f"reseller.*.{account}.tar.gz",
+            f"admin.*.{account}.tar.zst",
+            f"admin.*.{account}.tar.gz",
+        ]
+    if panel == "spanel":
+        return [
+            f"user-{account}-*.tar.gz",
+            f"user-{account}.tar.gz",
+        ]
+    return [
+        f"cpmove-{account}.tar.gz",
+        f"user.*.{account}.tar.zst",
+        f"user.*.{account}.tar.gz",
+        f"backup-*_{account}.tar.gz",
+        f"user-{account}-*.tar.gz",
+    ]
+
+
+def _find_anchored_remote_archive(
+    ssh: paramiko.SSHClient,
+    remote_dir: str,
+    panel_type: str,
+    account: str,
+) -> str:
+    """Locate the newest native backup archive in remote_dir matching exact anchored patterns (Y12)."""
+    q_dir = shlex.quote(remote_dir.strip().rstrip("/") or "/")
+    patterns = _anchored_archive_patterns(panel_type, account)
+    # Build safe find expression using quoted -name patterns (no unanchored *{acct}*)
+    name_clauses = " -o ".join(f"-name {shlex.quote(pat)}" for pat in patterns)
+    cmd = (
+        f"find {q_dir} -maxdepth 1 -type f \\( {name_clauses} \\) "
+        "-printf '%T@\\t%p\\n' 2>/dev/null | sort -rn | head -n 1 | cut -f2-"
+    )
+    rc, out, _ = _exec_remote(ssh, cmd, timeout=20)
+    if rc == 0 and out.strip():
+        return out.strip().splitlines()[0].strip()
+    return ""
+
+
+def _unique_destination_path(dest_dir: Path, filename: str) -> Path:
+    """Return a non-colliding path in dest_dir without overwriting existing archives (Y13)."""
+    candidate = dest_dir / filename
+    if not candidate.exists():
+        return candidate
+    stamp = _dt.datetime.now(_dt.timezone.utc).strftime("%Y%m%d%H%M%S")
+    for suffix in (".tar.gz", ".tar.zst", ".tgz", ".tar"):
+        if filename.endswith(suffix):
+            stem = filename[: -len(suffix)]
+            alt = dest_dir / f"{stem}-{stamp}{suffix}"
+            if not alt.exists():
+                return alt
+            counter = 1
+            while (dest_dir / f"{stem}-{stamp}-{counter}{suffix}").exists():
+                counter += 1
+            return dest_dir / f"{stem}-{stamp}-{counter}{suffix}"
+    return dest_dir / f"{filename}-{stamp}"
+
+
 def pull_remote_account_archive(
     ssh: paramiko.SSHClient,
     *,
@@ -258,56 +340,68 @@ def pull_remote_account_archive(
     remote_backup_dir: str = "",
     progress_cb: Optional[Callable[[int, str], None]] = None,
 ) -> dict[str, Any]:
-    """Locate or package a remote account archive and download it via SFTP with SHA-256 verification."""
+    """Locate or package a remote account archive and download it via SFTP with SHA-256 verification.
+
+    X11: Only creates native importable archives (cPanel pkgacct) or pulls verified native backups
+    (DirectAdmin/SPanel/cPanel from remote_backup_dir). Refuses raw /home tarballs for unsupported
+    panels (fastpanel/bpanel/unknown) instead of producing unimportable archives.
+    Y12: Uses anchored filename patterns so e.g. 'ann' never matches 'joann'.
+    Y13: Uses mktemp -d on the remote server, checks local disk space, and avoids overwriting
+    existing local archives.
+    """
     clean_account = (account or "").strip()
     if not _SAFE_ACCOUNT_RE.fullmatch(clean_account):
         raise ValueError(f"Invalid account username: {clean_account}")
+    clean_panel = (panel_type or "").strip().lower()
     q_acc = shlex.quote(clean_account)
     dest_dir.mkdir(parents=True, exist_ok=True)
 
     if progress_cb:
-        progress_cb(15, f"Preparing archive for {clean_account} ({panel_type}) on remote host...")
+        progress_cb(15, f"Preparing archive for {clean_account} ({clean_panel or 'unknown'}) on remote host...")
 
     remote_archive = ""
-    cleanup_remote = False
+    remote_tmp_dir = ""
     if remote_backup_dir:
-        q_dir = shlex.quote(remote_backup_dir.strip())
-        rc, out, _ = _exec_remote(
-            ssh,
-            f"ls -1t {q_dir}/*{q_acc}*.tar* {q_dir}/*{q_acc}*.tgz 2>/dev/null | head -n 1",
-            timeout=20,
-        )
-        if rc == 0 and out.strip():
-            remote_archive = out.strip().splitlines()[0].strip()
+        remote_archive = _find_anchored_remote_archive(ssh, remote_backup_dir, clean_panel, clean_account)
 
     if not remote_archive:
-        staging_remote = f"/tmp/spanel-migrate-{clean_account}.tar.gz"
-        q_stage = shlex.quote(staging_remote)
-        if panel_type == "cpanel":
-            rc, _, err = _exec_remote(ssh, f"/scripts/pkgacct {q_acc} /tmp >/dev/null 2>&1 && ls -1t /tmp/cpmove-{q_acc}.tar.gz | head -n 1", timeout=600)
-            if rc == 0:
-                remote_archive = f"/tmp/cpmove-{clean_account}.tar.gz"
-                cleanup_remote = True
-            else:
-                raise SshMigrationError(f"cPanel pkgacct failed for {clean_account}: {err.strip()[-250:]}")
-        elif panel_type == "fastpanel":
-            src_cmd = (
-                f"if [ -d /var/www/{q_acc} ]; then tar -czf {q_stage} -C /var/www {q_acc}; "
-                f"elif [ -d /home/{q_acc} ]; then tar -czf {q_stage} -C /home {q_acc}; "
-                "else exit 1; fi"
+        if clean_panel == "cpanel":
+            rc_mk, out_mk, err_mk = _exec_remote(ssh, "mktemp -d /tmp/spanel-migrate.XXXXXX", timeout=15)
+            remote_tmp_dir = out_mk.strip().splitlines()[-1].strip() if rc_mk == 0 and out_mk.strip() else ""
+            if not remote_tmp_dir or not remote_tmp_dir.startswith("/tmp/spanel-migrate."):
+                raise SshMigrationError(f"Failed to allocate secure temp dir on remote host: {err_mk.strip()[-200:]}")
+            q_tmp = shlex.quote(remote_tmp_dir)
+            rc, out, err = _exec_remote(
+                ssh,
+                f"/scripts/pkgacct {q_acc} {q_tmp} >/dev/null 2>&1 && ls -1t {q_tmp}/cpmove-{q_acc}.tar* 2>/dev/null | head -n 1",
+                timeout=600,
             )
-            rc, _, err = _exec_remote(ssh, src_cmd, timeout=600)
-            if rc != 0:
-                raise SshMigrationError(f"FastPanel archive creation failed for {clean_account}: {err.strip()[-250:]}")
-            remote_archive = staging_remote
-            cleanup_remote = True
+            if rc == 0 and out.strip():
+                remote_archive = out.strip().splitlines()[0].strip()
+            else:
+                _exec_remote(ssh, f"rm -rf {q_tmp}", timeout=15)
+                raise SshMigrationError(f"cPanel pkgacct failed for {clean_account}: {err.strip()[-250:]}")
+        elif clean_panel == "directadmin":
+            remote_archive = _find_anchored_remote_archive(ssh, "/home/admin/admin_backups", "directadmin", clean_account)
+            if not remote_archive:
+                raise SshMigrationError(
+                    f"No DirectAdmin backup archive found for '{clean_account}' in /home/admin/admin_backups. "
+                    "Trigger a DirectAdmin backup first or specify remote_backup_dir."
+                )
+        elif clean_panel == "spanel":
+            remote_archive = _find_anchored_remote_archive(
+                ssh, f"/var/backups/spanel/users/{clean_account}", "spanel", clean_account
+            )
+            if not remote_archive:
+                raise SshMigrationError(
+                    f"No SPanel backup archive found for '{clean_account}' under /var/backups/spanel/users/{clean_account}."
+                )
         else:
-            src_cmd = f"tar -czf {q_stage} -C /home {q_acc}"
-            rc, _, err = _exec_remote(ssh, src_cmd, timeout=600)
-            if rc != 0:
-                raise SshMigrationError(f"Remote archive creation failed for {clean_account}: {err.strip()[-250:]}")
-            remote_archive = staging_remote
-            cleanup_remote = True
+            raise ValueError(
+                f"Direct SSH pull packaging is not supported for panel '{clean_panel or 'unknown'}'. "
+                "Supported panels: cPanel (live pkgacct or remote_backup_dir), DirectAdmin (native backup dir), "
+                "and SPanel. For other panels, export a cPanel/DirectAdmin/Plesk backup archive first."
+            )
 
     if progress_cb:
         progress_cb(55, f"Downloading {Path(remote_archive).name} via SFTP...")
@@ -315,18 +409,34 @@ def pull_remote_account_archive(
     local_name = re.sub(r"[^A-Za-z0-9._-]", "_", Path(remote_archive).name)
     if not local_name.endswith((".tar.gz", ".tgz", ".tar.zst", ".tar")):
         local_name = f"{clean_account}.tar.gz"
-    local_path = dest_dir / local_name
+    local_path = _unique_destination_path(dest_dir, local_name)
+    local_name = local_path.name
 
     sftp = ssh.open_sftp()
     try:
         st = sftp.stat(remote_archive)
         if not _stat.S_ISREG(st.st_mode or 0):
             raise SshMigrationError(f"Remote path is not a regular file: {remote_archive}")
-        sftp.get(remote_archive, str(local_path))
+        remote_size = int(getattr(st, "st_size", 0) or 0)
+        if remote_size > 0:
+            free_bytes = shutil.disk_usage(dest_dir).free
+            if free_bytes < remote_size + _MIN_FREE_DISK_MARGIN:
+                raise SshMigrationError(
+                    f"Insufficient local disk space for {local_name}: need "
+                    f"{round((remote_size + _MIN_FREE_DISK_MARGIN) / 1048576, 1)} MB, "
+                    f"available {round(free_bytes / 1048576, 1)} MB."
+                )
+        tmp_local = local_path.with_name(f".{local_path.name}.part")
+        try:
+            sftp.get(remote_archive, str(tmp_local))
+            tmp_local.replace(local_path)
+        except Exception:
+            tmp_local.unlink(missing_ok=True)
+            raise
     finally:
         sftp.close()
-        if cleanup_remote:
-            _exec_remote(ssh, f"rm -f {shlex.quote(remote_archive)}", timeout=15)
+        if remote_tmp_dir:
+            _exec_remote(ssh, f"rm -rf {shlex.quote(remote_tmp_dir)}", timeout=15)
 
     h = hashlib.sha256()
     with local_path.open("rb") as fh:
@@ -338,7 +448,7 @@ def pull_remote_account_archive(
         progress_cb(100, f"Downloaded {local_name} ({round(size_bytes / 1048576, 1)} MB)")
     return {
         "account": clean_account,
-        "panel_type": panel_type,
+        "panel_type": clean_panel,
         "local_file": str(local_path),
         "filename": local_name,
         "size_bytes": size_bytes,

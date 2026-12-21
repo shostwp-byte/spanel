@@ -90,6 +90,10 @@ export function Migration({ request, setError, setNotice, loading }) {
   const [selectedRemoteAccounts, setSelectedRemoteAccounts] = useState([]);
   const [fetchingRemote, setFetchingRemote] = useState(false);
   const [triggeringBackup, setTriggeringBackup] = useState(false);
+  const [probingSsh, setProbingSsh] = useState(false);
+  const [probedHostKey, setProbedHostKey] = useState(null);
+  const [sshDiscovering, setSshDiscovering] = useState(false);
+  const [sshPulling, setSshPulling] = useState(false);
 
   // Main migration form
   const [migrateForm, setMigrateForm] = useState({
@@ -101,6 +105,7 @@ export function Migration({ request, setError, setNotice, loading }) {
     ftp_user: 'root',
     ftp_pass: '',
     ftp_path: '/backup',
+    ssh_host_key_fingerprint: '',
     import_websites: true,
     import_databases: true,
     import_emails: true,
@@ -297,6 +302,99 @@ export function Migration({ request, setError, setNotice, loading }) {
     );
   }
 
+  async function handleProbeSshHostKey() {
+    if (!migrateForm.ftp_host.trim()) {
+      return setError(t('Please enter the SSH/SFTP host first.'));
+    }
+    setProbingSsh(true);
+    setError('');
+    try {
+      const data = await request('/migration/ssh/probe', {
+        method: 'POST',
+        body: JSON.stringify({
+          host: migrateForm.ftp_host.trim(),
+          port: Number(migrateForm.ftp_port || 22),
+        }),
+      });
+      if (data?.host_key_fingerprint) {
+        setProbedHostKey(data);
+        setMigrateForm((prev) => ({ ...prev, ssh_host_key_fingerprint: data.host_key_fingerprint }));
+        setNotice(t('SSH host key verified: {fp}', { fp: data.host_key_fingerprint }));
+      }
+    } finally {
+      setProbingSsh(false);
+    }
+  }
+
+  async function handleDiscoverSshAccounts() {
+    if (!migrateForm.ftp_host.trim()) {
+      return setError(t('Please enter the SSH/SFTP host first.'));
+    }
+    if (!migrateForm.ssh_host_key_fingerprint.trim()) {
+      return setError(t('Probe and pin the SSH host key fingerprint before connecting.'));
+    }
+    setSshDiscovering(true);
+    setError('');
+    try {
+      const data = await request('/migration/ssh/discover', {
+        method: 'POST',
+        body: JSON.stringify({
+          host: migrateForm.ftp_host.trim(),
+          port: Number(migrateForm.ftp_port || 22),
+          username: migrateForm.ftp_user.trim() || 'root',
+          password: migrateForm.ftp_pass || undefined,
+          host_key_fingerprint: migrateForm.ssh_host_key_fingerprint.trim(),
+          panel_type: migrateForm.panel_type,
+        }),
+      });
+      if (data?.accounts) {
+        const mapped = data.accounts.map((a) => ({
+          username: a.username,
+          domain: Array.isArray(a.domains) ? a.domains.join(', ') : (a.domain || ''),
+          package: a.panel_type || data.panel_type || '',
+          disk_used: a.estimated_mb != null ? `${a.estimated_mb} MB` : '—',
+          suspended: false,
+        }));
+        setRemoteAccounts(mapped);
+        setSelectedRemoteAccounts(mapped.map((a) => a.username));
+        setNotice(t('Discovered {count} remote account(s) via pinned SSH.', { count: mapped.length }));
+      }
+    } finally {
+      setSshDiscovering(false);
+    }
+  }
+
+  async function handlePullSshAccounts() {
+    if (!migrateForm.ssh_host_key_fingerprint.trim()) {
+      return setError(t('Probe and pin the SSH host key fingerprint before connecting.'));
+    }
+    if (!selectedRemoteAccounts.length) {
+      return setError(t('Select at least one remote account to pull.'));
+    }
+    setSshPulling(true);
+    setError('');
+    try {
+      const data = await request('/migration/ssh/pull', {
+        method: 'POST',
+        body: JSON.stringify({
+          host: migrateForm.ftp_host.trim(),
+          port: Number(migrateForm.ftp_port || 22),
+          username: migrateForm.ftp_user.trim() || 'root',
+          password: migrateForm.ftp_pass || undefined,
+          host_key_fingerprint: migrateForm.ssh_host_key_fingerprint.trim(),
+          panel_type: migrateForm.panel_type,
+          accounts: selectedRemoteAccounts,
+          remote_backup_dir: migrateForm.ftp_path || '',
+        }),
+      });
+      if (data?.job_id) {
+        setNotice(t('Direct SSH pull queued ({count} account(s)). Track progress in Job Queue.', { count: selectedRemoteAccounts.length }));
+      }
+    } finally {
+      setSshPulling(false);
+    }
+  }
+
   async function startUserMigration() {
     if (migrateForm.method === 'local' && !selectedArchives.length) {
       return setError('Vui lòng chọn ít nhất 1 file backup trong danh sách (hoặc tải file lên).');
@@ -306,6 +404,9 @@ export function Migration({ request, setError, setNotice, loading }) {
     }
     if ((migrateForm.method === 'ftp' || migrateForm.method === 'sftp') && !migrateForm.ftp_host.trim()) {
       return setError('Vui lòng nhập địa chỉ Host / IP của máy chủ cũ.');
+    }
+    if (migrateForm.method === 'sftp' && !migrateForm.ssh_host_key_fingerprint.trim()) {
+      return setError(t('Probe and pin the SSH host key fingerprint before connecting.'));
     }
 
     const payload = {
@@ -1207,7 +1308,10 @@ export function Migration({ request, setError, setNotice, loading }) {
                     <input
                       type="text"
                       value={migrateForm.ftp_host}
-                      onChange={(e) => setMigrateForm((p) => ({ ...p, ftp_host: e.target.value }))}
+                      onChange={(e) => {
+                        setProbedHostKey(null);
+                        setMigrateForm((p) => ({ ...p, ftp_host: e.target.value, ssh_host_key_fingerprint: '' }));
+                      }}
                       placeholder="103.x.x.x"
                       style={{ margin: 0, height: 38, width: '100%' }}
                     />
@@ -1219,9 +1323,14 @@ export function Migration({ request, setError, setNotice, loading }) {
                     <input
                       type="number"
                       value={migrateForm.ftp_port}
-                      onChange={(e) =>
-                        setMigrateForm((p) => ({ ...p, ftp_port: parseInt(e.target.value || '22', 10) }))
-                      }
+                      onChange={(e) => {
+                        setProbedHostKey(null);
+                        setMigrateForm((p) => ({
+                          ...p,
+                          ftp_port: parseInt(e.target.value || '22', 10),
+                          ssh_host_key_fingerprint: '',
+                        }));
+                      }}
                       style={{ margin: 0, height: 38, width: '100%' }}
                     />
                   </div>
@@ -1267,6 +1376,57 @@ export function Migration({ request, setError, setNotice, loading }) {
                         {showFtpPass ? <EyeOff size={15} /> : <Eye size={15} />}
                       </button>
                     </div>
+                  </div>
+                  <div style={{ gridColumn: '1 / -1' }}>
+                    <label style={{ fontSize: 12.5, fontWeight: 600, display: 'block', marginBottom: 5, color: 'var(--text)' }}>
+                      {t('Pinned SSH Host Key Fingerprint (SHA-256)')}
+                    </label>
+                    <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+                      <input
+                        type="text"
+                        value={migrateForm.ssh_host_key_fingerprint}
+                        onChange={(e) => setMigrateForm((p) => ({ ...p, ssh_host_key_fingerprint: e.target.value }))}
+                        placeholder="SHA256:..."
+                        style={{ margin: 0, height: 38, flex: '1 1 280px', fontFamily: 'monospace' }}
+                      />
+                      <button
+                        type="button"
+                        className="secondary-light"
+                        onClick={handleProbeSshHostKey}
+                        disabled={probingSsh || !migrateForm.ftp_host.trim()}
+                        style={{ height: 38 }}
+                      >
+                        <ShieldCheck size={14} /> {probingSsh ? t('Probing...') : t('Probe Host Key')}
+                      </button>
+                      <button
+                        type="button"
+                        className="secondary-light"
+                        onClick={handleDiscoverSshAccounts}
+                        disabled={sshDiscovering || !migrateForm.ftp_host.trim() || !migrateForm.ssh_host_key_fingerprint.trim()}
+                        style={{ height: 38 }}
+                      >
+                        <Search size={14} /> {sshDiscovering ? t('Discovering...') : t('Discover via SSH')}
+                      </button>
+                      {selectedRemoteAccounts.length > 0 && (
+                        <button
+                          type="button"
+                          className="secondary-light"
+                          onClick={handlePullSshAccounts}
+                          disabled={sshPulling || !migrateForm.ssh_host_key_fingerprint.trim()}
+                          style={{ height: 38 }}
+                        >
+                          <Download size={14} /> {sshPulling ? t('Pulling...') : t('Pull Selected via SSH')}
+                        </button>
+                      )}
+                    </div>
+                    {probedHostKey && (
+                      <div style={{ marginTop: 6, fontSize: 12, color: 'var(--accent-primary)' }}>
+                        {t('Verified host key ({type}): {fp}', {
+                          type: probedHostKey.host_key_type || 'ssh',
+                          fp: probedHostKey.host_key_fingerprint,
+                        })}
+                      </div>
+                    )}
                   </div>
                   <div style={{ gridColumn: '1 / -1' }}>
                     <label style={{ fontSize: 12.5, fontWeight: 600, display: 'block', marginBottom: 5, color: 'var(--text)' }}>

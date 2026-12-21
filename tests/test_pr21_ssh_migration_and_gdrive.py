@@ -141,7 +141,24 @@ def test_google_drive_backup_target_schema_and_remote_lifecycle(tmp_path, monkey
             return 204, {}, b""
         raise AssertionError(f"Unexpected HTTP call: {method} {url}")
 
+    import io
+
+    class _FakeStreamResp(io.BytesIO):
+        status = 200
+        headers = {}
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
     monkeypatch.setattr(backup_gdrive, "_http_request", _fake_http)
+    monkeypatch.setattr(
+        backup_gdrive,
+        "_open_google_url",
+        lambda url, **kw: _FakeStreamResp(b"HELLO") if "alt=media" in url else (_ for _ in ()).throw(AssertionError(url)),
+    )
 
     chk = backup_remote.check(target)
     assert chk["ok"] is True
