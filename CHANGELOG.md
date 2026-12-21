@@ -4,6 +4,14 @@ Mọi thay đổi, bản vá bảo mật, tối ưu hiệu năng và tính năng
 
 ---
 
+## [v1.5.4] — 2026-12-21
+
+Bản vá nóng sửa lỗi `Error: 'redis' is not a registered wp command` khi bật/tắt **WordPress Redis Object Cache (1-Click)** ([PR #99](https://github.com/shostwp-byte/spanel/pull/99)):
+
+- **Hỗ trợ lệnh WP-CLI do plugin đăng ký (`wordpress_live.py`, `wordpress_manager.py`):** Thêm tham số `skip_plugins=True` cho `run_wp_cli()` và truyền `skip_plugins=False` khi chạy `wp redis enable` / `wp redis disable` để plugin `redis-cache` được nạp và đăng ký subcommand `wp redis`, trong khi vẫn giữ nguyên `--skip-plugins --skip-themes` mặc định cho mọi lệnh WP-CLI thông thường.
+
+---
+
 ## [v1.5.3] — 2026-12-21
 
 Bản vá nóng sửa lỗi `mkdir: cannot create directory '/home/<user>/.redis': Permission denied` khi bật **Per-User Redis Unix Socket** trên máy chủ thực tế ([PR #97](https://github.com/shostwp-byte/spanel/pull/97)):
