@@ -1720,6 +1720,39 @@ def execute_live_clone_or_sync(
     }
 
 
+def drop_staging_database(
+    db: Session,
+    *,
+    owner_id: int,
+    staging_db_name: str,
+    live_db_name: str = "",
+    fallback_db_user: str = "",
+) -> bool:
+    """Safely drop a dedicated staging database and its DatabaseAccount (never touching live_db_name)."""
+    stg_name = (staging_db_name or "").strip()
+    live_name = (live_db_name or "").strip()
+    if not stg_name or (live_name and stg_name == live_name):
+        return False
+    stg_db_acc = (
+        db.query(DatabaseAccount)
+        .filter(
+            DatabaseAccount.db_name == stg_name,
+            DatabaseAccount.owner_id == owner_id,
+        )
+        .first()
+    )
+    if stg_db_acc is None:
+        return False
+    drop_user = stg_db_acc.db_user or fallback_db_user
+    try:
+        mariadb.drop_database(stg_db_acc.db_name, drop_user)
+    except Exception as exc:
+        logger.warning("Failed to drop staging database %s: %s", stg_db_acc.db_name, exc)
+    db.delete(stg_db_acc)
+    db.commit()
+    return True
+
+
 def apply_wp_password_protection(
     linux_user: str,
     site_root: Path,

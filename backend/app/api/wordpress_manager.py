@@ -3738,26 +3738,14 @@ def delete_wordpress_staging(
     elif target_site_id != site.id:
         state.get("instances", {}).pop(str(target_site_id), None)
 
-    # X5: Drop dedicated staging database & DatabaseAccount (never drop live DB).
-    stg_db_name = str(staging.get("db_name") or "").strip()
-    stg_db_user = str(staging.get("db_user") or "").strip()
-    if stg_db_name and stg_db_name != live_db_name:
-        stg_db_acc = (
-            db.query(DatabaseAccount)
-            .filter(
-                DatabaseAccount.db_name == stg_db_name,
-                DatabaseAccount.owner_id == site.owner_id,
-            )
-            .first()
-        )
-        if stg_db_acc is not None:
-            drop_user = stg_db_acc.db_user or stg_db_user
-            try:
-                mariadb.drop_database(stg_db_acc.db_name, drop_user)
-            except Exception as exc:
-                logger.warning("Failed to drop staging database %s: %s", stg_db_acc.db_name, exc)
-            db.delete(stg_db_acc)
-            db.commit()
+    # X5: Drop dedicated staging database & DatabaseAccount via wordpress_live (never drop live DB).
+    wordpress_live.drop_staging_database(
+        db,
+        owner_id=site.owner_id,
+        staging_db_name=str(staging.get("db_name") or ""),
+        live_db_name=live_db_name,
+        fallback_db_user=str(staging.get("db_user") or ""),
+    )
 
     inst["staging"] = None
     _save_toolkit_state(state)
