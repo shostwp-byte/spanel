@@ -2734,18 +2734,24 @@ def get_website_php_security(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    """PR-20: Return per-site PHP-FPM open_basedir and disable_functions policy."""
+    """PR-20 / R26: Return per-site PHP-FPM open_basedir and disable_functions policy with global hardening awareness (X8)."""
     from app.services import php
 
     website = _get_authorized_website(db, website_id, current_user)
     default_list = [f for f in php.PHP2SHELL_STRICT_DISABLED_FUNCTIONS.split(",") if f]
     stored = getattr(website, "php_disabled_functions", None)
-    effective = default_list if stored is None else [f for f in stored.split(",") if f]
+    site_list = default_list if stored is None else [f for f in stored.split(",") if f]
+    hardening = php._inspect_php_hardening(website.php_version) if website.php_version and website.php_version != "none" else {}
+    global_disabled = [f for f in (hardening.get("disabled_functions") or []) if f]
+    effective_disabled = sorted(set(site_list) | set(global_disabled))
     return {
         "domain": website.domain,
         "php_version": website.php_version,
         "open_basedir_enabled": bool(getattr(website, "php_open_basedir_enabled", True)),
-        "disabled_functions": effective,
+        "disabled_functions": site_list,
+        "global_disabled_functions": global_disabled,
+        "global_hardening_mode": hardening.get("mode", "off"),
+        "effective_disabled_functions": effective_disabled,
         "using_default_disabled_functions": stored is None,
         "default_disabled_functions": default_list,
         "controllable_functions": list(php.PHP_CONTROLLABLE_DANGEROUS_FUNCTIONS),
@@ -2761,13 +2767,15 @@ def update_website_php_security(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    """PR-20: Update per-site PHP-FPM open_basedir and granular disable_functions (Admin only)."""
+    """PR-20 / R26: Update per-site PHP-FPM open_basedir and granular disable_functions (Admin only)."""
     from app.services import php
 
     ensure_role(current_user.role, Role.admin)
     website = _get_authorized_website(db, website_id, current_user)
-    if website.app_type not in ("wordpress", "php") or not website.php_version or website.php_version == "none":
-        raise HTTPException(status_code=400, detail="PHP-FPM security controls apply only to PHP / WordPress websites.")
+    if website.app_type not in ("wordpress", "php", "laravel") or not website.php_version or website.php_version == "none":
+        raise HTTPException(status_code=400, detail="PHP-FPM security controls apply only to PHP, WordPress, or Laravel websites.")
+    if not website.root_path or not str(website.root_path).strip():
+        raise HTTPException(status_code=400, detail="Website root_path is not configured.")
     owner = db.query(User).filter(User.id == website.owner_id).first()
     linux_user = website.linux_user or (
         site_users.linux_user_for_panel_username(owner.username)
@@ -2789,12 +2797,15 @@ def update_website_php_security(
     website.php_open_basedir_enabled = bool(res["open_basedir_enabled"])
     website.php_disabled_functions = res["stored_disabled_functions"]
     db.commit()
+    hardening = php._inspect_php_hardening(website.php_version)
+    global_disabled = [f for f in (hardening.get("disabled_functions") or []) if f]
+    effective_disabled = sorted(set(res["disabled_functions"]) | set(global_disabled))
     log_action(
         db,
         current_user.id,
         "update_site_php_security",
         website.domain,
-        detail=f"open_basedir={website.php_open_basedir_enabled} disabled_count={len(res['disabled_functions'])}",
+        detail=f"open_basedir={website.php_open_basedir_enabled} disabled_count={len(effective_disabled)}",
         request=request,
     )
     return {
@@ -2802,6 +2813,9 @@ def update_website_php_security(
         "php_version": website.php_version,
         "open_basedir_enabled": res["open_basedir_enabled"],
         "disabled_functions": res["disabled_functions"],
+        "global_disabled_functions": global_disabled,
+        "global_hardening_mode": hardening.get("mode", "off"),
+        "effective_disabled_functions": effective_disabled,
         "using_default_disabled_functions": res["using_default_disabled_functions"],
         "default_disabled_functions": res["default_disabled_functions"],
         "controllable_functions": res["controllable_functions"],

@@ -1149,6 +1149,8 @@ def create_live_snapshot_archive(
     site_id: Optional[int] = None,
     php_ver: str = "8.4",
     db: Optional[Session] = None,
+    require_db_dump: bool = False,
+    exclude_rel_paths: Optional[List[str]] = None,
 ) -> float:
     snap_id = Path((snap_id or "").strip()).name
     snap_dir = site_root / "wp-snapshots"
@@ -1169,50 +1171,74 @@ def create_live_snapshot_archive(
         except Exception:
             pass
 
+    db_dump_ok = False
+    db_dump_err = ""
     if db_name and is_authorized_wp_database(db_name, owner_id=owner_id, site_id=site_id, db=db):
         rel_sql = f"wp-snapshots/{snap_id}.sql"
+        sql_abs = site_root / rel_sql
         try:
             res = run_wp_cli(
                 linux_user,
                 php_ver,
                 wp_dir,
-                ["db", "export", str(site_root / rel_sql), "--add-drop-table"],
+                ["db", "export", str(sql_abs), "--add-drop-table"],
                 check=False,
                 sensitive=True,
             )
-            if res.returncode != 0:
+            if res.returncode == 0 and sql_abs.is_file() and not sql_abs.is_symlink() and sql_abs.stat().st_size > 0:
+                db_dump_ok = True
+            else:
                 stage_dir = "/tmp" if os.name != "nt" and Path("/tmp").is_dir() else None
                 fd, tmp_sql_str = tempfile.mkstemp(prefix="spanel-upload-", suffix=".sql", dir=stage_dir)
                 os.close(fd)
                 tmp_sql = Path(tmp_sql_str)
                 try:
                     mariadb.export_database(db_name, str(tmp_sql))
-                    if tmp_sql.exists() and not tmp_sql.is_symlink():
+                    if tmp_sql.exists() and not tmp_sql.is_symlink() and tmp_sql.stat().st_size > 0:
                         os.chmod(tmp_sql, 0o600)
                         res_inst = shell.privileged(
                             "site-file-install",
                             helper_args=[linux_user, str(site_root), rel_sql, str(tmp_sql)],
-                            fallback=["cp", "--", str(tmp_sql), str(site_root / rel_sql)],
+                            fallback=["cp", "--", str(tmp_sql), str(sql_abs)],
                             check=False,
                         )
-                        if res_inst.returncode != 0:
-                            logger.warning("Snapshot DB stage install warning: %s", res_inst.stderr or res_inst.stdout)
+                        if res_inst.returncode == 0 and sql_abs.is_file() and sql_abs.stat().st_size > 0:
+                            db_dump_ok = True
+                        else:
+                            db_dump_err = (res_inst.stderr or res_inst.stdout or "site-file-install failed").strip()[:200]
+                            logger.warning("Snapshot DB stage install warning: %s", db_dump_err)
+                    else:
+                        db_dump_err = "Database export produced an empty SQL file"
                 finally:
                     try:
                         tmp_sql.unlink(missing_ok=True)
                     except OSError:
                         pass
         except Exception as exc:
+            db_dump_err = str(exc)[:200]
             logger.warning("Snapshot DB dump warning: %s", exc)
+    elif require_db_dump:
+        db_dump_err = "Authorized WordPress database not found for pre-push snapshot"
+
+    if require_db_dump and not db_dump_ok:
+        raise HTTPException(
+            status_code=500,
+            detail=f"Không thể sao lưu cơ sở dữ liệu trước khi đẩy lên Live (hủy push để bảo vệ dữ liệu): {db_dump_err or 'DB dump failed'}",
+        )
 
     try:
         rel_wp = str(wp_dir.relative_to(site_root)).replace("\\", "/")
     except ValueError:
         rel_wp = "public_html"
+    tar_excludes: List[str] = []
+    for ex in exclude_rel_paths or []:
+        clean_ex = str(ex or "").strip().strip("/")
+        if clean_ex and ".." not in clean_ex.split("/"):
+            tar_excludes.extend(["--exclude", f"./{clean_ex}", "--exclude", clean_ex])
     res_tar = shell.privileged(
         "terminal-exec",
-        helper_args=[linux_user, str(site_root), "tar", "-czf", f"wp-snapshots/{snap_id}", "-C", rel_wp, "."],
-        fallback=["tar", "-czf", str(snap_file), "-C", str(wp_dir), "."],
+        helper_args=[linux_user, str(site_root), "tar", *tar_excludes, "-czf", f"wp-snapshots/{snap_id}", "-C", rel_wp, "."],
+        fallback=["tar", *tar_excludes, "-czf", str(snap_file), "-C", str(wp_dir), "."],
         check=False,
     )
     if res_tar.returncode != 0:
@@ -1350,7 +1376,12 @@ def execute_live_clone_or_sync(
     src_db_name: str,
     src_prefix: str,
     set_wp_config_constant_fn: Callable[[str, str, str], str],
-) -> None:
+    force_new_db: bool = False,
+    target_db_name_override: Optional[str] = None,
+    source_url_override: Optional[str] = None,
+    exclude_rel_paths: Optional[List[str]] = None,
+    update_target_instance: bool = True,
+) -> Dict[str, Any]:
     target_php_ver = target_site.php_version or php_ver or "8.4"
     try:
         target_linux_user = site_users.ensure_site_runtime(
@@ -1373,14 +1404,33 @@ def execute_live_clone_or_sync(
     cloned_state["detached"] = False
     cloned_state["subpath"] = target_subpath
 
-    target_db_acc = (
-        db.query(DatabaseAccount)
-        .filter(
-            DatabaseAccount.website_id == target_site.id,
-            DatabaseAccount.owner_id == target_site.owner_id,
-        )
-        .first()
+    same_site_subpath = target_site.id == site.id and str(wp_dir) != str(target_wp_dir)
+    must_create_new_db = bool(
+        force_new_db or (act == "clone" and (same_site_subpath or bool(target_subpath.strip("/"))))
     )
+
+    target_db_acc = None
+    if target_db_name_override:
+        target_db_acc = (
+            db.query(DatabaseAccount)
+            .filter(
+                DatabaseAccount.db_name == target_db_name_override,
+                DatabaseAccount.owner_id == target_site.owner_id,
+            )
+            .first()
+        )
+    elif not must_create_new_db:
+        target_db_acc = (
+            db.query(DatabaseAccount)
+            .filter(
+                DatabaseAccount.website_id == target_site.id,
+                DatabaseAccount.owner_id == target_site.owner_id,
+            )
+            .first()
+        )
+        if target_db_acc is not None and src_db_name and target_db_acc.db_name == src_db_name and act == "clone":
+            target_db_acc = None
+
     created_new_db_acc = False
     if not target_db_acc:
         from app.api.databases import enforce_user_database_limit
@@ -1391,7 +1441,7 @@ def execute_live_clone_or_sync(
             enforce_user_database_limit(db, target_owner)
         if act == "clone":
             cloned_state["site_title"] = f"{inst.get('site_title') or site.domain} (Clone)"
-        seed = f"{target_site.domain}_{secrets.token_hex(2)}"
+        seed = f"{target_site.domain}_{'stg' if same_site_subpath or force_new_db else 'cln'}_{secrets.token_hex(3)}"
         try:
             db_info = mariadb.create_database(seed, prefix="wp")
             clone_db_name = db_info["db_name"]
@@ -1407,6 +1457,11 @@ def execute_live_clone_or_sync(
                 )
             except Exception:
                 pass
+        if src_db_name and clone_db_name == src_db_name:
+            raise HTTPException(
+                status_code=409,
+                detail="Không thể dùng chung cơ sở dữ liệu giữa site nguồn và đích khi nhân bản/staging.",
+            )
         existing_clone_db = db.query(DatabaseAccount).filter(DatabaseAccount.db_name == clone_db_name).first()
         if not existing_clone_db:
             target_db_acc = DatabaseAccount(
@@ -1433,6 +1488,12 @@ def execute_live_clone_or_sync(
             clone_db_pass = decrypt(target_db_acc.db_password)
         except Exception:
             clone_db_pass = mariadb.random_password(20)
+
+    if sync_database and src_db_name and clone_db_name and src_db_name == clone_db_name:
+        raise HTTPException(
+            status_code=400,
+            detail="Cơ sở dữ liệu nguồn và đích trùng nhau — hủy thao tác để bảo vệ dữ liệu production.",
+        )
 
     def _cleanup_created_clone_db() -> None:
         if not created_new_db_acc:
@@ -1469,10 +1530,18 @@ def execute_live_clone_or_sync(
                     rel_src_wp = str(wp_dir.relative_to(site_root)).replace("\\", "/")
                 except ValueError:
                     rel_src_wp = "public_html"
+                tar_excludes: List[str] = []
+                for ex in exclude_rel_paths or []:
+                    clean_ex = str(ex or "").strip().strip("/")
+                    if clean_ex and ".." not in clean_ex.split("/"):
+                        tar_excludes.extend(["--exclude", f"./{clean_ex}", "--exclude", clean_ex])
+                if same_site_subpath and target_subpath.strip("/"):
+                    sub_clean = target_subpath.strip("/")
+                    tar_excludes.extend(["--exclude", f"./{sub_clean}", "--exclude", sub_clean])
                 res_pack = shell.privileged(
                     "terminal-exec",
-                    helper_args=[linux_user, str(site_root), "tar", "-czf", src_stage_rel, "-C", rel_src_wp, "."],
-                    fallback=["tar", "-czf", str(src_stage_abs), "-C", str(wp_dir), "."],
+                    helper_args=[linux_user, str(site_root), "tar", *tar_excludes, "-czf", src_stage_rel, "-C", rel_src_wp, "."],
+                    fallback=["tar", *tar_excludes, "-czf", str(src_stage_abs), "-C", str(wp_dir), "."],
                     check=False,
                 )
                 if res_pack.returncode != 0:
@@ -1597,22 +1666,23 @@ def execute_live_clone_or_sync(
     dst_scheme = "https" if target_site.ssl_enabled else "http"
     src_sub = f"/{inst['subpath'].strip('/')}" if inst.get("subpath", "").strip("/") else ""
     dst_sub = f"/{target_subpath.strip('/')}" if target_subpath.strip("/") else ""
-    src_url = f"{src_scheme}://{site.domain}{src_sub}"
+    src_url = source_url_override.rstrip("/") if source_url_override else f"{src_scheme}://{site.domain}{src_sub}"
     dst_url = f"{dst_scheme}://{target_site.domain}{dst_sub}"
 
-    update_wp_db_option_direct(
-        clone_db_name, src_prefix, "siteurl", dst_url, owner_id=target_site.owner_id, db=db
-    )
-    update_wp_db_option_direct(
-        clone_db_name, src_prefix, "home", dst_url, owner_id=target_site.owner_id, db=db
-    )
-    if src_url != dst_url:
-        run_wp_cli(
-            target_linux_user,
-            target_php_ver,
-            target_wp_dir,
-            ["search-replace", "--all-tables", "--precise", "--skip-plugins", "--skip-themes", "--", src_url, dst_url],
+    if sync_database:
+        update_wp_db_option_direct(
+            clone_db_name, src_prefix, "siteurl", dst_url, owner_id=target_site.owner_id, db=db
         )
+        update_wp_db_option_direct(
+            clone_db_name, src_prefix, "home", dst_url, owner_id=target_site.owner_id, db=db
+        )
+        if src_url != dst_url:
+            run_wp_cli(
+                target_linux_user,
+                target_php_ver,
+                target_wp_dir,
+                ["search-replace", "--all-tables", "--precise", "--skip-plugins", "--skip-themes", "--", src_url, dst_url],
+            )
 
     try:
         from app.api.websites import _rewrite_website_vhost
@@ -1637,7 +1707,17 @@ def execute_live_clone_or_sync(
     cloned_state["db_user"] = clone_db_user
     cloned_state["table_prefix"] = src_prefix
     cloned_state["installed_at"] = datetime.now(timezone.utc).isoformat()
-    state.setdefault("instances", {})[target_key] = cloned_state
+    if update_target_instance and not same_site_subpath:
+        state.setdefault("instances", {})[target_key] = cloned_state
+
+    return {
+        "db_name": clone_db_name,
+        "db_user": clone_db_user,
+        "created_new_db": created_new_db_acc,
+        "src_url": src_url,
+        "dst_url": dst_url,
+        "target_wp_dir": str(target_wp_dir),
+    }
 
 
 def apply_wp_password_protection(

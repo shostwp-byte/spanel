@@ -891,7 +891,17 @@ render_php_pool_conf() {
   # boundary - and, being owned by that user, counts against its disk quota.
   local sess_dir="/var/lib/php/sessions/${user}"
   local upload_dir="/var/lib/php/uploads/${user}"
-  local sec_file="/etc/spanel/php-pool-security/${pool_name}.env"
+  local _sec_hash
+  if declare -F site_root_hash >/dev/null 2>&1; then
+    _sec_hash="$(site_root_hash "${target}")"
+  else
+    _sec_hash="$(printf '%s' "${target}" | sha256sum | awk '{print substr($1, 1, 12)}')"
+  fi
+  local sec_key="spanel-${user}-${_sec_hash}"
+  local sec_file="/etc/spanel/php-pool-security/${sec_key}.env"
+  if [[ ! -f "$sec_file" && -f "/etc/spanel/php-pool-security/${pool_name}.env" ]]; then
+    sec_file="/etc/spanel/php-pool-security/${pool_name}.env"
+  fi
   local open_basedir_enabled="1"
   local custom_df_mode="default"
   local custom_df_val=""
