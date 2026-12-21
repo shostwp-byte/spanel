@@ -29,13 +29,13 @@ const CAPABILITY_ICONS = {
 
 function formatUptime(seconds) {
   const sec = Number(seconds || 0);
-  if (!sec || sec <= 0) return 'Đang hoạt động';
+  if (!sec || sec <= 0) return t('Running');
   const days = Math.floor(sec / 86400);
   const hours = Math.floor((sec % 86400) / 3600);
   const mins = Math.floor((sec % 3600) / 60);
-  if (days > 0) return `${days} ngày ${hours} giờ`;
-  if (hours > 0) return `${hours} giờ ${mins} phút`;
-  return `${mins} phút`;
+  if (days > 0) return t('{days}d {hours}h', { days, hours });
+  if (hours > 0) return t('{hours}h {mins}m', { hours, mins });
+  return t('{mins}m', { mins });
 }
 
 export function LicensingPage({ request, isAdmin, appVersion }) {
@@ -51,11 +51,11 @@ export function LicensingPage({ request, isAdmin, appVersion }) {
   }, [isAdmin]);
 
   async function loadLicensingStatus() {
-    const data = await request('/licensing/status', {}, 'Đang tải thông tin Phiên bản & Định danh Máy chủ...');
+    const data = await request('/licensing/status', {}, t('Loading version and server node identity...'));
     if (data) setLicenseData(data);
   }
 
-  async function copyTextValue(val, label = 'Đã sao chép vào bộ nhớ tạm.', key = '') {
+  async function copyTextValue(val, label = t('Copied to clipboard.'), key = '') {
     if (!val) return;
     try {
       await navigator.clipboard.writeText(val);
@@ -65,7 +65,7 @@ export function LicensingPage({ request, isAdmin, appVersion }) {
         setTimeout(() => setCopiedKey((prev) => (prev === key ? '' : prev)), 2000);
       }
     } catch {
-      setError('Không thể tự động sao chép, vui lòng bôi đen và nhấn Ctrl+C.');
+      setError(t('Unable to copy automatically. Please select the text and press Ctrl+C.'));
     }
   }
 
@@ -98,13 +98,13 @@ export function LicensingPage({ request, isAdmin, appVersion }) {
           <div>
             <div className="licensing-hero-pill">
               <ShieldCheck size={14} />
-              OPEN-SOURCE ENTERPRISE EDITION • 100% FREE FOREVER ON GITHUB (0đ)
+              {t('OPEN-SOURCE ENTERPRISE EDITION • 100% FREE FOREVER ON GITHUB')}
             </div>
             <h2 className="licensing-hero-title">
               {licenseData?.edition || 'SPanel Open-Source Enterprise Edition'}
             </h2>
             <p className="licensing-hero-desc">
-              SPanel được cung cấp <strong>hoàn toàn miễn phí 100% trên GitHub</strong> cho toàn thể cộng đồng Quản trị viên, Nhà cung cấp Hosting và Lập trình viên. Không thu bất kỳ chi phí bản quyền nào, không giới hạn số lượng tài khoản hay tên miền, mở khóa 100% các tính năng vận hành chuẩn Enterprise.
+              {t('SPanel is provided 100% free and open-source on GitHub for administrators, hosting providers, and developers. No license fees, unlimited accounts and domains, and all enterprise features unlocked.')}
             </p>
           </div>
 
@@ -115,7 +115,7 @@ export function LicensingPage({ request, isAdmin, appVersion }) {
               rel="noopener noreferrer"
               className="licensing-hero-btn-primary"
             >
-              <ExternalLink size={14} /> GitHub Repository
+              <ExternalLink size={14} /> {t('GitHub Repository')}
             </a>
             <a
               href={githubReleases}
@@ -123,7 +123,7 @@ export function LicensingPage({ request, isAdmin, appVersion }) {
               rel="noopener noreferrer"
               className="secondary-light licensing-hero-btn-secondary"
             >
-              <Sparkles size={14} /> Bản phát hành (Releases)
+              <Sparkles size={14} /> {t('Releases')}
             </a>
             <button
               type="button"
@@ -131,7 +131,7 @@ export function LicensingPage({ request, isAdmin, appVersion }) {
               disabled={!!loading}
               onClick={loadLicensingStatus}
             >
-              <RefreshCw size={14} /> Làm mới
+              <RefreshCw size={14} /> {t('Refresh')}
             </button>
           </div>
         </div>
@@ -139,13 +139,13 @@ export function LicensingPage({ request, isAdmin, appVersion }) {
         {/* LICENSE SUMMARY STRIP */}
         <div className="licensing-stats-grid">
           <div className="licensing-stat-card">
-            <div className="licensing-stat-label">Mô hình Bản quyền</div>
-            <div className="licensing-stat-value is-success">Miễn phí 100% (0đ / Trọn đời)</div>
-            <div className="licensing-stat-sub">Open-Source Community & Enterprise</div>
+            <div className="licensing-stat-label">{t('License Model')}</div>
+            <div className="licensing-stat-value is-success">{t('100% Free Forever')}</div>
+            <div className="licensing-stat-sub">{t('Open-Source Community & Enterprise')}</div>
           </div>
 
           <div className="licensing-stat-card">
-            <div className="licensing-stat-label">Mã Định Danh Máy Chủ (Node ID)</div>
+            <div className="licensing-stat-label">{t('Server Node ID')}</div>
             <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginTop: '5px' }}>
               <code style={{ fontSize: '0.92rem', fontWeight: 800, color: 'var(--text)' }}>
                 {node.node_id || 'SPN-OPEN-SOURCE'}
@@ -155,31 +155,31 @@ export function LicensingPage({ request, isAdmin, appVersion }) {
                   type="button"
                   className="secondary-light"
                   style={{ padding: '2px 7px', height: '24px', fontSize: '0.72rem' }}
-                  onClick={() => copyTextValue(node.node_id, 'Đã sao chép Mã định danh Node ID.', 'node')}
-                  aria-label="Sao chép Node ID"
+                  onClick={() => copyTextValue(node.node_id, t('Copied Node ID.'), 'node')}
+                  aria-label={t('Copy Node ID')}
                 >
                   {copiedKey === 'node' ? <Check size={11} /> : <Copy size={11} />}
                 </button>
               )}
             </div>
             <div className="licensing-stat-sub">
-              SPanel {currentVersion ? `v${currentVersion}` : 'Latest'} • {node.architecture || 'x86_64'}
+              SPanel {currentVersion ? `v${currentVersion}` : t('Latest')} • {node.architecture || 'x86_64'}
             </div>
           </div>
 
           <div className="licensing-stat-card">
-            <div className="licensing-stat-label">Giới hạn Tài khoản & Đại lý</div>
-            <div className="licensing-stat-value">{usage.users_count ?? 0} Users / Unlimited</div>
+            <div className="licensing-stat-label">{t('Accounts & Resellers Limit')}</div>
+            <div className="licensing-stat-value">{usage.users_count ?? 0} {t('Users')} / {t('Unlimited')}</div>
             <div className="licensing-stat-sub">
-              {usage.resellers_count ?? 0} Resellers đang hoạt động (Không giới hạn)
+              {t('{count} active resellers (Unlimited)', { count: usage.resellers_count ?? 0 })}
             </div>
           </div>
 
           <div className="licensing-stat-card">
-            <div className="licensing-stat-label">Giới hạn Website & Database</div>
-            <div className="licensing-stat-value">{usage.websites_count ?? 0} Domains / Unlimited</div>
+            <div className="licensing-stat-label">{t('Websites & Databases Limit')}</div>
+            <div className="licensing-stat-value">{usage.websites_count ?? 0} {t('Domains')} / {t('Unlimited')}</div>
             <div className="licensing-stat-sub">
-              {usage.databases_count ?? 0} MySQL Databases (Không giới hạn)
+              {t('{count} MySQL databases (Unlimited)', { count: usage.databases_count ?? 0 })}
             </div>
           </div>
         </div>
@@ -191,17 +191,17 @@ export function LicensingPage({ request, isAdmin, appVersion }) {
           <div className="licensing-panel-head">
             <h3 className="licensing-panel-title">
               <Server size={18} />
-              Thông tin Định danh Máy chủ (Server Node Identity)
+              {t('Server Node Identity')}
             </h3>
           </div>
           <div className="licensing-kv-list">
             {[
-              ['Hostname Quản trị', node.hostname || fallbackHost],
-              ['Hệ điều hành (OS)', node.os_name || 'Linux Server'],
-              ['Nhân hệ thống (Kernel)', `${node.kernel || 'Linux'} (${node.architecture || 'x86_64'})`],
-              ['Địa chỉ IPv4 được cấp phép', (node.ipv4_addresses || []).join(', ') || fallbackHost],
-              ['Thời gian hoạt động (Uptime)', formatUptime(node.uptime_seconds)],
-              ['Trạng thái Bản quyền', 'Open-Source Enterprise (Kích hoạt vĩnh viễn)'],
+              [t('Control Hostname'), node.hostname || fallbackHost],
+              [t('Operating System (OS)'), node.os_name || 'Linux Server'],
+              [t('System Kernel'), `${node.kernel || 'Linux'} (${node.architecture || 'x86_64'})`],
+              [t('Licensed IPv4 Address'), (node.ipv4_addresses || []).join(', ') || fallbackHost],
+              [t('Uptime'), formatUptime(node.uptime_seconds)],
+              [t('License Status'), t('Open-Source Enterprise (Permanently Active)')],
             ].map(([label, val]) => (
               <div key={label} className="licensing-kv-row">
                 <span className="licensing-kv-label">{label}</span>
@@ -216,17 +216,17 @@ export function LicensingPage({ request, isAdmin, appVersion }) {
             <div>
               <h3 className="licensing-panel-title">
                 <TerminalIcon size={18} />
-                Triển khai Nhanh Máy chủ Mới & Chia sẻ Cộng đồng
+                {t('Quick New Server Deployment & Community Share')}
               </h3>
               <p className="licensing-panel-sub">
-                Cài đặt SPanel miễn phí lên máy chủ <strong>Ubuntu 24.04 LTS / Debian</strong> mới để mở rộng cụm <strong>Multi-Server Cluster</strong> hoặc chia sẻ lệnh cài đặt 1 dòng bên dưới:
+                {t('Install SPanel for free on any fresh Ubuntu 24.04 LTS / Debian server to expand your Multi-Server Cluster or share the one-line installer below:')}
               </p>
             </div>
           </div>
 
           <div className="licensing-install-body">
             <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
-              <div className="licensing-cmd-tabs" role="tablist" aria-label="Chế độ lệnh cài đặt">
+              <div className="licensing-cmd-tabs" role="tablist" aria-label={t('Install command mode')}>
                 <button
                   type="button"
                   role="tab"
@@ -234,7 +234,7 @@ export function LicensingPage({ request, isAdmin, appVersion }) {
                   className={`licensing-cmd-tab ${installMode === 'latest' ? 'active' : ''}`}
                   onClick={() => setInstallMode('latest')}
                 >
-                  Bản mới nhất (main)
+                  {t('Latest release (main)')}
                 </button>
                 {currentVersion && (
                   <button
@@ -244,7 +244,7 @@ export function LicensingPage({ request, isAdmin, appVersion }) {
                     className={`licensing-cmd-tab ${installMode === 'pinned' ? 'active' : ''}`}
                     onClick={() => setInstallMode('pinned')}
                   >
-                    Đúng bản hiện tại (v{currentVersion})
+                    {t('Current version (v{version})', { version: currentVersion })}
                   </button>
                 )}
               </div>
@@ -256,14 +256,14 @@ export function LicensingPage({ request, isAdmin, appVersion }) {
 
             <div className="licensing-install-footer">
               <span className="licensing-star-hint">
-                <Heart size={13} fill="#e11d48" color="#e11d48" /> Hãy tặng 1 Star trên GitHub để lan tỏa SPanel!
+                <Heart size={13} fill="#e11d48" color="#e11d48" /> {t('Star SPanel on GitHub to support the community!')}
               </span>
               <button
                 type="button"
-                onClick={() => copyTextValue(activeInstallCmd, 'Đã sao chép lệnh cài đặt SPanel.', 'install')}
+                onClick={() => copyTextValue(activeInstallCmd, t('Copied SPanel install command.'), 'install')}
               >
                 {copiedKey === 'install' ? <Check size={14} /> : <Copy size={14} />}
-                {copiedKey === 'install' ? 'Đã sao chép' : 'Sao chép lệnh cài đặt'}
+                {copiedKey === 'install' ? t('Copied') : t('Copy install command')}
               </button>
             </div>
           </div>
@@ -276,15 +276,15 @@ export function LicensingPage({ request, isAdmin, appVersion }) {
           <div>
             <h3 className="licensing-panel-title">
               <Sparkles size={18} />
-              Danh mục Tính năng Enterprise Đã Mở Khóa (100% Free Forever)
+              {t('Unlocked Enterprise Capabilities (100% Free Forever)')}
             </h3>
             <p className="licensing-panel-sub">
-              Toàn bộ các phân hệ cao cấp dưới đây đều được tích hợp sẵn và mở khóa không giới hạn trên mọi máy chủ SPanel.
+              {t('All advanced modules below are built-in and unlocked without limits on every SPanel server.')}
             </p>
           </div>
           {capabilities.length > 0 && (
             <span className="licensing-cap-count">
-              <Check size={13} /> {capabilities.length}/{capabilities.length} Unlocked
+              <Check size={13} /> {capabilities.length}/{capabilities.length} {t('Unlocked')}
             </span>
           )}
         </div>
@@ -299,7 +299,7 @@ export function LicensingPage({ request, isAdmin, appVersion }) {
                     <IconComponent size={17} />
                   </span>
                   <span className="licensing-cap-badge">
-                    <Check size={11} /> {cap.status || 'Unlocked 100%'}
+                    <Check size={11} /> {cap.status || t('Unlocked 100%')}
                   </span>
                 </div>
                 <h4 className="licensing-cap-title">{cap.title}</h4>

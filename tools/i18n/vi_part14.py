@@ -98,7 +98,6 @@ PART14 = {
     "Allowlist": "Danh sách cho phép",
 
     # The smarthost
-    "Saved - leave empty to keep it": "Đã lưu, để trống nếu giữ nguyên",
     "Send a test message to": "Gửi thư thử tới",
     "Send a test message": "Gửi thư thử",
     "Sending a test message...": "Đang gửi thư thử...",

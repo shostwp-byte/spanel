@@ -62,7 +62,6 @@ PART11 = {
     # Scan titles and WAF badges
     "Whole server": "Toàn server",
     "{count} websites": "{count} website",
-    "Scan": "Lần quét",
     "{scanned}/{total} files, {infected} threats, {errors} errors": "{scanned}/{total} file, {infected} mối đe doạ, {errors} lỗi",
     "Blocking": "Đang chặn",
     "{n} rule file(s) installed": "Đã cài {n} file rule",

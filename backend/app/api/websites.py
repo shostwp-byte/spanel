@@ -376,7 +376,7 @@ def _rewrite_website_vhost(website: Website, **overrides) -> str:
         ),
         "fastcgi_cache_preset": overrides.pop(
             "fastcgi_cache_preset",
-            getattr(website, "fastcgi_cache_preset", None) or "wordpress",
+            getattr(website, "fastcgi_cache_preset", None),
         ),
     }
     if overrides.pop("include_ssl", True):

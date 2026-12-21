@@ -71,6 +71,7 @@ export function ProcessMonitorPage({ request, isAdmin }) {
 
   function renderSummary(summary) {
     if (!summary) return t('Waiting for top command data...');
+    // eslint-disable-next-line no-control-regex
     const rawLines = summary.replace(/\x1b\[.*?m/g, '').split('\n');
     return rawLines.map((rawLine, idx) => {
       const line = rawLine.trim();

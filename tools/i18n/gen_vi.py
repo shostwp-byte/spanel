@@ -16,9 +16,24 @@ OUT = pathlib.Path(sys.argv[1] if len(sys.argv) > 1 else "frontend/src/locales/v
 # vi_part7.py silently generates a dictionary without it, and the only symptom
 # is a screen that stays English.
 merged = {}
+sources = {}
+conflicts = []
 for part in sorted(HERE.glob("vi_part*.py"), key=lambda p: int(p.stem.removeprefix("vi_part"))):
     n = part.stem.removeprefix("vi_part")
-    merged.update(runpy.run_path(str(part))[f"PART{n}"])
+    data = runpy.run_path(str(part))[f"PART{n}"]
+    for key, value in data.items():
+        if key in merged and merged[key] != value:
+            conflicts.append(
+                f"  {key!r}: {sources[key]}={merged[key]!r} vs {part.name}={value!r}"
+            )
+        merged[key] = value
+        sources[key] = part.name
+
+if conflicts:
+    raise SystemExit(
+        "ERROR: Conflicting duplicate i18n keys across vi_part*.py (Y26):\n"
+        + "\n".join(conflicts)
+    )
 
 HEADER = '''/* Vietnamese. Keys are the English strings exactly as they appear in the
  * interface or come back from the API; see i18n.js for why the English is the
