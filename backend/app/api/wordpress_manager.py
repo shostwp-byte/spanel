@@ -3490,7 +3490,15 @@ def create_wordpress_staging(
 
     # X7: Refuse to overwrite an existing directory when creating colocated staging.
     if target_site.id == site.id:
-        if wordpress_live.wp_path_exists(target_linux_user, target_site_root, target_wp_dir, "") or target_wp_dir.exists():
+        if (
+            wordpress_live.wp_path_exists(
+                wp_dir,
+                target_subpath,
+                linux_user=target_linux_user,
+                site_root=target_site_root,
+            )
+            or target_wp_dir.exists()
+        ):
             raise HTTPException(
                 status_code=409,
                 detail=f"Destination directory '{target_subpath}' already exists. Choose a different staging subpath.",
