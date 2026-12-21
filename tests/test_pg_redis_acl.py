@@ -139,6 +139,8 @@ def test_pg_redis_api_rbac_and_helper_module_registered(tmp_path, monkeypatch):
         assert "DO \\$\\$" not in mod_text
         assert '-v "pw=' not in mod_text
         assert "/etc/spanel-redis" in mod_text
+        assert "os.O_NOFOLLOW" in mod_text
+        assert "os.fchown(fd, uid, gid)" in mod_text
 
         app = FastAPI()
         app.include_router(pg_redis_api.router, prefix="/api")
