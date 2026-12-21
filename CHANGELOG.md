@@ -4,6 +4,16 @@ Mọi thay đổi, bản vá bảo mật, tối ưu hiệu năng và tính năng
 
 ---
 
+## [v1.5.2] — 2026-12-21
+
+Bản nâng cấp trải nghiệm **Redis Object Cache cho WordPress** qua **Per-User Redis Unix Socket cô lập** ([PR #95](https://github.com/shostwp-byte/spanel/pull/95)), giải quyết triệt để lỗi `NOAUTH Authentication required. (127.0.0.1:6379)` khi dùng plugin cache WordPress mà vẫn giữ nguyên cơ chế khóa cứng Redis hệ thống (`user default off`):
+
+- **PHP-FPM `open_basedir` hỗ trợ thư mục `.redis` riêng của từng user (`10-php-runtime.sh`, `60-pg-redis.sh`):** Bổ sung `/home/<user>/.redis` vào `open_basedir` cho mọi pool PHP-FPM mới và tự động cập nhật + reload pool hiện hữu khi bật `redis-socket-enable`, giúp các plugin cache WordPress (*Redis Object Cache*, *LiteSpeed Cache*, *W3 Total Cache*, *Object Cache Pro*) kiểm tra và kết nối mượt vào `/home/<user>/.redis/redis.sock`.
+- **WordPress Redis Object Cache 1-Click trong Site Workspace (`WpRedisCacheCard`, `GET/POST /api/wordpress-manager/{id}/redis-object-cache`):** Bổ sung thẻ bật/tắt **WordPress Redis Object Cache (1-Click)** trực tiếp tại **Site Workspace → Overview** cho website WordPress (tự động khởi tạo Unix socket riêng của user, ghi block cấu hình `wp-config.php`, kích hoạt `redis-cache` và kiểm tra mã thoát `wp redis enable`).
+- **Quản lý Per-User Redis Unix Socket trên trang Databases (`PgRedisSection.jsx`):** Bổ sung thẻ **Per-User Redis Unix Socket (Khuyên dùng cho WordPress)** song song với Per-User Redis ACL (chọn mức RAM 64–512 MB, nút bật/tắt, nút sao chép đường dẫn socket `/home/<user>/.redis/redis.sock` và hướng dẫn nhanh `Host` + `Port: 0` cho LiteSpeed Cache / W3 Total Cache).
+
+---
+
 ## [v1.5.1] — 2026-12-21
 
 Bản vá khắc phục triệt để toàn bộ các phát hiện trong **Bản Thẩm định Độc lập Lần 26** (`THAM_DINH_DOC_LAP_SPANEL_LAN26.md`: toàn bộ **4 lỗi P1 X1/X2/X3/X9**, **11 lỗi P2 X4–X8 & X10–X15**, **27 mục P3 Y1–Y27** và nhóm lỗi cũ `no-undef` mục 6) theo đúng lộ trình 4 PR tuần tự ([PR #90](https://github.com/shostwp-byte/spanel/pull/90) – [PR #93](https://github.com/shostwp-byte/spanel/pull/93)):
