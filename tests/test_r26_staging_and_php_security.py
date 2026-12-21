@@ -147,7 +147,7 @@ def test_r26_x1_x4_x5_x7_real_staging_lifecycle_without_mocking_clone(tmp_path, 
     monkeypatch.setattr(wordpress_live, "run_wp_cli", fake_run_wp_cli)
     monkeypatch.setattr(nginx, "purge_site_fastcgi_cache", lambda domain, aliases=None: {"files_removed": 1})
 
-    client = TestClient(app)
+    client = TestClient(app, headers={"X-Access-Role": "user"})
 
     # X7: Reserved WordPress core directories and dot-paths are rejected
     for bad in ("wp-content", "wp-admin", "wp-includes", ".hidden", "../escape"):
@@ -275,7 +275,7 @@ def test_r26_x8_and_y21_php_security_reports_global_hardening_and_allows_laravel
         lambda ver: {"protected": True, "mode": "strict", "disabled_functions": ["exec", "system"]},
     )
 
-    client = TestClient(app)
+    client = TestClient(app, headers={"X-Access-Role": "user"})
 
     # Y21: Laravel site accepted for PHP-FPM security controls
     r_put = client.put(
