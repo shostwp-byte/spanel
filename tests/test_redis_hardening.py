@@ -199,3 +199,26 @@ def test_wordpress_redis_object_cache_endpoint_dry_run_and_wp_config_block(tmp_p
         assert wordpress_manager._parse_wp_redis_status_from_config(stripped)[0] is False
     finally:
         pg_redis.set_state_path_for_tests(None)
+
+
+def test_run_wp_cli_respects_skip_plugins_flag_for_redis_command(tmp_path, monkeypatch):
+    """v1.5.4: `wp redis enable/disable` must NOT pass `--skip-plugins` so redis-cache registers its command."""
+    from app.services import wordpress_live
+    from app.services.shell import CommandResult
+
+    captured: list[list[str]] = []
+
+    def _fake_privileged(verb, *, helper_args=None, **kwargs):
+        captured.append(list(helper_args or []))
+        return CommandResult(command=verb, returncode=0, stdout="OK", stderr="")
+
+    monkeypatch.setattr(wordpress_live.shell, "privileged", _fake_privileged)
+
+    wordpress_live.run_wp_cli("shostvn", "8.3", tmp_path, ["option", "get", "siteurl"])
+    assert "--skip-plugins" in captured[-1]
+    assert "--skip-themes" in captured[-1]
+
+    wordpress_live.run_wp_cli("shostvn", "8.3", tmp_path, ["redis", "enable"], skip_plugins=False)
+    assert "--skip-plugins" not in captured[-1]
+    assert "--skip-themes" in captured[-1]
+    assert "redis" in captured[-1] and "enable" in captured[-1]
