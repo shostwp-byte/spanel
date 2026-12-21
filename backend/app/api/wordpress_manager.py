@@ -350,13 +350,28 @@ def _run_wp_cli(
     check: bool = False,
     input_data: Optional[str] = None,
     sensitive: bool = False,
+    skip_plugins: bool = True,
+    skip_themes: bool = True,
 ):
     if linux_user is not None:
         return wordpress_live.run_wp_cli(
-            linux_user, php_version, wp_dir, args, check=check, input_data=input_data, sensitive=sensitive
+            linux_user,
+            php_version,
+            wp_dir,
+            args,
+            check=check,
+            input_data=input_data,
+            sensitive=sensitive,
+            skip_plugins=skip_plugins,
+            skip_themes=skip_themes,
         )
     php_flag = [f"--php-version={php_version}"] if php_version else []
-    full_args = [*args, f"--path={wp_dir}", "--no-color"]
+    extra_skip: List[str] = []
+    if skip_plugins and "--skip-plugins" not in args:
+        extra_skip.append("--skip-plugins")
+    if skip_themes and "--skip-themes" not in args:
+        extra_skip.append("--skip-themes")
+    full_args = [*args, *extra_skip, f"--path={wp_dir}", "--no-color"]
     return shell.privileged(
         "wp-site",
         helper_args=[linux_user, *php_flag, *full_args],
@@ -3394,7 +3409,7 @@ def toggle_wordpress_redis_object_cache(
 
     if not payload.enabled:
         if not settings.command_dry_run:
-            _run_wp_cli(linux_user, php_ver, wp_dir, ["redis", "disable"])
+            _run_wp_cli(linux_user, php_ver, wp_dir, ["redis", "disable"], skip_plugins=False)
             _run_wp_cli(linux_user, php_ver, wp_dir, ["plugin", "deactivate", "redis-cache"])
             existing_cfg = _read_wp_file_text(wp_dir, "wp-config.php", linux_user=linux_user, site_root=site_root)
             if existing_cfg and _WP_REDIS_BLOCK_BEGIN in existing_cfg:
@@ -3456,9 +3471,10 @@ def toggle_wordpress_redis_object_cache(
         if act.returncode != 0:
             err = (act.stderr or act.stdout or "Failed to activate redis-cache plugin").strip()[-300:]
             raise HTTPException(status_code=500, detail=f"Redis Object Cache plugin error: {err}")
-        en = _run_wp_cli(linux_user, php_ver, wp_dir, ["redis", "enable"])
+        # Plugin-registered `wp redis enable` requires plugins to be loaded (skip_plugins=False).
+        en = _run_wp_cli(linux_user, php_ver, wp_dir, ["redis", "enable"], skip_plugins=False)
         if en.returncode != 0:
-            en = _run_wp_cli(linux_user, php_ver, wp_dir, ["redis", "enable", "--force"])
+            en = _run_wp_cli(linux_user, php_ver, wp_dir, ["redis", "enable", "--force"], skip_plugins=False)
         if en.returncode != 0:
             err = (en.stderr or en.stdout or "Failed to enable Redis object cache drop-in").strip()[-300:]
             raise HTTPException(status_code=500, detail=f"Failed to enable Redis Object Cache: {err}")

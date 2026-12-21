@@ -388,12 +388,14 @@ def run_wp_cli(
     check: bool = False,
     input_data: Optional[str] = None,
     sensitive: bool = False,
+    skip_plugins: bool = True,
+    skip_themes: bool = True,
 ) -> CommandResult:
     php_flag = [f"--php-version={php_version}"] if php_version else []
     extra_skip: List[str] = []
-    if "--skip-plugins" not in args:
+    if skip_plugins and "--skip-plugins" not in args:
         extra_skip.append("--skip-plugins")
-    if "--skip-themes" not in args:
+    if skip_themes and "--skip-themes" not in args:
         extra_skip.append("--skip-themes")
     full_args = [*args, *extra_skip, f"--path={wp_dir}", "--no-color"]
     try:
