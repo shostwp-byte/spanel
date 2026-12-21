@@ -4,6 +4,15 @@ Mọi thay đổi, bản vá bảo mật, tối ưu hiệu năng và tính năng
 
 ---
 
+## [v1.5.3] — 2026-12-21
+
+Bản vá nóng sửa lỗi `mkdir: cannot create directory '/home/<user>/.redis': Permission denied` khi bật **Per-User Redis Unix Socket** trên máy chủ thực tế ([PR #97](https://github.com/shostwp-byte/spanel/pull/97)):
+
+- **Hỗ trợ `/home/<user>` chế độ SFTP Chroot (`root:<user> 0751`) trong `60-pg-redis.sh`:** Khi thư mục home thuộc `root` không cho user ghi trực tiếp, `redis_socket_enable` tạo/xác minh `/home/<user>/.redis` bằng `os.mkdir` + `os.open(..., O_RDONLY | O_DIRECTORY | O_NOFOLLOW)` + `os.fchown`/`os.fchmod(0700)` (an toàn tuyệt đối trước symlink/TOCTOU), đồng thời giữ nguyên nhánh `runuser` cho home thuộc user thường.
+- **Live CI parity (`.github/workflows/ci.yml`):** Mô phỏng chính xác `/home/citestuser` ở chế độ `root:citestuser 0751` trước khi kiểm thử `redis-socket-enable` (bao gồm cả bật lại idempotent) và `redis-cli PING`.
+
+---
+
 ## [v1.5.2] — 2026-12-21
 
 Bản nâng cấp trải nghiệm **Redis Object Cache cho WordPress** qua **Per-User Redis Unix Socket cô lập** ([PR #95](https://github.com/shostwp-byte/spanel/pull/95)), giải quyết triệt để lỗi `NOAUTH Authentication required. (127.0.0.1:6379)` khi dùng plugin cache WordPress mà vẫn giữ nguyên cơ chế khóa cứng Redis hệ thống (`user default off`):
