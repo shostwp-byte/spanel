@@ -53,4 +53,12 @@ describe('PR-25 i18n full coverage & canonical English keys guard', () => {
     }
     expect(missing).toEqual([]);
   });
+
+  it('has zero hardcoded Vietnamese text outside t(...) in Licensing.jsx (Y25)', () => {
+    const licensingPath = path.join(SRC_ROOT, 'pages', 'Licensing.jsx');
+    const text = fs.readFileSync(licensingPath, 'utf8');
+    // Strip comments and check entire file has zero Vietnamese diacritics
+    const noComments = text.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/[^\n]*/g, '');
+    expect(VN_CHAR_RE.test(noComments)).toBe(false);
+  });
 });

@@ -40,6 +40,12 @@ export function Modal({
 }) {
   const titleId = useId();
   const dialogRef = useRef(null);
+  const onCloseRef = useRef(onClose);
+  const closeOnEscRef = useRef(closeOnEsc);
+  const busyRef = useRef(busy);
+  onCloseRef.current = onClose;
+  closeOnEscRef.current = closeOnEsc;
+  busyRef.current = busy;
   const safeSize = MODAL_SIZES.includes(size) ? size : 'md';
 
   useEffect(() => {
@@ -48,15 +54,17 @@ export function Modal({
     return () => unlockBodyScroll();
   }, [open]);
 
+  // Y23: Push/pop the LIFO modal stack ONLY when `open` changes so parent re-renders
+  // passing inline `onClose` callbacks never promote a parent modal above ConfirmDialog.
   useEffect(() => {
     if (!open) return undefined;
     openModalStack.push(titleId);
     const handleKeyDown = event => {
-      if (event.key !== 'Escape' || !closeOnEsc || busy || !onClose) return;
+      if (event.key !== 'Escape' || !closeOnEscRef.current || busyRef.current || !onCloseRef.current) return;
       if (openModalStack[openModalStack.length - 1] !== titleId) return;
       event.stopImmediatePropagation();
       event.stopPropagation();
-      onClose();
+      onCloseRef.current();
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => {
@@ -64,7 +72,7 @@ export function Modal({
       const idx = openModalStack.lastIndexOf(titleId);
       if (idx !== -1) openModalStack.splice(idx, 1);
     };
-  }, [open, closeOnEsc, busy, onClose, titleId]);
+  }, [open, titleId]);
 
   useEffect(() => {
     if (open && dialogRef.current && typeof dialogRef.current.focus === 'function') {

@@ -377,6 +377,9 @@ jobs:
         # Same command update.sh / install.sh uses. `npm ci` is not used because
         # package-lock.json is currently out of sync with package.json.
         run: npm install --no-audit --no-fund --legacy-peer-deps --ignore-scripts
+      - name: Run ESLint (.js and .jsx)
+        working-directory: frontend
+        run: npm run lint
       - name: Run frontend unit tests
         working-directory: frontend
         run: npm test

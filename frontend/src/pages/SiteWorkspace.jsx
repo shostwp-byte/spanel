@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Archive,
   ArrowLeft,
@@ -66,10 +66,15 @@ export function SiteWorkspacePage({
   const [perf, setPerf] = useState(null);
   const [perfError, setPerfError] = useState('');
   const [perfBusy, setPerfBusy] = useState(false);
+  const lastSyncedSiteIdRef = useRef('');
 
+  // X15: Only sync selected website when site.id genuinely changes, never on parent re-renders
+  // (which previously reset fileListPath back to '' while navigating folders in the Files tab).
   useEffect(() => {
-    if (site?.id && onSelectWebsiteId) {
-      onSelectWebsiteId(String(site.id));
+    const nextId = site?.id ? String(site.id) : '';
+    if (nextId && nextId !== lastSyncedSiteIdRef.current && onSelectWebsiteId) {
+      lastSyncedSiteIdRef.current = nextId;
+      onSelectWebsiteId(nextId);
     }
   }, [site?.id, onSelectWebsiteId]);
 

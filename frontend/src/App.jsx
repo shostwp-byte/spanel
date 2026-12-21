@@ -79,8 +79,6 @@ import {
 } from './utils/uiGuards.js';
 import {
   ChunkErrorBoundary,
-  isChunkLoadError,
-  tryReloadOnceForChunkError,
 } from './components/shell/ChunkErrorBoundary.jsx';
 import {
   Migration,
@@ -135,26 +133,15 @@ import {
 import { passkeySupported, b64urlToBytes, bytesToB64url, decodeCreationOptions, decodeRequestOptions, encodeRegistration, encodeAssertion } from './utils/passkey.js';
 import { EmptyState } from './components/EmptyState.jsx';
 import {
-  CRON_SCHEDULE_PRESETS,
-  BACKUP_SCHEDULE_PRESETS,
-  APP_TYPE_LABELS,
-  NGINX_REWRITE_MODES,
   composeWebPorts,
   EDITOR_FONT_FAMILY,
   WAF_ACCESS_LOG_DEFAULTS,
   EMPTY_SITE_APP_DRAFT,
-  SITE_APP_KIND_LABELS,
-  DNS_TYPES,
-  DNS_TTLS,
-  DNS_PLACEHOLDERS,
   emptyDnsRecord,
   MAIL_SPF_INCLUDES,
-  SITE_APP_KINDS,
   WEBSITE_MODES,
   editorParamsFromLocation,
-  WEEKDAY_LABELS,
   MALWARE_SCHEDULES_DEFAULT,
-  MALWARE_SCHEDULE_LABELS,
 } from './utils/appConstants.js';
 import {
   WordPressIcon,
@@ -164,14 +151,8 @@ import {
 } from './components/shell/BrandIcons.jsx';
 import { CodeEditor } from './components/CodeEditor.jsx';
 import {
-  parentFilePath,
-  fileBreadcrumbs,
-  isTextEditable,
-  isArchiveFile,
   editorLanguage,
   formatFileTime,
-  formatPercent,
-  clampPercent,
   storageLimitBytes,
   storageUsageText,
 } from './utils/fileHelpers.js';
@@ -1750,7 +1731,8 @@ function AppContent() {
     const data = await request('/malware/start-daemon', { method: 'POST' }, t('Starting ClamAV daemon...'));
     if (data) {
       setNotice(data.message || 'ClamAV daemon started.');
-      await loadMalwareScanStatus();
+      const status = await request('/malware/status', { silent: true });
+      if (status) setMalwareScanStatus(status);
     }
   }
 
@@ -1942,46 +1924,6 @@ function AppContent() {
     return String(text || '').split(/[\s,;]+/).map(item => item.trim()).filter(Boolean);
   }
 
-
-
-
-
-  async function saveCatchAll(domain) {
-    const value = String(catchAllDraft[domain.id] ?? domain.catch_all ?? '').trim();
-    const data = await request(`/mail/domains/${domain.id}`, { method: 'PUT', body: JSON.stringify({ catch_all: value }) }, t('Saving...'));
-    if (data) {
-      setNotice(value
-        ? t('Mail to unknown addresses at {domain} now goes to {target}.', { domain: domain.domain, target: value })
-        : t('Mail to unknown addresses at {domain} is now refused.', { domain: domain.domain }));
-      setCatchAllDraft(prev => { const next = { ...prev }; delete next[domain.id]; return next; });
-      loadMailInfo();
-    }
-  }
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
   function dnsRecordsBody(rows) {
     return rows
       .filter(r => String(r.value || '').trim())
@@ -1991,11 +1933,6 @@ function AppContent() {
         value: String(r.value).trim(),
         ...(r.type === 'MX' && String(r.priority ?? '').trim() !== '' ? { priority: Number(r.priority) } : {}),
       }));
-  }
-
-  async function saveDomainRelay(value) {
-    const data = await request(`/mail/domains/${mailDns.domain.id}/relay`, { method: 'PUT', body: JSON.stringify({ relay: value }) }, t('Saving...'));
-    if (data) { setNotice(t('Outgoing mail for {domain} saved.', { domain: mailDns.domain.domain })); applyMailDnsView(mailDns.domain, data); }
   }
 
   // --- Email: relays (administrators) ---
@@ -3822,61 +3759,6 @@ function AppContent() {
 
 
 
-  function renderPackages() {
-    if (!isAdmin && !isReseller) return <section className="section"><h2>{t('Packages')}</h2><p className="hint">{t('No permission.')}</p></section>;
-    return <section className="section packages-page">
-      <div className="section-title">
-        <div><h2>{t('Packages')}</h2><p className="hint">{t('Create, edit, delete, and review reusable user limits.')}</p></div>
-        <button className="secondary-light" disabled={!!loading} onClick={loadPackages}><RefreshCw size={14} />{t('Refresh')}</button>
-      </div>
-      <div className="user-create-card package-create-card">
-        <label><span>{t('Package name')}</span><input value={newPackage.name} onChange={e => setNewPackage(prev => ({ ...prev, name: e.target.value }))} placeholder={t('Starter')} /></label>
-        <label><span>{t('Site limit')}</span><input type="number" min="0" max="1000" value={newPackage.website_limit} onChange={e => setNewPackage(prev => ({ ...prev, website_limit: e.target.value }))} /></label>
-        <label><span>{t('Storage MB')}</span><input type="number" min="0" max="1048576" value={newPackage.storage_limit_mb} onChange={e => setNewPackage(prev => ({ ...prev, storage_limit_mb: e.target.value }))} /></label>
-        <label><span>{t('SFTP accounts')}</span><input type="number" min="0" max="100" value={newPackage.sftp_accounts_limit} onChange={e => setNewPackage(prev => ({ ...prev, sftp_accounts_limit: e.target.value }))} /></label>
-        {mailAddonInstalled && <label><span>{t('Mailboxes')}</span><input type="number" min="0" max="1000" value={newPackage.mail_accounts_limit} onChange={e => setNewPackage(prev => ({ ...prev, mail_accounts_limit: e.target.value }))} /></label>}
-        {isAdmin && <label className="check-line"><input type="checkbox" checked={newPackage.is_reseller_package} onChange={e => setNewPackage(prev => ({ ...prev, is_reseller_package: e.target.checked }))} />{t('Is Reseller Package')}</label>}
-        {isAdmin && newPackage.is_reseller_package && <>
-          <label><span>{t('Reseller User Limit')}</span><input type="number" min="0" max="10000" value={newPackage.reseller_user_limit} onChange={e => setNewPackage(prev => ({ ...prev, reseller_user_limit: e.target.value }))} /></label>
-          <label className="check-line"><input type="checkbox" checked={newPackage.reseller_overselling_enabled} onChange={e => setNewPackage(prev => ({ ...prev, reseller_overselling_enabled: e.target.checked }))} />{t('Allow Overselling')}</label>
-        </>}
-        <button disabled={!!loading || !newPackage.name.trim()} onClick={createPackage}><Plus size={14} />{t('Create package')}</button>
-      </div>
-      <div className="package-list">
-        {packages.length === 0 && <EmptyState icon={HardDrive} message={t('No packages found.')} />}
-        {packages.map(item => <div className="package-row" key={item.id}>
-          {String(editingPackageId) === String(item.id) ? <>
-            <label><span>{t('Name')}</span><input value={editingPackageForm.name} onChange={e => setEditingPackageForm(prev => ({ ...prev, name: e.target.value }))} /></label>
-            <label><span>{t('Site limit')}</span><input type="number" min="0" max="1000" value={editingPackageForm.website_limit} onChange={e => setEditingPackageForm(prev => ({ ...prev, website_limit: e.target.value }))} /></label>
-            <label><span>{t('Storage MB')}</span><input type="number" min="0" max="1048576" value={editingPackageForm.storage_limit_mb} onChange={e => setEditingPackageForm(prev => ({ ...prev, storage_limit_mb: e.target.value }))} /></label>
-            <label><span>{t('SFTP accounts')}</span><input type="number" min="0" max="100" value={editingPackageForm.sftp_accounts_limit} onChange={e => setEditingPackageForm(prev => ({ ...prev, sftp_accounts_limit: e.target.value }))} /></label>
-            {mailAddonInstalled && <label><span>{t('Mailboxes')}</span><input type="number" min="0" max="1000" value={editingPackageForm.mail_accounts_limit} onChange={e => setEditingPackageForm(prev => ({ ...prev, mail_accounts_limit: e.target.value }))} /></label>}
-            {isAdmin && <label className="check-line"><input type="checkbox" checked={editingPackageForm.is_reseller_package} onChange={e => setEditingPackageForm(prev => ({ ...prev, is_reseller_package: e.target.checked }))} />{t('Is Reseller Package')}</label>}
-            {isAdmin && editingPackageForm.is_reseller_package && <>
-              <label><span>{t('Reseller User Limit')}</span><input type="number" min="0" max="10000" value={editingPackageForm.reseller_user_limit} onChange={e => setEditingPackageForm(prev => ({ ...prev, reseller_user_limit: e.target.value }))} /></label>
-              <label className="check-line"><input type="checkbox" checked={editingPackageForm.reseller_overselling_enabled} onChange={e => setEditingPackageForm(prev => ({ ...prev, reseller_overselling_enabled: e.target.checked }))} />{t('Allow Overselling')}</label>
-            </>}
-            <div className="row-actions">
-              <button className="mini secondary-light" onClick={cancelEditingPackage}>{t('Cancel')}</button>
-              <button className="mini" disabled={!!loading || !editingPackageForm.name.trim()} onClick={() => updatePackage(item.id)}><Save size={14} />{t('Save')}</button>
-            </div>
-          </> : <>
-            <div className="user-main"><strong>{item.name}</strong><small>{item.website_limit} sites - {item.storage_limit_mb} MB {item.is_reseller_package ? '- Reseller' : ''}</small></div>
-            <span className="user-metric"><Globe size={13} />{item.website_limit} sites</span>
-            <span className="user-metric"><HardDrive size={13} />{item.storage_limit_mb} MB</span>
-            {mailAddonInstalled && <span className="user-metric"><Mail size={13} />{t('{n} mailboxes', { n: item.mail_accounts_limit ?? 10 })}</span>}
-            <div className="row-actions">
-              <button className="mini secondary-light" disabled={!!loading} onClick={() => startEditingPackage(item)}><Pencil size={14} />{t('Edit')}</button>
-              <button className="mini danger" disabled={!!loading || users.some(user => user.package_id === item.id)} onClick={() => deletePackage(item)}><Trash2 size={14} /></button>
-            </div>
-          </>}
-        </div>)}
-      </div>
-    </section>;
-  }
-
-
-
   function renderStandaloneEditor() {
     const editorLineCount = Math.max(1, String(fileContent || '').split('\n').length);
     const editorMode = editorLanguage(filePath);
@@ -3957,7 +3839,7 @@ function AppContent() {
     validateCompose, installDockerEngine, pruneDocker, installNodeMajor,
     installLmd, showMalwareScanJob, startClamavDaemon,
     toggleWafDefaultRule, loadBotBlocks, saveGlobalBots, addGlobalBots, updateWafAccessLogFilters, exportWafAccessLogs, accessLogBadgeClass, accessLogVerdictLabel, formatAccessLogTime, accessLogCountryLabel, csvCell,
-    saveCatchAll, editRelay, saveRelay, deleteRelay, setDefaultRelay, testRelay, relayTlsLabel, renderRelayForm, loadRspamdStat, loadRspamdHistory, loadRspamdLog, loadEximLog, rspamdActionLabel, renderLogViewer, saveDomainRelay,
+    editRelay, saveRelay, deleteRelay, setDefaultRelay, testRelay, relayTlsLabel, renderRelayForm, loadRspamdStat, loadRspamdHistory, loadRspamdLog, loadEximLog, rspamdActionLabel, renderLogViewer,
     renderCopyBlock, renderDnsRecordEditor, renderDemoAccounts, dnsPath, emptyDnsRecord, sortPhpVersions, currentPanelHost, currentPanelPort, upsertFileJob, dismissFileJob,
     listFiles, readFile, writeFile, downloadFile, openFileEditorTab, openChmodDialog,
     WEBSITE_MODES, WAF_ACCESS_LOG_DEFAULTS, EMPTY_SITE_APP_DRAFT,
@@ -3976,6 +3858,16 @@ function AppContent() {
     daFileInputRef, migratePanelType, setMigratePanelType,
     editingUserForm, setEditingUserForm, newUser, setNewUser, userTab, setUserTab,
   };
+
+  // X15: Stable callback so SiteWorkspacePage does not re-fire and reset fileListPath on re-renders.
+  const handleWorkspaceSelectWebsiteId = useCallback(nextId => {
+    setSelectedWebsiteId(prev => {
+      if (String(prev || '') === String(nextId || '')) return prev;
+      setFileAppId('');
+      setFileListPath('');
+      return nextId;
+    });
+  }, [setSelectedWebsiteId, setFileAppId, setFileListPath]);
 
   function renderPage() {
     if (!isPageAllowedForRole(page, effectiveRole)) {
@@ -4010,11 +3902,7 @@ function AppContent() {
             openSiteWorkspace(nextDomain, nextTab);
           }}
           onBackToDomains={() => navigateToPage('websites')}
-          onSelectWebsiteId={nextId => {
-            setSelectedWebsiteId(nextId);
-            setFileAppId('');
-            setFileListPath('');
-          }}
+          onSelectWebsiteId={handleWorkspaceSelectWebsiteId}
           canOpenWordPressManager={isPageAllowedForRole('wordpress_manager', effectiveRole)}
           websiteUrl={websiteUrl}
           openWebsiteTerminal={openWebsiteTerminal}

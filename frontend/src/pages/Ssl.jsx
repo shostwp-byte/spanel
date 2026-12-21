@@ -24,7 +24,14 @@ export function SslPage({ request, loadCfZone, refreshAll, enableSsl, lockedDoma
   const lockedSite = normalizedLocked
     ? websites.find(site => String(site.domain || '').trim().toLowerCase() === normalizedLocked) || null
     : null;
-  const currentSite = lockedSite || websites.find(site => String(site.id) === String(selectedWebsiteId)) || websites[0] || null;
+  // Y22: In locked-domain mode, strictly target lockedSite.id (or '' when unresolved) so actions
+  // never accidentally target a different website via stale selectedWebsiteId.
+  const targetWebsiteId = normalizedLocked
+    ? (lockedSite ? String(lockedSite.id) : '')
+    : String(selectedWebsiteId || '');
+  const currentSite = normalizedLocked
+    ? lockedSite
+    : (websites.find(site => String(site.id) === String(selectedWebsiteId)) || websites[0] || null);
 
   const [sslMode, setSslMode] = useState('letsencrypt');
   const [searchQuery, setSearchQuery] = useState('');
@@ -37,13 +44,15 @@ export function SslPage({ request, loadCfZone, refreshAll, enableSsl, lockedDoma
   const manualSslCaRef = useRef(null);
 
   useEffect(() => {
-    if (selectedWebsiteId) {
-      loadSslSources(selectedWebsiteId);
+    if (targetWebsiteId) {
+      loadSslSources(targetWebsiteId);
+    } else {
+      setSslSources([]);
     }
-  }, [selectedWebsiteId]);
+  }, [targetWebsiteId]);
 
   async function installManualSsl() {
-    if (!selectedWebsiteId) return;
+    if (!targetWebsiteId) return;
     const hasCert = manualSslFiles.certificate || manualSslForm.certificate.trim();
     const hasKey = manualSslFiles.private_key || manualSslForm.private_key.trim();
     if (!hasCert || !hasKey) {
@@ -57,7 +66,7 @@ export function SslPage({ request, loadCfZone, refreshAll, enableSsl, lockedDoma
     else form.append('private_key_text', manualSslForm.private_key);
     if (manualSslFiles.ca_bundle) form.append('ca_bundle', manualSslFiles.ca_bundle);
     else if (manualSslForm.ca_bundle.trim()) form.append('ca_bundle_text', manualSslForm.ca_bundle);
-    const data = await request(`/websites/${selectedWebsiteId}/ssl/manual`, { method: 'POST', body: form }, t('Installing manual SSL...'));
+    const data = await request(`/websites/${targetWebsiteId}/ssl/manual`, { method: 'POST', body: form }, t('Installing manual SSL...'));
     if (data) {
       setManualSslForm({ certificate: '', private_key: '', ca_bundle: '' });
       setManualSslFiles({ certificate: null, private_key: null, ca_bundle: null });
@@ -71,12 +80,12 @@ export function SslPage({ request, loadCfZone, refreshAll, enableSsl, lockedDoma
   }
 
   async function installWildcardSsl() {
-    if (!selectedWebsiteId) return;
+    if (!targetWebsiteId) return;
     const body = {};
     if (wildcardToken.trim()) body.cloudflare_api_token = wildcardToken.trim();
     else if (!cfZone.has_token) { setError(t('Paste a Cloudflare API token (Zone.DNS Edit).')); return; }
     const data = await request(
-      `/websites/${selectedWebsiteId}/ssl/wildcard`,
+      `/websites/${targetWebsiteId}/ssl/wildcard`,
       { method: 'POST', body: JSON.stringify(body) },
       t('Issuing wildcard certificate via Cloudflare...')
     );
@@ -88,9 +97,9 @@ export function SslPage({ request, loadCfZone, refreshAll, enableSsl, lockedDoma
   }
 
   async function installSharedSsl() {
-    if (!selectedWebsiteId || !sharedSource) return;
+    if (!targetWebsiteId || !sharedSource) return;
     const data = await request(
-      `/websites/${selectedWebsiteId}/ssl/shared`,
+      `/websites/${targetWebsiteId}/ssl/shared`,
       { method: 'POST', body: JSON.stringify({ source_domain: sharedSource }) },
       `Using ${sharedSource}'s certificate...`
     );
@@ -190,8 +199,8 @@ export function SslPage({ request, loadCfZone, refreshAll, enableSsl, lockedDoma
             <button
               type="button"
               className="ssl-primary-cta"
-              disabled={!selectedWebsiteId || !!loading}
-              onClick={() => enableSsl(selectedWebsiteId)}
+              disabled={!targetWebsiteId || !!loading}
+              onClick={() => enableSsl(targetWebsiteId)}
             >
               <Lock size={15} />
               <span>{t('Install / Renew SSL')}</span>
@@ -289,8 +298,8 @@ export function SslPage({ request, loadCfZone, refreshAll, enableSsl, lockedDoma
                 <button
                   type="button"
                   className="ssl-install"
-                  disabled={!selectedWebsiteId || !!loading}
-                  onClick={() => enableSsl(selectedWebsiteId)}
+                  disabled={!targetWebsiteId || !!loading}
+                  onClick={() => enableSsl(targetWebsiteId)}
                 >
                   <Lock size={15} /> {t('Install / Renew SSL')}
                 </button>
@@ -317,7 +326,7 @@ export function SslPage({ request, loadCfZone, refreshAll, enableSsl, lockedDoma
                   />
                   <button
                     type="button"
-                    disabled={!selectedWebsiteId || !!loading}
+                    disabled={!targetWebsiteId || !!loading}
                     onClick={installWildcardSsl}
                   >
                     <Globe size={15} /> {t('Issue wildcard certificate')}
@@ -347,7 +356,7 @@ export function SslPage({ request, loadCfZone, refreshAll, enableSsl, lockedDoma
                     </select>
                     <button
                       type="button"
-                      disabled={!selectedWebsiteId || !sharedSource || !!loading}
+                      disabled={!targetWebsiteId || !sharedSource || !!loading}
                       onClick={installSharedSsl}
                     >
                       <Copy size={15} /> {t('Use this certificate')}
@@ -410,7 +419,7 @@ export function SslPage({ request, loadCfZone, refreshAll, enableSsl, lockedDoma
                 <button
                   type="button"
                   className="manual-ssl-submit"
-                  disabled={!selectedWebsiteId || !!loading}
+                  disabled={!targetWebsiteId || !!loading}
                   onClick={installManualSsl}
                 >
                   <Upload size={15} /> {t('Install Manual SSL')}
@@ -441,7 +450,7 @@ export function SslPage({ request, loadCfZone, refreshAll, enableSsl, lockedDoma
                     </tr>
                   ) : (
                     sslSites.map(site => {
-                      const isSelected = String(site.id) === String(selectedWebsiteId || currentSite?.id);
+                      const isSelected = String(site.id) === String(targetWebsiteId || currentSite?.id || '');
                       return (
                         <tr
                           key={site.id}

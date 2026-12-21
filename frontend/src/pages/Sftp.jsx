@@ -142,21 +142,6 @@ export function SftpPage({ request, currentUser, appVersion }) {
     await loadSftpAccounts();
   }
 
-  async function createSftpBackup() {
-    if (!selectedWebsiteId || !selectedSftpTargetId) return;
-    const data = await request('/maintenance/backup-sftp', {
-      method: 'POST',
-      body: JSON.stringify({ website_id: Number(selectedWebsiteId), target_id: Number(selectedSftpTargetId) }),
-    }, t('Queueing SFTP backup...'));
-    if (data?.job_id) {
-      setNotice(t('SFTP backup queued. It will keep running on the server.'));
-      await loadBackupJobs();
-    } else if (data?.remote_file) {
-      setNotice(`SFTP backup uploaded: ${data.remote_file}`);
-      await listBackups();
-    }
-  }
-
   function renderSftp() {
     function copySftp(text, field) {
       const doCopy = navigator.clipboard ? navigator.clipboard.writeText(text) : new Promise((resolve, reject) => {
