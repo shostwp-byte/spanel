@@ -66,14 +66,24 @@ pg_db_create() {
   _pg_valid_password "$pw" || deny "postgres password must be 12-128 safe ASCII characters (no $, \\, quotes, or spaces)"
   command -v psql >/dev/null 2>&1 || deny "postgresql client not installed"
 
-  # Pass identifiers and password via psql -v variables into a single-quoted heredoc
-  # (zero shell expansion, zero DO $$ dollar-quoting, CREATE ROLE fails atomically if role exists).
-  _run_as_postgres_psql -X -v ON_ERROR_STOP=1 -v "u=${db_user}" -v "d=${db_name}" -v "pw=${pw}" <<'SQL'
+  # X3 & Y1: Feed password via stdin (\set pw '...') so it NEVER appears on /proc/*/cmdline
+  # (safe because _pg_valid_password strictly forbids single quotes, backslashes, $, and spaces).
+  # Create role first, then database; if database creation fails, drop the role so no orphan remains.
+  _run_as_postgres_psql -X -v ON_ERROR_STOP=1 -v "u=${db_user}" <<SQL
+\set pw '${pw}'
 SELECT format('CREATE ROLE %I LOGIN PASSWORD %L NOSUPERUSER NOCREATEDB NOCREATEROLE', :'u', :'pw') \gexec
+SQL
+  if ! _run_as_postgres_psql -X -v ON_ERROR_STOP=1 -v "u=${db_user}" -v "d=${db_name}" <<'SQL'
 SELECT format('CREATE DATABASE %I OWNER %I', :'d', :'u') \gexec
 SELECT format('REVOKE ALL ON DATABASE %I FROM PUBLIC', :'d') \gexec
 SELECT format('GRANT ALL PRIVILEGES ON DATABASE %I TO %I', :'d', :'u') \gexec
 SQL
+  then
+    _run_as_postgres_psql -X -v ON_ERROR_STOP=0 -v "u=${db_user}" <<'SQL' >/dev/null 2>&1 || true
+SELECT format('DROP ROLE IF EXISTS %I', :'u') \gexec
+SQL
+    deny "failed to create postgres database ${db_name}; rolled back role ${db_user}"
+  fi
   echo "pg_created=${db_name}"
 }
 
@@ -85,7 +95,9 @@ pg_db_password() {
   _pg_valid_password "$pw" || deny "postgres password must be 12-128 safe ASCII characters (no $, \\, quotes, or spaces)"
   command -v psql >/dev/null 2>&1 || deny "postgresql client not installed"
 
-  _run_as_postgres_psql -X -v ON_ERROR_STOP=1 -v "u=${db_user}" -v "pw=${pw}" <<'SQL'
+  # X3: Pass password via stdin (\set pw '...') instead of -v pw=... argv.
+  _run_as_postgres_psql -X -v ON_ERROR_STOP=1 -v "u=${db_user}" <<SQL
+\set pw '${pw}'
 SELECT format('ALTER ROLE %I WITH PASSWORD %L', :'u', :'pw') \gexec
 SQL
   echo "pg_password_updated=${db_user}"
@@ -117,11 +129,11 @@ redis_acl_set() {
   command -v redis-cli >/dev/null 2>&1 || deny "redis-cli not installed"
 
   # Feed ACL SETUSER via stdin so the password never appears in /proc/*/cmdline.
-  # Block -scan and -randomkey in addition to -@dangerous -@admin -@blocking so tenants
-  # cannot enumerate other users' key names on the shared system Redis instance.
+  # Block -scan, -randomkey, -function, and -script|flush in addition to -@dangerous -@admin -@blocking
+  # so tenants cannot enumerate keys or flush/replace Redis 7 Lua functions across accounts (Y7).
   local acl_out=""
   acl_out="$(
-    printf 'ACL SETUSER %s reset on >%s ~%s +@all -@dangerous -@admin -@blocking -scan -randomkey\n' \
+    printf 'ACL SETUSER %s reset on >%s ~%s +@all -@dangerous -@admin -@blocking -scan -randomkey -function -script|flush\n' \
       "$username" "$pw" "$key_prefix" | _redis_cli_exec
   )" || deny "failed to execute redis-cli ACL SETUSER"
   [[ "$acl_out" == "OK" ]] || deny "redis ACL SETUSER failed: ${acl_out}"
@@ -178,12 +190,14 @@ redis_socket_enable() {
   rdir_uid="$(stat -c '%u' "$rdir")"
   [[ "$rdir_uid" == "$uid" ]] || deny "unexpected owner on $rdir"
 
-  # Store Redis config OUTSIDE the user's home directory (root-owned, group-readable 0640)
-  # so the user can never plant a symlink or tamper with Redis directives.
-  local conf_dir="/etc/spanel/redis"
+  # X2: Store Redis config OUTSIDE /home AND outside /etc/spanel (which is 0750 root:spanel
+  # and therefore non-traversable by tenant UIDs). /etc/spanel-redis is 0755 root:root while
+  # each per-user config file is 0640 root:<user> so only root and that tenant can read it.
+  local conf_dir="/etc/spanel-redis"
   local conf="${conf_dir}/${linux_user}.conf"
   install -d -o root -g root -m 0755 "$conf_dir"
   [[ ! -L "$conf" ]] || deny "refusing symlink at $conf"
+  rm -f "/etc/spanel/redis/${linux_user}.conf" 2>/dev/null || true
   local tmp_conf
   tmp_conf="$(mktemp "${conf_dir}/.${linux_user}.conf.XXXXXX")"
   cat > "$tmp_conf" <<CONF
@@ -225,7 +239,7 @@ redis_socket_disable() {
   _redis_is_reserved_linux_user "$linux_user" && deny "refusing redis socket disable for system user: $linux_user"
   systemctl disable --now "spanel-redis@${linux_user}.service" 2>/dev/null || true
   rm -rf "/etc/systemd/system/spanel-redis@${linux_user}.service.d"
-  rm -f "/etc/spanel/redis/${linux_user}.conf"
+  rm -f "/etc/spanel-redis/${linux_user}.conf" "/etc/spanel/redis/${linux_user}.conf"
   local rdir="/home/${linux_user}/.redis"
   local sock="${rdir}/redis.sock"
   if [[ ! -L "/home/${linux_user}" && ! -L "$rdir" && -d "$rdir" && ! -L "$sock" && -S "$sock" ]]; then

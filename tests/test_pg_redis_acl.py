@@ -135,9 +135,10 @@ def test_pg_redis_api_rbac_and_helper_module_registered(tmp_path, monkeypatch):
         assert '"60-pg-redis.sh"' in helper_text
         assert "pg-db-create)" in helper_text
         assert "redis-acl-set)" in helper_text
-        assert "-@dangerous -@admin -@blocking -scan -randomkey" in mod_text
+        assert "-@dangerous -@admin -@blocking -scan -randomkey -function -script|flush" in mod_text
         assert "DO \\$\\$" not in mod_text
-        assert "/etc/spanel/redis" in mod_text
+        assert '-v "pw=' not in mod_text
+        assert "/etc/spanel-redis" in mod_text
 
         app = FastAPI()
         app.include_router(pg_redis_api.router, prefix="/api")

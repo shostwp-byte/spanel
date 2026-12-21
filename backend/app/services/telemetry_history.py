@@ -299,16 +299,28 @@ def query_history(
                 ).fetchall()
                 for row in rows:
                     n = max(1, int(row["samples"] or 1))
+                    # Y8: Legacy pre-v1.5.0 user:* rows stored MB in ram_sum and disk I/O in net_rx/tx_sum.
+                    # Fall back cleanly when the new explicit columns are 0 so 30d history never zeroes out.
+                    raw_ram_mb = float(row["ram_mb_sum"])
+                    raw_io_r = float(row["io_read_sum"])
+                    raw_io_w = float(row["io_write_sum"])
+                    if is_user_scope:
+                        if raw_ram_mb == 0.0 and float(row["ram_sum"]) > 0.0:
+                            raw_ram_mb = float(row["ram_sum"])
+                        if raw_io_r == 0.0 and float(row["net_rx_sum"]) > 0.0:
+                            raw_io_r = float(row["net_rx_sum"])
+                        if raw_io_w == 0.0 and float(row["net_tx_sum"]) > 0.0:
+                            raw_io_w = float(row["net_tx_sum"])
                     point: dict[str, Any] = {
                         "ts": int(row["bucket_ts"]),
                         "cpu": round(float(row["cpu_sum"]) / n, 1),
                         "ram": 0.0 if is_user_scope else round(float(row["ram_sum"]) / n, 1),
-                        "ram_mb": round(float(row["ram_mb_sum"]) / n, 1),
+                        "ram_mb": round(raw_ram_mb / n, 1),
                         "disk": round(float(row["disk_sum"]) / n, 1),
                         "net_rx": 0.0 if is_user_scope else round(float(row["net_rx_sum"]) / n, 1),
                         "net_tx": 0.0 if is_user_scope else round(float(row["net_tx_sum"]) / n, 1),
-                        "io_read": round(float(row["io_read_sum"]) / n, 1),
-                        "io_write": round(float(row["io_write_sum"]) / n, 1),
+                        "io_read": round(raw_io_r / n, 1),
+                        "io_write": round(raw_io_w / n, 1),
                         "load1": round(float(row["load1_sum"]) / n, 2),
                     }
                     points.append(point)

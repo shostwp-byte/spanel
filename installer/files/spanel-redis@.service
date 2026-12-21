@@ -3,10 +3,10 @@ Description=SPanel Isolated Per-User Redis (%i)
 After=network.target
 
 [Service]
-Type=simple
+Type=notify
 User=%i
 Group=%i
-ExecStart=/usr/bin/redis-server /etc/spanel/redis/%i.conf --supervised systemd
+ExecStart=/usr/bin/redis-server /etc/spanel-redis/%i.conf --supervised systemd
 Restart=on-failure
 RestartSec=3
 NoNewPrivileges=yes
@@ -14,7 +14,7 @@ PrivateTmp=yes
 ProtectSystem=strict
 ProtectKernelTunables=yes
 ProtectControlGroups=yes
-ReadOnlyPaths=-/etc/spanel/redis/%i.conf
+ReadOnlyPaths=-/etc/spanel-redis/%i.conf
 ReadWritePaths=/home/%i/.redis
 MemorySwapMax=0
 UMask=0077

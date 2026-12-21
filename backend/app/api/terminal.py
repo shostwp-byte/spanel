@@ -414,36 +414,52 @@ async def terminal_websocket(
                     })
 
             reader_task = asyncio.create_task(_pump_pty_output())
+            last_recheck = loop.time()
+
+            def _is_session_still_authorized() -> bool:
+                db.expire_all()
+                fresh_user = db.query(User).filter(User.id == current_user.id).first()
+                revoked = bool(
+                    jti and db.query(RevokedToken.id).filter(RevokedToken.jti == jti).first()
+                )
+                return not (
+                    fresh_user is None
+                    or not fresh_user.is_active
+                    or (fresh_user.token_version or 0) != token_version
+                    or revoked
+                    or not may_use_terminal(fresh_user)
+                )
+
             while True:
+                now = loop.time()
+                # Y2: Enforce idle timeout & periodic auth re-check by wall-clock elapsed time
+                # on EVERY iteration so periodic client pings can never bypass revocation or idle timeout.
+                if now - last_activity >= PTY_IDLE_TIMEOUT_SECONDS:
+                    await websocket.close(code=4008, reason="Terminal session idle timeout")
+                    break
+                if proc.poll() is not None:
+                    break
+                if now - last_recheck >= PTY_RECHECK_INTERVAL_SECONDS:
+                    last_recheck = now
+                    if not _is_session_still_authorized():
+                        await websocket.close(code=4001, reason="Terminal authorization revoked")
+                        break
+
+                wait_slice = max(
+                    0.5,
+                    min(
+                        PTY_RECHECK_INTERVAL_SECONDS - (now - last_recheck),
+                        PTY_IDLE_TIMEOUT_SECONDS - (now - last_activity),
+                    ),
+                )
                 try:
                     message = await asyncio.wait_for(
                         websocket.receive_text(),
-                        timeout=PTY_RECHECK_INTERVAL_SECONDS,
+                        timeout=wait_slice,
                     )
                 except asyncio.TimeoutError:
-                    if loop.time() - last_activity >= PTY_IDLE_TIMEOUT_SECONDS:
-                        await websocket.close(code=4008, reason="Terminal session idle timeout")
-                        break
-                    if proc.poll() is not None:
-                        break
-                    # Periodic auth/entitlement re-check (P3 #10)
-                    db.expire_all()
-                    fresh_user = db.query(User).filter(User.id == current_user.id).first()
-                    revoked = bool(
-                        jti and db.query(RevokedToken.id).filter(RevokedToken.jti == jti).first()
-                    )
-                    if (
-                        fresh_user is None
-                        or not fresh_user.is_active
-                        or (fresh_user.token_version or 0) != token_version
-                        or revoked
-                        or not may_use_terminal(fresh_user)
-                    ):
-                        await websocket.close(code=4001, reason="Terminal authorization revoked")
-                        break
                     continue
 
-                last_activity = loop.time()
                 if len(message.encode("utf-8", errors="ignore")) > MAX_PTY_INPUT_BYTES * 2:
                     continue
                 try:
@@ -452,14 +468,17 @@ async def terminal_websocket(
                     continue
                 msg_type = msg.get("type")
                 if msg_type == "ping":
+                    # Y2: Ping keeps WebSocket transport alive but is NOT user activity.
                     await websocket.send_json({"type": "pong"})
                 elif msg_type in ("pty_input", "input"):
+                    last_activity = loop.time()
                     raw_text = str(msg.get("data", ""))
                     if msg_type == "input" and not raw_text.endswith("\n"):
                         raw_text += "\n"
                     encoded = raw_text.encode("utf-8", errors="replace")[:MAX_PTY_INPUT_BYTES]
                     await _write_pty_nonblocking(loop, master_fd, encoded)
                 elif msg_type == "resize":
+                    last_activity = loop.time()
                     terminal.resize_pty(master_fd, int(msg.get("cols") or 80), int(msg.get("rows") or 24))
         except WebSocketDisconnect:
             pass
@@ -475,7 +494,8 @@ async def terminal_websocket(
             if reader_task is not None:
                 reader_task.cancel()
             if proc is not None:
-                _reap_pty_process(proc)
+                # Y3: Run synchronous proc.wait() off the asyncio event loop.
+                await loop.run_in_executor(None, _reap_pty_process, proc)
             if master_fd >= 0:
                 try:
                     os.close(master_fd)
