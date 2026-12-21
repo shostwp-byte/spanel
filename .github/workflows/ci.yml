@@ -702,16 +702,16 @@ jobs:
 
           # --- PR-22 & R26: Strict helper.d root boundary (check exact error messages) ---
           sudo chmod 0664 /usr/local/lib/spanel-helper.d/00-common.sh
-          expect_fail_msg 'writable|mode|permission|invalid' helper fastcgi-cache-purge-domain shop.example.com
+          expect_fail_msg 'unsafe module permissions.*:664' helper fastcgi-cache-purge-domain shop.example.com
           sudo chmod 0644 /usr/local/lib/spanel-helper.d/00-common.sh
 
           sudo chown citestuser:citestuser /usr/local/lib/spanel-helper.d/00-common.sh
-          expect_fail_msg 'owner|root|uid|invalid' helper fastcgi-cache-purge-domain shop.example.com
+          expect_fail_msg 'unsafe module permissions' helper fastcgi-cache-purge-domain shop.example.com
           sudo chown root:root /usr/local/lib/spanel-helper.d/00-common.sh
 
           sudo mv /usr/local/lib/spanel-helper.d/00-common.sh /tmp/00-common-moved.sh
           sudo ln -s /tmp/00-common-moved.sh /usr/local/lib/spanel-helper.d/00-common.sh
-          expect_fail_msg 'symlink|invalid|missing' helper fastcgi-cache-purge-domain shop.example.com
+          expect_fail_msg 'missing or symlinked module' helper fastcgi-cache-purge-domain shop.example.com
           sudo rm -f /usr/local/lib/spanel-helper.d/00-common.sh
           sudo mv /tmp/00-common-moved.sh /usr/local/lib/spanel-helper.d/00-common.sh
           sudo chown root:root /usr/local/lib/spanel-helper.d/00-common.sh
