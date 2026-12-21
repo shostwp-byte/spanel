@@ -177,11 +177,43 @@ redis_socket_enable() {
   [[ ! -L "$legacy_conf" ]] || deny "refusing symlink at $legacy_conf"
   [[ ! -L "$sock" ]] || deny "refusing symlink at $sock"
 
-  # Create ~/.redis as the unprivileged user (never mkdir/chown inside /home as root).
-  if command -v runuser >/dev/null 2>&1; then
-    runuser -u "$linux_user" -- mkdir -p -m 0700 "$rdir"
+  local gid home_stat home_uid home_mode
+  gid="$(id -g "$linux_user")"
+  home_stat="$(stat -c '%u:%a' "$home_dir" 2>/dev/null || true)"
+  home_uid="${home_stat%%:*}"
+  home_mode="${home_stat#*:}"
+
+  if [[ "$home_uid" == "0" ]] && (( (8#${home_mode:-777} & 8#022) == 0 )); then
+    # SPanel SFTP-chroot home layout (/home/<user> is root:<user> 0751, non-writable by tenant):
+    # create/verify ~/.redis via O_NOFOLLOW + fchown/fchmod so symlinks can never be followed.
+    python3 - "$rdir" "$uid" "$gid" <<'PY' || deny "failed to prepare isolated redis directory $rdir"
+import os, stat, sys
+
+rdir, uid, gid = sys.argv[1], int(sys.argv[2]), int(sys.argv[3])
+try:
+    os.mkdir(rdir, 0o700)
+except FileExistsError:
+    pass
+fd = os.open(rdir, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+try:
+    st = os.fstat(fd)
+    if not stat.S_ISDIR(st.st_mode):
+        raise SystemExit("not a directory")
+    if st.st_uid not in (0, uid):
+        raise SystemExit(f"unexpected owner uid={st.st_uid}")
+    os.fchown(fd, uid, gid)
+    os.fchmod(fd, 0o700)
+finally:
+    os.close(fd)
+PY
   else
-    su -s /bin/bash "$linux_user" -c 'mkdir -p -m 0700 "$1"' -- _ "$rdir"
+    # Non-chroot user-owned home: create ~/.redis as the unprivileged user
+    # (never mkdir/chown inside a user-writable directory as root).
+    if command -v runuser >/dev/null 2>&1; then
+      runuser -u "$linux_user" -- mkdir -p -m 0700 "$rdir"
+    else
+      su -s /bin/bash "$linux_user" -c 'mkdir -p -m 0700 "$1"' -- _ "$rdir"
+    fi
   fi
   [[ ! -L "$rdir" && -d "$rdir" ]] || deny "refusing non-directory or symlink at $rdir"
   [[ ! -L "$legacy_conf" ]] || deny "refusing symlink at $legacy_conf"
@@ -248,7 +280,7 @@ DROPIN
   for _pool_file in "${_pool_candidates[@]}"; do
     [[ -f "$_pool_file" && ! -L "$_pool_file" ]] || continue
     if grep -q '^php_admin_value\[open_basedir\]' "$_pool_file" && ! grep -qF "${rdir}" "$_pool_file"; then
-      sed -i "s|:/usr/share/php\$|:${rdir}:/usr/share/php|" "$_pool_file"
+      sed -i "s|:/usr/share/php[[:space:]]*\$|:${rdir}:/usr/share/php|" "$_pool_file"
       _updated_pools+=("$_pool_file")
     fi
   done

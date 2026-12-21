@@ -679,14 +679,21 @@ jobs:
           expect_fail_msg 'refusing symlink' helper redis-socket-enable citestuser 64
           sudo rm -f /home/citestuser/.redis
 
-          # --- V2 & X2 happy path: /etc/spanel is 0750 root:spanel, config lives in /etc/spanel-redis/ (0755) ---
+          # --- V2, X2 & SFTP-chroot home parity: /etc/spanel is 0750 root:spanel AND /home/<user> is 0751 root:<user> ---
           test "$(sudo stat -c '%U:%G:%a' /etc/spanel)" = "root:spanel:750"
+          sudo chown root:citestuser /home/citestuser
+          sudo chmod 0751 /home/citestuser
+          test "$(sudo stat -c '%U:%G:%a' /home/citestuser)" = "root:citestuser:751"
           helper redis-socket-enable citestuser 64
+          test "$(sudo stat -c '%U:%G:%a' /home/citestuser/.redis)" = "citestuser:citestuser:700"
           test -f /etc/spanel-redis/citestuser.conf
           sudo test ! -e /home/citestuser/.redis/redis.conf
           test "$(sudo stat -c '%U:%G:%a' /etc/spanel-redis/citestuser.conf)" = "root:citestuser:640"
           sudo systemctl is-active --quiet spanel-redis@citestuser.service
           sudo test -S /home/citestuser/.redis/redis.sock
+          test "$(sudo -u citestuser redis-cli -s /home/citestuser/.redis/redis.sock PING)" = "PONG"
+          # Idempotent re-enable / limit update on root-owned chroot home
+          helper redis-socket-enable citestuser 128
           test "$(sudo -u citestuser redis-cli -s /home/citestuser/.redis/redis.sock PING)" = "PONG"
           helper redis-socket-disable citestuser
           test ! -e /etc/spanel-redis/citestuser.conf
