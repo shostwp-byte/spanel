@@ -921,7 +921,8 @@ render_php_pool_conf() {
       esac
     done < "$sec_file"
   fi
-  local open_basedir_line="php_admin_value[open_basedir] = ${target}:${sess_dir}:${upload_dir}:/usr/share/php"
+  local redis_dir="/home/${user}/.redis"
+  local open_basedir_line="php_admin_value[open_basedir] = ${target}:${sess_dir}:${upload_dir}:${redis_dir}:/usr/share/php"
   if [[ "$open_basedir_enabled" == "0" ]]; then
     open_basedir_line="; open_basedir disabled by SPanel per-site policy"
   fi

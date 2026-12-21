@@ -230,6 +230,32 @@ MemorySwapMax=0
 DROPIN
   systemctl daemon-reload
   systemctl enable --now "spanel-redis@${linux_user}.service"
+
+  # Ensure existing PHP-FPM pools for this user allow /home/<user>/.redis in open_basedir
+  # so WordPress cache plugins (Redis Object Cache, LiteSpeed, W3TC) can stat & connect to the Unix socket.
+  local _pool_file _updated_pools=()
+  local _pool_candidates=()
+  if [[ -d "/etc/spanel/php-fpm" ]]; then
+    while IFS= read -r -d '' _pool_file; do
+      _pool_candidates+=("$_pool_file")
+    done < <(find /etc/spanel/php-fpm -maxdepth 4 -type f -path "*/${linux_user}/pool.d/spanel-${linux_user}-*.conf" -print0 2>/dev/null)
+  fi
+  if [[ -d "/etc/php" ]]; then
+    while IFS= read -r -d '' _pool_file; do
+      _pool_candidates+=("$_pool_file")
+    done < <(find /etc/php -maxdepth 4 -type f -path "*/fpm/pool.d/spanel-${linux_user}-*.conf" -print0 2>/dev/null)
+  fi
+  for _pool_file in "${_pool_candidates[@]}"; do
+    [[ -f "$_pool_file" && ! -L "$_pool_file" ]] || continue
+    if grep -q '^php_admin_value\[open_basedir\]' "$_pool_file" && ! grep -qF "${rdir}" "$_pool_file"; then
+      sed -i "s|:/usr/share/php\$|:${rdir}:/usr/share/php|" "$_pool_file"
+      _updated_pools+=("$_pool_file")
+    fi
+  done
+  if (( ${#_updated_pools[@]} > 0 )) && declare -F reload_php_pool_owners >/dev/null 2>&1; then
+    reload_php_pool_owners "${_updated_pools[@]}" >/dev/null 2>&1 || true
+  fi
+
   echo "redis_socket=${sock}"
 }
 

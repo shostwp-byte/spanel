@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Copy, Database, KeyRound, Plus, RefreshCw, ShieldCheck, Trash2 } from 'lucide-react';
+import { Copy, Database, KeyRound, Plus, RefreshCw, ShieldCheck, Trash2, Zap } from 'lucide-react';
 import { t } from '../i18n.js';
 import { confirmDialog } from './ui/ConfirmDialog.jsx';
 import { SectionCard } from './ui/SectionCard.jsx';
@@ -8,6 +8,7 @@ import { StatusBadge } from './ui/StatusBadge.jsx';
 export function PgRedisSection({ request, setNotice, copyText, initialState = null }) {
   const [state, setState] = useState(initialState);
   const [pgName, setPgName] = useState('');
+  const [socketMemMb, setSocketMemMb] = useState(128);
   const [busy, setBusy] = useState(false);
   const [lastSecret, setLastSecret] = useState(null);
 
@@ -125,8 +126,43 @@ export function PgRedisSection({ request, setNotice, copyText, initialState = nu
     }
   }
 
+  async function handleEnableRedisSocket() {
+    setBusy(true);
+    try {
+      const res = await request('/pg-redis/redis/socket', {
+        method: 'POST',
+        body: JSON.stringify({ memory_mb: Number(socketMemMb || 128) }),
+      });
+      if (res) {
+        setNotice?.(t('Per-user Redis Unix socket active at {path}.', { path: res.socket_path }));
+        await load();
+      }
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleDisableRedisSocket() {
+    const ok = await confirmDialog(
+      t('Stop your isolated per-user Redis Unix socket? Websites using this socket will lose object cache until re-enabled.'),
+      { tone: 'danger' },
+    );
+    if (!ok) return;
+    setBusy(true);
+    try {
+      const res = await request('/pg-redis/redis/socket', { method: 'DELETE' });
+      if (res) {
+        setNotice?.(t('Per-user Redis Unix socket stopped.'));
+        await load();
+      }
+    } finally {
+      setBusy(false);
+    }
+  }
+
   const pgDbs = Array.isArray(state.postgres_databases) ? state.postgres_databases : [];
   const redisAcl = state.redis_acl || null;
+  const redisSocket = state.redis_socket || null;
 
   return (
     <div className="sp-ui-stack sp-ui-mt-md">
@@ -207,6 +243,78 @@ export function PgRedisSection({ request, setNotice, copyText, initialState = nu
                 ))}
               </div>
             )}
+          </div>
+        </SectionCard>
+
+        <SectionCard
+          title={t('Per-User Redis Unix Socket (WordPress Recommended)')}
+          badge={
+            <StatusBadge tone={redisSocket ? 'success' : state.redis_installed ? 'info' : 'neutral'}>
+              {redisSocket ? t('Socket Active') : state.redis_installed ? t('Ready') : t('Not installed')}
+            </StatusBadge>
+          }
+        >
+          <div className="sp-ui-stack-sm">
+            <p className="hint">
+              {t('Runs an isolated Redis instance dedicated to your account via Unix socket (no password needed). Recommended for WordPress cache plugins (Redis Object Cache, LiteSpeed Cache, W3 Total Cache) instead of system 127.0.0.1:6379.')}
+            </p>
+            {redisSocket && (
+              <div className="sp-ui-stack-sm">
+                <div className="sp-ui-kv-row">
+                  <span className="sp-ui-muted">{t('Unix Socket Path')}</span>
+                  <span className="sp-ui-inline-row" style={{ gap: '6px' }}>
+                    <code>{redisSocket.socket_path}</code>
+                    {copyText && (
+                      <button
+                        type="button"
+                        className="mini secondary-light icon-only"
+                        onClick={() => copyText(redisSocket.socket_path, 'redis_socket_path')}
+                        title={t('Copy socket path')}
+                      >
+                        <Copy size={12} />
+                      </button>
+                    )}
+                  </span>
+                </div>
+                <div className="sp-ui-kv-row">
+                  <span className="sp-ui-muted">{t('Memory Limit')}</span>
+                  <strong>{redisSocket.memory_mb || 128} MB</strong>
+                </div>
+                <div className="sp-ui-kv-row">
+                  <span className="sp-ui-muted">{t('WordPress Plugin Settings')}</span>
+                  <small className="sp-ui-muted">
+                    {t('Host')}: <code>{redisSocket.socket_path}</code> · {t('Port')}: <code>0</code>
+                  </small>
+                </div>
+              </div>
+            )}
+            <div className="sp-ui-inline-row" style={{ flexWrap: 'wrap', gap: '8px' }}>
+              <select
+                aria-label={t('Redis Memory Limit')}
+                value={socketMemMb}
+                onChange={e => setSocketMemMb(Number(e.target.value))}
+                disabled={busy || !state.redis_installed}
+                style={{ width: 'auto' }}
+              >
+                {[64, 128, 256, 512].map(mb => (
+                  <option key={mb} value={mb}>{mb} MB</option>
+                ))}
+              </select>
+              <button
+                type="button"
+                className="primary"
+                disabled={busy || !state.redis_installed}
+                onClick={handleEnableRedisSocket}
+              >
+                <Zap size={14} />
+                <span>{redisSocket ? t('Update Socket Limit') : t('Enable Per-User Redis Socket')}</span>
+              </button>
+              {redisSocket && (
+                <button type="button" className="danger" disabled={busy} onClick={handleDisableRedisSocket}>
+                  <Trash2 size={14} /> {t('Disable')}
+                </button>
+              )}
+            </div>
           </div>
         </SectionCard>
 

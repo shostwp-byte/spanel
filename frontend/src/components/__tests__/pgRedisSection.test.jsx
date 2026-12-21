@@ -22,12 +22,19 @@ describe('PgRedisSection PostgreSQL & Redis ACL UI (PR-14)', () => {
             host: '127.0.0.1',
             port: 6379,
           },
+          redis_socket: {
+            socket_path: '/home/alice/.redis/redis.sock',
+            memory_mb: 128,
+          },
         }}
       />
     );
 
     expect(html).toContain('PostgreSQL Databases');
     expect(html).toContain('alice_laravel');
+    expect(html).toContain('Per-User Redis Unix Socket');
+    expect(html).toContain('/home/alice/.redis/redis.sock');
+    expect(html).toContain('Socket Active');
     expect(html).toContain('Per-User Redis ACL');
     expect(html).toContain('user:alice:*');
     expect(html).toContain('Isolated ACL Active');

@@ -143,6 +143,11 @@ def test_wordpress_redis_object_cache_endpoint_dry_run_and_wp_config_block(tmp_p
         assert r_sock.json()["mode"] == "unix_socket"
         assert r_sock.json()["socket_path"] == "/home/customer1/.redis/redis.sock"
 
+        r_get = client.get("/api/wordpress-manager/7/redis-object-cache")
+        assert r_get.status_code == 200, r_get.text
+        assert r_get.json()["user_socket_active"] is True
+        assert r_get.json()["socket_path"] == "/home/customer1/.redis/redis.sock"
+
         r_acl = client.post(
             "/api/wordpress-manager/7/redis-object-cache",
             json={"enabled": True, "use_unix_socket": False},
@@ -158,8 +163,25 @@ def test_wordpress_redis_object_cache_endpoint_dry_run_and_wp_config_block(tmp_p
         assert r_off.status_code == 200, r_off.text
         assert r_off.json()["enabled"] is False
 
-        # V6: WP Redis config block renders valid PHP constants and strips cleanly
+        # V6 & v1.5.2: WP Redis config block renders valid PHP constants, parses status, and strips cleanly
         sample_wp = "<?php\ndefine('DB_NAME', 'wp');\n/* That's all, stop editing! */\nrequire_once ABSPATH . 'wp-settings.php';\n"
+        sock_block = wordpress_manager._render_wp_redis_block(
+            {
+                "WP_REDIS_SCHEME": "unix",
+                "WP_REDIS_PATH": "/home/customer1/.redis/redis.sock",
+                "WP_REDIS_PREFIX": "shop.example.com:",
+                "WP_CACHE": True,
+            }
+        )
+        merged_sock = wordpress_manager._apply_wp_redis_block(sample_wp, sock_block)
+        cfg_ok, mode, sock_p, pref = wordpress_manager._parse_wp_redis_status_from_config(merged_sock)
+        assert (cfg_ok, mode, sock_p, pref) == (
+            True,
+            "unix_socket",
+            "/home/customer1/.redis/redis.sock",
+            "shop.example.com:",
+        )
+
         block = wordpress_manager._render_wp_redis_block(
             {
                 "WP_REDIS_SCHEME": "tcp",
@@ -171,7 +193,9 @@ def test_wordpress_redis_object_cache_endpoint_dry_run_and_wp_config_block(tmp_p
         merged = wordpress_manager._apply_wp_redis_block(sample_wp, block)
         assert "define('WP_REDIS_PASSWORD', ['customer1', 'SafePass123456'])" in merged
         assert merged.index("BEGIN SPANEL REDIS") < merged.index("That's all, stop editing")
+        assert wordpress_manager._parse_wp_redis_status_from_config(merged)[1] == "acl"
         stripped = wordpress_manager._strip_wp_redis_block(merged)
         assert "WP_REDIS_PASSWORD" not in stripped
+        assert wordpress_manager._parse_wp_redis_status_from_config(stripped)[0] is False
     finally:
         pg_redis.set_state_path_for_tests(None)

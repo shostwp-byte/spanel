@@ -24,7 +24,7 @@ import {
   StatusBadge,
   Tabs,
 } from '../components/ui/index.js';
-import { PhpSecurityCard, WpStagingCard } from '../components/WpStagingCard.jsx';
+import { PhpSecurityCard, WpRedisCacheCard, WpStagingCard } from '../components/WpStagingCard.jsx';
 
 export function resolveWorkspaceSite(websites = [], domain = '') {
   const target = String(domain || '').trim().toLowerCase();
@@ -377,6 +377,10 @@ export function SiteWorkspacePage({
               </div>
             </div>
           </SectionCard>
+
+          {appType === 'wordpress' && canOpenWordPressManager && (
+            <WpRedisCacheCard site={site} request={request} setNotice={setNotice} />
+          )}
 
           {appType === 'wordpress' && canOpenWordPressManager && (
             <WpStagingCard site={site} request={request} setNotice={setNotice} />

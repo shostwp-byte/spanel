@@ -226,7 +226,7 @@ render_php_pool_conf {POOL} alice {SITE} /run/spanel-php/alice/{POOL}.sock
     assert values["listen.owner"] == ["www-data"] and values["listen.mode"] == ["0660"]
     assert values["slowlog"] == [f"/var/log/php/spanel-slow-{POOL}.log"]
     assert values["php_admin_value[open_basedir]"] == [
-        f"{SITE}:/var/lib/php/sessions/alice:/var/lib/php/uploads/alice:/usr/share/php"
+        f"{SITE}:/var/lib/php/sessions/alice:/var/lib/php/uploads/alice:/home/alice/.redis:/usr/share/php"
     ]
     assert values["pm.max_children"] == ["6"]
 

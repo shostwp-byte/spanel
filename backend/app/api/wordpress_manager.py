@@ -3302,6 +3302,80 @@ def _apply_wp_redis_block(wp_config_text: str, block: str) -> str:
     return cleaned + sep + block + "\n"
 
 
+def _parse_wp_redis_status_from_config(wp_config_text: str) -> tuple[bool, str, str, str]:
+    """Return (configured, mode, socket_path, prefix) from SPanel's managed wp-config.php block."""
+    if not wp_config_text or _WP_REDIS_BLOCK_BEGIN not in wp_config_text:
+        return False, "disabled", "", ""
+    m_block = re.search(
+        re.escape(_WP_REDIS_BLOCK_BEGIN) + r"(.*?)" + re.escape(_WP_REDIS_BLOCK_END),
+        wp_config_text,
+        re.DOTALL,
+    )
+    if not m_block:
+        return False, "disabled", "", ""
+    body = m_block.group(1)
+    m_scheme = re.search(r"define\('WP_REDIS_SCHEME',\s*'([^']+)'\)", body)
+    m_path = re.search(r"define\('WP_REDIS_PATH',\s*'([^']+)'\)", body)
+    m_prefix = re.search(r"define\('WP_REDIS_PREFIX',\s*'([^']+)'\)", body)
+    scheme = (m_scheme.group(1) if m_scheme else "").strip().lower()
+    mode = "unix_socket" if scheme == "unix" else ("acl" if scheme == "tcp" else "configured")
+    return True, mode, (m_path.group(1) if m_path else ""), (m_prefix.group(1) if m_prefix else "")
+
+
+@router.get("/{website_id}/redis-object-cache")
+def get_wordpress_redis_object_cache_status(
+    website_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Inspect isolated Per-User Redis Object Cache state for a WordPress site."""
+    from app.services import pg_redis as pg_redis_svc
+
+    site = _get_accessible_website(website_id, db, current_user)
+    linux_user, site_root, wp_dir = _resolve_site_paths(site, db)
+    site_owner = db.query(User).filter(User.id == site.owner_id).first()
+    owner_username = site_owner.username if site_owner else linux_user
+
+    caps = pg_redis_svc.capabilities()
+    user_socket = pg_redis_svc.get_user_redis_socket(site.owner_id, owner_username=owner_username)
+    user_acl = pg_redis_svc.get_user_redis_acl(site.owner_id, owner_username=owner_username)
+
+    configured = False
+    mode = "disabled"
+    socket_path = user_socket.get("socket_path", "") if isinstance(user_socket, dict) else f"/home/{linux_user}/.redis/redis.sock"
+    prefix = f"{site.domain}:"
+    dropin_exists = False
+
+    if not settings.command_dry_run:
+        existing_cfg = _read_wp_file_text(wp_dir, "wp-config.php", linux_user=linux_user, site_root=site_root)
+        configured, parsed_mode, parsed_sock, parsed_prefix = _parse_wp_redis_status_from_config(existing_cfg)
+        if configured:
+            mode = parsed_mode
+            if parsed_sock:
+                socket_path = parsed_sock
+            if parsed_prefix:
+                prefix = parsed_prefix
+        dropin_exists = wordpress_live.wp_path_exists(
+            wp_dir,
+            "wp-content/object-cache.php",
+            linux_user=linux_user,
+            site_root=site_root,
+        )
+
+    return {
+        "enabled": bool(configured and (dropin_exists or settings.command_dry_run)),
+        "wp_config_configured": configured,
+        "object_cache_dropin": dropin_exists,
+        "domain": site.domain,
+        "mode": mode if configured else "disabled",
+        "socket_path": socket_path,
+        "prefix": prefix,
+        "redis_installed": bool(caps.get("redis_installed")),
+        "user_socket_active": bool(user_socket),
+        "user_acl_active": bool(user_acl),
+    }
+
+
 @router.post("/{website_id}/redis-object-cache")
 def toggle_wordpress_redis_object_cache(
     website_id: int,
@@ -3335,11 +3409,14 @@ def toggle_wordpress_redis_object_cache(
         return {"enabled": False, "domain": site.domain, "mode": "disabled"}
 
     if payload.use_unix_socket:
-        cfg = pg_redis_svc.provision_user_redis_socket(
-            owner_id=site.owner_id,
-            linux_user=linux_user,
-            owner_username=owner_username,
-        )
+        try:
+            cfg = pg_redis_svc.provision_user_redis_socket(
+                owner_id=site.owner_id,
+                linux_user=linux_user,
+                owner_username=owner_username,
+            )
+        except (ValueError, RuntimeError) as exc:
+            raise HTTPException(status_code=500, detail=f"Failed to start per-user Redis socket: {exc}") from exc
         constants: Dict[str, Any] = {
             "WP_REDIS_SCHEME": "unix",
             "WP_REDIS_PATH": cfg["socket_path"],
@@ -3347,11 +3424,14 @@ def toggle_wordpress_redis_object_cache(
             "WP_CACHE": True,
         }
     else:
-        cfg = pg_redis_svc.provision_user_redis_acl(
-            owner_id=site.owner_id,
-            owner_username=owner_username,
-            rotate=False,
-        )
+        try:
+            cfg = pg_redis_svc.provision_user_redis_acl(
+                owner_id=site.owner_id,
+                owner_username=owner_username,
+                rotate=False,
+            )
+        except (ValueError, RuntimeError) as exc:
+            raise HTTPException(status_code=500, detail=f"Failed to configure per-user Redis ACL: {exc}") from exc
         constants = {
             "WP_REDIS_SCHEME": "tcp",
             "WP_REDIS_HOST": cfg["host"],
@@ -3368,8 +3448,20 @@ def toggle_wordpress_redis_object_cache(
             raise HTTPException(status_code=400, detail="wp-config.php not found in WordPress directory.")
         updated_cfg = _apply_wp_redis_block(existing_cfg, _render_wp_redis_block(constants))
         _write_wp_file_text(linux_user, site_root, wp_dir, "wp-config.php", updated_cfg, mode="0640")
-        _run_wp_cli(linux_user, php_ver, wp_dir, ["plugin", "install", "redis-cache", "--activate"])
-        _run_wp_cli(linux_user, php_ver, wp_dir, ["redis", "enable"])
+        chk = _run_wp_cli(linux_user, php_ver, wp_dir, ["plugin", "is-installed", "redis-cache"])
+        if chk.returncode == 0:
+            act = _run_wp_cli(linux_user, php_ver, wp_dir, ["plugin", "activate", "redis-cache"])
+        else:
+            act = _run_wp_cli(linux_user, php_ver, wp_dir, ["plugin", "install", "redis-cache", "--activate"])
+        if act.returncode != 0:
+            err = (act.stderr or act.stdout or "Failed to activate redis-cache plugin").strip()[-300:]
+            raise HTTPException(status_code=500, detail=f"Redis Object Cache plugin error: {err}")
+        en = _run_wp_cli(linux_user, php_ver, wp_dir, ["redis", "enable"])
+        if en.returncode != 0:
+            en = _run_wp_cli(linux_user, php_ver, wp_dir, ["redis", "enable", "--force"])
+        if en.returncode != 0:
+            err = (en.stderr or en.stdout or "Failed to enable Redis object cache drop-in").strip()[-300:]
+            raise HTTPException(status_code=500, detail=f"Failed to enable Redis Object Cache: {err}")
 
     return {
         "enabled": True,
