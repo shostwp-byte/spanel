@@ -248,6 +248,13 @@ def test_r27_live_staging_create_push_delete_with_real_helper_mariadb_and_nginx(
         # Ensure custom include file exists for nginx -t
         custom_inc = Path(nginx.custom_include_path(domain))
         assert custom_inc.exists(), f"Expected CI setup to create {custom_inc}"
+        # Unprivileged `spanel` user cannot bind port 80 during `nginx -t`; bind high port 18080
+        # while validating the exact rendered vhost directives verbatim.
+        vhost_test_file = tmp_path / f"{domain}.test.conf"
+        vhost_test_file.write_text(
+            vhost_text.replace("listen 80;", "listen 18080;").replace("listen [::]:80;", "listen [::]:18080;"),
+            encoding="utf-8",
+        )
         test_nginx_conf = tmp_path / "nginx-test.conf"
         test_nginx_conf.write_text(
             f"""
@@ -267,7 +274,7 @@ def test_r27_live_staging_create_push_delete_with_real_helper_mariadb_and_nginx(
                 map $upstream_http_permissions_policy $spanel_pp_magnetometer {{ default "magnetometer=()"; ~*magnetometer= ""; }}
                 map $upstream_http_permissions_policy $spanel_pp_gyroscope {{ default "gyroscope=()"; ~*gyroscope= ""; }}
                 map $upstream_http_permissions_policy $spanel_pp_accelerometer {{ default "accelerometer=()"; ~*accelerometer= ""; }}
-                include {vhost_file};
+                include {vhost_test_file};
             }}
             """,
             encoding="utf-8",
