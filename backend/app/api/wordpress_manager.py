@@ -3272,8 +3272,8 @@ class WpRedisTogglePayload(BaseModel):
     use_unix_socket: bool = True
 
 
-_WP_REDIS_BLOCK_BEGIN = "/* BEGIN SPANEL REDIS OBJECT CACHE */"
-_WP_REDIS_BLOCK_END = "/* END SPANEL REDIS OBJECT CACHE */"
+_WP_REDIS_BLOCK_BEGIN = wordpress_live.WP_REDIS_BLOCK_BEGIN
+_WP_REDIS_BLOCK_END = wordpress_live.WP_REDIS_BLOCK_END
 
 
 def _php_single_quoted(val: str) -> str:
@@ -3298,23 +3298,11 @@ def _render_wp_redis_block(constants: Dict[str, Any]) -> str:
 
 
 def _strip_wp_redis_block(wp_config_text: str) -> str:
-    pattern = re.compile(
-        re.escape(_WP_REDIS_BLOCK_BEGIN) + r".*?" + re.escape(_WP_REDIS_BLOCK_END) + r"\n?",
-        re.DOTALL,
-    )
-    return pattern.sub("", wp_config_text)
+    return wordpress_live.strip_wp_redis_block(wp_config_text)
 
 
 def _apply_wp_redis_block(wp_config_text: str, block: str) -> str:
-    cleaned = _strip_wp_redis_block(wp_config_text)
-    if not block:
-        return cleaned
-    for marker in ("/* That's all, stop editing!", "/* Add any custom values", "require_once ABSPATH"):
-        idx = cleaned.find(marker)
-        if idx != -1:
-            return cleaned[:idx] + block + "\n\n" + cleaned[idx:]
-    sep = "\n" if cleaned.endswith("\n") else "\n\n"
-    return cleaned + sep + block + "\n"
+    return wordpress_live.apply_wp_redis_block(wp_config_text, block)
 
 
 def _parse_wp_redis_status_from_config(wp_config_text: str) -> tuple[bool, str, str, str]:
@@ -3358,7 +3346,7 @@ def get_wordpress_redis_object_cache_status(
     configured = False
     mode = "disabled"
     socket_path = user_socket.get("socket_path", "") if isinstance(user_socket, dict) else f"/home/{linux_user}/.redis/redis.sock"
-    prefix = f"{site.domain}:"
+    prefix = wordpress_live.wp_redis_prefix_for(site.id, site.domain)
     dropin_exists = False
 
     if not settings.command_dry_run:
@@ -3432,10 +3420,12 @@ def toggle_wordpress_redis_object_cache(
             )
         except (ValueError, RuntimeError) as exc:
             raise HTTPException(status_code=500, detail=f"Failed to start per-user Redis socket: {exc}") from exc
+        site_prefix = wordpress_live.wp_redis_prefix_for(site.id, site.domain)
         constants: Dict[str, Any] = {
             "WP_REDIS_SCHEME": "unix",
             "WP_REDIS_PATH": cfg["socket_path"],
-            "WP_REDIS_PREFIX": f"{site.domain}:",
+            "WP_REDIS_PREFIX": site_prefix,
+            "WP_CACHE_KEY_SALT": site_prefix,
             "WP_CACHE": True,
         }
     else:
@@ -3447,12 +3437,16 @@ def toggle_wordpress_redis_object_cache(
             )
         except (ValueError, RuntimeError) as exc:
             raise HTTPException(status_code=500, detail=f"Failed to configure per-user Redis ACL: {exc}") from exc
+        site_prefix = wordpress_live.wp_redis_prefix_for(
+            site.id, site.domain, acl_prefix=cfg["key_prefix"]
+        )
         constants = {
             "WP_REDIS_SCHEME": "tcp",
             "WP_REDIS_HOST": cfg["host"],
             "WP_REDIS_PORT": int(cfg["port"]),
             "WP_REDIS_PASSWORD": [cfg["redis_username"], cfg["password"]],
-            "WP_REDIS_PREFIX": f"{cfg['key_prefix'].rstrip('*')}{site.domain}:",
+            "WP_REDIS_PREFIX": site_prefix,
+            "WP_CACHE_KEY_SALT": site_prefix,
             "WP_CACHE": True,
         }
 

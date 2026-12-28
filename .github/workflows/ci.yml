@@ -580,11 +580,15 @@ jobs:
           # - PYSEC-2026-2858 (CVE-2026-44405, CVSS 3.4 Low — paramiko 3.4.0 rsakey.py allows legacy
           #   ssh-rsa/SHA-1; fixed in breaking 5.0.0 major bump. Mitigated via strict SHA-256 host-key
           #   pinning + disabled_algorithms for ssh-rsa in SSH/SFTP clients.)
+          # - CVE-2026-137940 (Pillow 13.0.0 ImageMath INT32_MIN/-1 DoS: Pillow 13.1.0 not yet published
+          #   on PyPI; Pillow is only pulled transitively by qrcode[pil] for internal TOTP QR generation
+          #   and SPanel never calls ImageMath or decodes untrusted images with Pillow.)
           # Any OTHER / newly introduced CVE immediately fails CI.
           pip-audit -r backend/requirements.txt --progress-spinner off \
             --ignore-vuln PYSEC-2026-4298 \
             --ignore-vuln PYSEC-2026-1325 \
-            --ignore-vuln PYSEC-2026-2858
+            --ignore-vuln PYSEC-2026-2858 \
+            --ignore-vuln CVE-2026-137940
 
   helper-pg-redis-integration:
     name: Helper integration (PostgreSQL, Redis, FastCGI & strict helper.d)

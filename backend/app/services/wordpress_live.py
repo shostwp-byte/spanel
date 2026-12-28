@@ -44,6 +44,74 @@ WP_MEMORY_LIMIT_RE = re.compile(r"^\d{1,5}[MG]$")
 WP_POST_REVISIONS_RE = re.compile(r"^(true|false|\d{1,4})$")
 _TOOLKIT_STATE_LOCK = threading.RLock()
 
+WP_REDIS_BLOCK_BEGIN = "/* BEGIN SPANEL REDIS OBJECT CACHE */"
+WP_REDIS_BLOCK_END = "/* END SPANEL REDIS OBJECT CACHE */"
+_WP_REDIS_BLOCK_RE = re.compile(
+    re.escape(WP_REDIS_BLOCK_BEGIN) + r".*?" + re.escape(WP_REDIS_BLOCK_END) + r"[ \t]*\r?\n?",
+    re.DOTALL,
+)
+_WP_REDIS_DEFINE_RE = re.compile(
+    r"^[ \t]*define\s*\(\s*['\"](?:WP_REDIS_[A-Z0-9_]+|WP_CACHE_KEY_SALT|WP_CACHE)['\"]\s*,.*?\)\s*;\s*\r?\n?",
+    re.MULTILINE | re.DOTALL,
+)
+_WP_CACHE_KEY_SALT_DEFINE_RE = re.compile(
+    r"^[ \t]*define\s*\(\s*['\"]WP_CACHE_KEY_SALT['\"]\s*,.*?\)\s*;",
+    re.MULTILINE | re.DOTALL,
+)
+
+
+def wp_redis_prefix_for(
+    site_id: int,
+    domain: str,
+    *,
+    acl_prefix: str = "",
+    subpath: str = "",
+) -> str:
+    """Build a unique per-site Redis key prefix / WP_CACHE_KEY_SALT.
+
+    Includes both sanitized domain and stable numeric site_id (plus subpath when
+    present) so two WordPress installs under the same Linux user sharing one
+    per-user Redis Unix socket never collide on keys such as alloptions/siteurl.
+    """
+    clean_domain = re.sub(r"[^a-zA-Z0-9._-]", "", (domain or "").strip()) or "site"
+    clean_sub = re.sub(r"[^a-zA-Z0-9._/-]", "", (subpath or "").strip().strip("/")).replace("/", "_")
+    base = f"{clean_domain}:s{int(site_id)}:{clean_sub}:" if clean_sub else f"{clean_domain}:s{int(site_id)}:"
+    clean_acl = (acl_prefix or "").rstrip("*")
+    return f"{clean_acl}{base}"
+
+
+def extract_wp_redis_block(wp_config_text: str) -> str:
+    match = _WP_REDIS_BLOCK_RE.search(wp_config_text or "")
+    return match.group(0).strip() if match else ""
+
+
+def extract_wp_cache_key_salt_line(wp_config_text: str) -> str:
+    match = _WP_CACHE_KEY_SALT_DEFINE_RE.search(wp_config_text or "")
+    return match.group(0).strip() if match else ""
+
+
+def strip_wp_redis_block(wp_config_text: str) -> str:
+    return _WP_REDIS_BLOCK_RE.sub("", wp_config_text or "")
+
+
+def strip_all_wp_redis_config(wp_config_text: str) -> str:
+    """Remove SPanel Redis block and any standalone WP_REDIS_* / WP_CACHE_KEY_SALT / WP_CACHE defines."""
+    cleaned = strip_wp_redis_block(wp_config_text or "")
+    cleaned = _WP_REDIS_DEFINE_RE.sub("", cleaned)
+    return cleaned
+
+
+def apply_wp_redis_block(wp_config_text: str, block: str) -> str:
+    cleaned = strip_wp_redis_block(wp_config_text or "")
+    if not block:
+        return cleaned
+    for marker in ("/* That's all, stop editing!", "/* Add any custom values", "require_once ABSPATH"):
+        idx = cleaned.find(marker)
+        if idx != -1:
+            return cleaned[:idx] + block + "\n\n" + cleaned[idx:]
+    sep = "\n" if cleaned.endswith("\n") else "\n\n"
+    return cleaned + sep + block + "\n"
+
 
 def toolkit_state_path() -> Path:
     """Return a panel-owned state file path (never in /tmp)."""
@@ -1411,6 +1479,28 @@ def execute_live_clone_or_sync(
         force_new_db or (act == "clone" and (same_site_subpath or bool(target_subpath.strip("/"))))
     )
 
+    # Snapshot target's own Redis cache configuration BEFORE any file sync so:
+    # - act=="clone" (Clone / Create Staging) strips all source Redis config & drop-in
+    #   (prevents sharing WP_REDIS_PREFIX / WP_CACHE_KEY_SALT over the same per-user socket).
+    # - act=="sync" (Push-to-Live / Sync) preserves the target's own Redis block & drop-in
+    #   status instead of overwriting them with the source's prefix or drop-in.
+    existing_target_redis_block = ""
+    existing_target_cache_salt_line = ""
+    existing_target_had_dropin = False
+    if act == "sync":
+        existing_target_cfg = (
+            read_wp_file_text(
+                target_wp_dir, "wp-config.php", linux_user=target_linux_user, site_root=target_site_root
+            )
+            or ""
+        )
+        existing_target_redis_block = extract_wp_redis_block(existing_target_cfg)
+        if not existing_target_redis_block:
+            existing_target_cache_salt_line = extract_wp_cache_key_salt_line(existing_target_cfg)
+        existing_target_had_dropin = wp_path_exists(
+            target_wp_dir, "wp-content/object-cache.php", linux_user=target_linux_user, site_root=target_site_root
+        )
+
     target_db_acc = None
     if target_db_name_override:
         target_db_acc = (
@@ -1656,13 +1746,27 @@ def execute_live_clone_or_sync(
         _cleanup_created_clone_db()
         raise
 
-    target_cfg = src_cfg_text or wordpress._render_wp_config(
-        clone_db_name, clone_db_user, clone_db_pass, table_prefix=src_prefix
+    target_cfg = strip_all_wp_redis_config(
+        src_cfg_text
+        or wordpress._render_wp_config(
+            clone_db_name, clone_db_user, clone_db_pass, table_prefix=src_prefix
+        )
     )
+    if act == "sync":
+        if existing_target_redis_block:
+            target_cfg = apply_wp_redis_block(target_cfg, existing_target_redis_block)
+        elif existing_target_cache_salt_line:
+            target_cfg = apply_wp_redis_block(target_cfg, existing_target_cache_salt_line)
     target_cfg = set_wp_config_constant_fn(target_cfg, "DB_NAME", f"'{clone_db_name}'")
     target_cfg = set_wp_config_constant_fn(target_cfg, "DB_USER", f"'{clone_db_user}'")
     target_cfg = set_wp_config_constant_fn(target_cfg, "DB_PASSWORD", f"'{clone_db_pass}'")
     write_wp_file_text(target_linux_user, target_site_root, target_wp_dir, "wp-config.php", target_cfg, "0640")
+
+    # Isolate Redis object-cache drop-in:
+    # - Cloned / staging installs must start with Redis cache disabled (remove copied drop-in).
+    # - Synced installs only keep drop-in if target already had one enabled before sync.
+    if act == "clone" or not existing_target_had_dropin:
+        delete_wp_path(target_linux_user, target_site_root, target_wp_dir, "wp-content/object-cache.php")
 
     src_scheme = "https" if site.ssl_enabled else "http"
     dst_scheme = "https" if target_site.ssl_enabled else "http"
@@ -1685,6 +1789,18 @@ def execute_live_clone_or_sync(
                 target_wp_dir,
                 ["search-replace", "--all-tables", "--precise", "--skip-plugins", "--skip-themes", "--", src_url, dst_url],
             )
+        if act == "sync" and existing_target_had_dropin and not settings.command_dry_run:
+            # Flush target object cache so post-push DB updates take effect immediately.
+            try:
+                run_wp_cli(
+                    target_linux_user,
+                    target_php_ver,
+                    target_wp_dir,
+                    ["cache", "flush"],
+                    skip_plugins=False,
+                )
+            except Exception:
+                pass
 
     try:
         from app.api.websites import _rewrite_website_vhost
