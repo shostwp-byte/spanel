@@ -77,6 +77,9 @@ PART21 = {
     # v1.5.2: Per-User Redis Unix Socket UI & WordPress 1-Click Redis Object Cache
     "Per-user Redis Unix socket active at {path}.": "Redis Unix socket riêng cho user đã bật tại {path}.",
     "Stop your isolated per-user Redis Unix socket? SPanel will automatically disable Redis Object Cache on any WordPress sites using this socket first so they do not return connection errors.": "Tắt Redis Unix socket riêng của tài khoản? SPanel sẽ tự động tắt Redis Object Cache trên các website WordPress đang dùng socket này trước để tránh lỗi mất kết nối.",
+    "Background job was cancelled.": "Tác vụ nền đã bị hủy.",
+    "PHP {version} installation is still running in the background. Check Job Queue for progress.": "Quá trình cài đặt PHP {version} vẫn đang chạy ngầm. Hãy kiểm tra tiến độ trong Hàng đợi tác vụ (Job Queue).",
+    "Use existing remote backup directory instead of creating a fresh backup": "Dùng thư mục backup có sẵn trên máy chủ cũ thay vì tạo bản sao lưu mới",
     "Per-user Redis Unix socket stopped.": "Đã tắt Redis Unix socket riêng của tài khoản.",
     "Per-User Redis Unix Socket (WordPress Recommended)": "Redis Unix Socket riêng (Khuyên dùng cho WordPress)",
     "Socket Active": "Socket đang chạy",

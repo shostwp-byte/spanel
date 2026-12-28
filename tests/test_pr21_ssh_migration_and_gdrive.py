@@ -141,6 +141,7 @@ def test_google_drive_backup_target_schema_and_remote_lifecycle(tmp_path, monkey
             return 204, {}, b""
         raise AssertionError(f"Unexpected HTTP call: {method} {url}")
 
+    import hashlib
     import io
 
     class _FakeStreamResp(io.BytesIO):
@@ -153,11 +154,20 @@ def test_google_drive_backup_target_schema_and_remote_lifecycle(tmp_path, monkey
         def __exit__(self, *args):
             return False
 
+    hello_meta = json.dumps(
+        {"size": "5", "md5Checksum": hashlib.md5(b"HELLO", usedforsecurity=False).hexdigest()}
+    ).encode("utf-8")
     monkeypatch.setattr(backup_gdrive, "_http_request", _fake_http)
     monkeypatch.setattr(
         backup_gdrive,
         "_open_google_url",
-        lambda url, **kw: _FakeStreamResp(b"HELLO") if "alt=media" in url else (_ for _ in ()).throw(AssertionError(url)),
+        lambda url, **kw: (
+            _FakeStreamResp(b"HELLO")
+            if "alt=media" in url
+            else _FakeStreamResp(hello_meta)
+            if "fields=size,md5Checksum" in url
+            else (_ for _ in ()).throw(AssertionError(url))
+        ),
     )
 
     chk = backup_remote.check(target)

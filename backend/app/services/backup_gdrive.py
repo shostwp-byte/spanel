@@ -19,6 +19,7 @@ Security & Reliability (Round 26):
 from __future__ import annotations
 
 import base64
+import hashlib
 import json
 import re
 import time
@@ -529,10 +530,12 @@ def upload(
                     offset = total_size
                     break
                 if status == 308:
-                    # Y9: Honor Range header from Google to know exact committed byte offset.
+                    # Y9 & P3-5: Honor Range header from Google to know exact committed byte offset.
+                    # Per Google resumable upload spec, HTTP 308 WITHOUT a Range header means
+                    # zero bytes were committed for this session so far — NEVER advance offset!
                     range_hdr = resp_headers.get("range", "").strip()
                     m = _RANGE_HEADER_RE.match(range_hdr)
-                    next_offset = int(m.group(1)) + 1 if m else (offset + len(chunk))
+                    next_offset = int(m.group(1)) + 1 if m else offset
                     if next_offset <= offset:
                         stalled_turns += 1
                         if stalled_turns > UPLOAD_MAX_RETRIES:
@@ -555,8 +558,26 @@ def upload(
     }
 
 
+def _fetch_file_integrity_meta(token: str, file_id: str) -> tuple[Optional[int], Optional[str]]:
+    """Fetch expected byte size and md5Checksum from Google Drive metadata (Z8)."""
+    meta_url = f"{DRIVE_API_BASE}/files/{file_id}?fields=size,md5Checksum&supportsAllDrives=true"
+    try:
+        with _open_google_url(meta_url, headers=_auth_headers(token), timeout=TIMEOUT) as resp:
+            raw = resp.read(65536)
+        parsed = json.loads(raw.decode("utf-8"))
+        if not isinstance(parsed, dict):
+            return None, None
+        raw_size = parsed.get("size")
+        expected_size = int(raw_size) if raw_size is not None and str(raw_size).isdigit() else None
+        raw_md5 = str(parsed.get("md5Checksum") or "").strip().lower()
+        expected_md5 = raw_md5 if len(raw_md5) == 32 else None
+        return expected_size, expected_md5
+    except (ValueError, UnicodeDecodeError):
+        return None, None
+
+
 def download(target, file_id: str, destination: str) -> str:
-    """Stream a Google Drive file directly to disk in 1 MB chunks (X13 — zero full-file RAM buffering)."""
+    """Stream a Google Drive file directly to disk in 1 MB chunks with size & MD5 integrity checks (X13 & Z8)."""
     clean_id = validate_folder_id(file_id)
     token = get_access_token(target)
     out = Path(destination)
@@ -564,13 +585,37 @@ def download(target, file_id: str, destination: str) -> str:
     tmp_out = out.with_name(f".{out.name}.part")
     url = f"{DRIVE_API_BASE}/files/{clean_id}?alt=media&supportsAllDrives=true"
     try:
+        meta_size, meta_md5 = _fetch_file_integrity_meta(token, clean_id)
+        bytes_written = 0
+        md5_hash = hashlib.md5(usedforsecurity=False)
+        content_length: Optional[int] = None
         with _open_google_url(url, headers=_auth_headers(token), timeout=300) as resp:
+            resp_headers = getattr(resp, "headers", None)
+            if resp_headers is not None:
+                cl_raw = resp_headers.get("Content-Length") or resp_headers.get("content-length")
+                if cl_raw is not None and str(cl_raw).strip().isdigit():
+                    content_length = int(str(cl_raw).strip())
             with tmp_out.open("wb") as fh:
                 while True:
                     chunk = resp.read(DOWNLOAD_CHUNK_SIZE)
                     if not chunk:
                         break
                     fh.write(chunk)
+                    bytes_written += len(chunk)
+                    if meta_md5:
+                        md5_hash.update(chunk)
+
+        if content_length is not None and bytes_written != content_length:
+            raise GoogleDriveError(
+                f"Google Drive download truncated ({bytes_written}/{content_length} bytes received)."
+            )
+        if meta_size is not None and bytes_written != meta_size:
+            raise GoogleDriveError(
+                f"Google Drive download size mismatch ({bytes_written}/{meta_size} bytes received)."
+            )
+        if meta_md5 is not None and md5_hash.hexdigest().lower() != meta_md5:
+            raise GoogleDriveError("Google Drive download MD5 checksum mismatch (corrupted transfer).")
+
         tmp_out.replace(out)
         return str(out)
     except GoogleDriveError:

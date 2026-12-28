@@ -2,6 +2,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import { Ban, Check, Cpu, Play, RotateCcw, Trash2, AlertCircle, Plus, RefreshCw } from 'lucide-react';
 import { useAppContext } from '../contexts/AppContext.jsx';
 import { t } from '../i18n.js';
+import { waitForBackgroundJob } from '../utils/jobPolling.js';
 import { confirmDialog } from '../components/ui/ConfirmDialog.jsx';
 
 export function PhpConfigPage({ request, isAdmin, loadServiceNames, loadPhpVersions, refreshAll, sortPhpVersions }) {
@@ -193,19 +194,6 @@ export function PhpConfigPage({ request, isAdmin, loadServiceNames, loadPhpVersi
     });
   }
 
-  async function waitForJob(jobId) {
-    for (let i = 0; i < 240; i += 1) {
-      await new Promise(resolve => setTimeout(resolve, 2500));
-      const job = await request(`/jobs/${jobId}`, { silent: true });
-      if (!job) continue;
-      if (job.status === 'done' || job.status === 'completed') return { ok: true, job };
-      if (job.status === 'failed' || job.status === 'error') {
-        throw new Error(job.error || job.message || t('Background job failed.'));
-      }
-    }
-    return { ok: true, timedOut: true };
-  }
-
   async function installPhpVersion(version) {
     if (busyRef.current) return;
     if (!(await confirmDialog(t('Install PHP {version}? This will install php{version}-fpm via apt.', { version })))) return;
@@ -216,8 +204,13 @@ export function PhpConfigPage({ request, isAdmin, loadServiceNames, loadPhpVersi
       );
       if (data?.queued && data?.job?.id) {
         setNotice(t('PHP {version} installation queued in background...', { version }));
-        const waited = await waitForJob(data.job.id);
-        if (!waited.timedOut) {
+        const waited = await waitForBackgroundJob(request, data.job.id, {
+          failedMessage: t('Background job failed.'),
+          cancelledMessage: t('Background job was cancelled.'),
+        });
+        if (waited.timedOut) {
+          setNotice(t('PHP {version} installation is still running in the background. Check Job Queue for progress.', { version }));
+        } else {
           setNotice(t('PHP {version} installed successfully.', { version }));
         }
         if (loadPhpVersions) await loadPhpVersions({ silent: true });

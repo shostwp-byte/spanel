@@ -386,7 +386,7 @@ export function SiteWorkspacePage({
             <WpStagingCard site={site} request={request} setNotice={setNotice} />
           )}
 
-          {['wordpress', 'php'].includes(appType) && (
+          {['wordpress', 'php', 'laravel'].includes(appType) && (
             <PhpSecurityCard site={site} request={request} setNotice={setNotice} />
           )}
         </div>
