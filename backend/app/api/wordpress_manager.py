@@ -282,6 +282,15 @@ def _save_toolkit_state(state: Dict[str, Any]) -> None:
     wordpress_live.save_toolkit_state_safe(state)
 
 
+def _update_toolkit_state_atomic(mutator_fn):
+    """Atomically reload, mutate, and persist toolkit state under the re-entrant lock (P3-8)."""
+    with wordpress_live._TOOLKIT_STATE_LOCK:
+        fresh = _load_toolkit_state()
+        result = mutator_fn(fresh)
+        _save_toolkit_state(fresh)
+        return result
+
+
 def _visible_custom_sets(state: Dict[str, Any], current_user: User) -> List[Dict[str, Any]]:
     raw_sets = state.get("custom_sets") or []
     if is_admin_role(getattr(current_user, "role", None)):
@@ -3590,7 +3599,7 @@ def create_wordpress_staging(
 
     target_linux_user, target_site_root, target_wp_dir = _resolve_site_paths(target_site, db, target_subpath)
 
-    # X7: Refuse to overwrite an existing directory when creating colocated staging.
+    # X7 & P3-7: Refuse to overwrite an existing directory (colocated) or non-empty site (cross-site).
     if target_site.id == site.id:
         if (
             wordpress_live.wp_path_exists(
@@ -3604,6 +3613,31 @@ def create_wordpress_staging(
             raise HTTPException(
                 status_code=409,
                 detail=f"Destination directory '{target_subpath}' already exists. Choose a different staging subpath.",
+            )
+    else:
+        has_existing_wp = wordpress_live.wp_path_exists(
+            target_wp_dir,
+            "wp-config.php",
+            linux_user=target_linux_user,
+            site_root=target_site_root,
+        )
+        non_placeholder_entries: List[str] = []
+        if not has_existing_wp and target_wp_dir.is_dir():
+            try:
+                non_placeholder_entries = [
+                    p.name
+                    for p in target_wp_dir.iterdir()
+                    if p.name not in {"index.html", ".well-known", "cgi-bin"}
+                ]
+            except OSError:
+                non_placeholder_entries = []
+        if has_existing_wp or non_placeholder_entries:
+            raise HTTPException(
+                status_code=409,
+                detail=(
+                    f"Target website '{target_site.domain}' already contains files or an existing WordPress installation. "
+                    "Use an empty domain or subdomain for cross-site staging."
+                ),
             )
 
     src_cfg_text = _read_wp_file_text(wp_dir, "wp-config.php", linux_user=linux_user, site_root=site_root)
@@ -3646,7 +3680,6 @@ def create_wordpress_staging(
         if payload.disable_indexing and not settings.command_dry_run:
             _run_wp_cli(target_linux_user, php_ver, target_wp_dir, ["option", "update", "blog_public", "0"])
 
-    live_inst = state.setdefault("instances", {}).setdefault(str(site.id), inst)
     staging_meta = {
         "active": True,
         "label": (payload.label or "Staging").strip(),
@@ -3661,8 +3694,16 @@ def create_wordpress_staging(
         "last_pushed_at": None,
         "last_pre_push_snapshot": None,
     }
-    live_inst["staging"] = staging_meta
-    _save_toolkit_state(state)
+    cloned_target_inst = (state.get("instances") or {}).get(str(target_site.id)) if not same_site else None
+
+    def _commit_staging_create(fresh_state: Dict[str, Any]) -> None:
+        fresh_insts = fresh_state.setdefault("instances", {})
+        fresh_live = fresh_insts.setdefault(str(site.id), {"installed": True})
+        fresh_live["staging"] = staging_meta
+        if not same_site and isinstance(cloned_target_inst, dict):
+            fresh_insts[str(target_site.id)] = cloned_target_inst
+
+    _update_toolkit_state_atomic(_commit_staging_create)
     log_action(db, current_user.id, "wp_staging_create", site.domain, staging_meta["url"], request=request)
     return {"exists": True, "domain": site.domain, "staging": staging_meta}
 
@@ -3718,6 +3759,7 @@ def push_wordpress_staging_to_live(
         owner_id=current_user.id,
         owner_username=current_user.username,
     ):
+        new_snap_entry: Optional[Dict[str, Any]] = None
         if payload.create_backup_snapshot:
             pre_push_snap_id = (
                 f"wp-prepush-{site.domain.replace('.', '-')}-"
@@ -3736,18 +3778,13 @@ def push_wordpress_staging_to_live(
                 require_db_dump=bool(payload.sync_database),
                 exclude_rel_paths=[staging_subpath] if same_site and staging_subpath else None,
             )
-            snaps = list(inst.get("snapshots") or [])
-            snaps.insert(
-                0,
-                {
-                    "id": pre_push_snap_id,
-                    "label": "Auto Pre-Push Recovery Point",
-                    "created_at": datetime.now(timezone.utc).isoformat(),
-                    "size_mb": snap_mb,
-                    "wp_version": inst.get("wp_version") or "6.7.2",
-                },
-            )
-            inst["snapshots"] = snaps
+            new_snap_entry = {
+                "id": pre_push_snap_id,
+                "label": "Auto Pre-Push Recovery Point",
+                "created_at": datetime.now(timezone.utc).isoformat(),
+                "size_mb": snap_mb,
+                "wp_version": inst.get("wp_version") or "6.7.2",
+            }
 
         stg_cfg_text = _read_wp_file_text(stg_wp_dir, "wp-config.php", linux_user=stg_linux_user, site_root=stg_site_root)
         stg_cfg = _parse_wp_config_details(stg_cfg_text)
@@ -3788,13 +3825,22 @@ def push_wordpress_staging_to_live(
         aliases = [a.domain for a in (getattr(site, "aliases", None) or []) if getattr(a, "domain", None)]
         nginx_svc.purge_site_fastcgi_cache(site.domain, aliases=aliases)
 
-    live_inst = state.setdefault("instances", {}).setdefault(str(site.id), inst)
-    staging["last_pushed_at"] = datetime.now(timezone.utc).isoformat()
+    pushed_at = datetime.now(timezone.utc).isoformat()
+    staging["last_pushed_at"] = pushed_at
     staging["last_pre_push_snapshot"] = pre_push_snap_id
-    live_inst["staging"] = staging
-    if pre_push_snap_id:
-        live_inst["snapshots"] = inst.get("snapshots", [])
-    _save_toolkit_state(state)
+
+    def _commit_staging_push(fresh_state: Dict[str, Any]) -> None:
+        fresh_live = fresh_state.setdefault("instances", {}).setdefault(str(site.id), {"installed": True})
+        fresh_stg = fresh_live.get("staging") if isinstance(fresh_live.get("staging"), dict) else dict(staging)
+        fresh_stg["last_pushed_at"] = pushed_at
+        fresh_stg["last_pre_push_snapshot"] = pre_push_snap_id
+        fresh_live["staging"] = fresh_stg
+        if new_snap_entry is not None:
+            fresh_snaps = list(fresh_live.get("snapshots") or [])
+            fresh_snaps.insert(0, new_snap_entry)
+            fresh_live["snapshots"] = fresh_snaps
+
+    _update_toolkit_state_atomic(_commit_staging_push)
     log_action(
         db,
         current_user.id,
@@ -3836,7 +3882,7 @@ def delete_wordpress_staging(
     )
     live_db_name = str(live_cfg.get("db_name") or inst.get("db_name") or "").strip()
 
-    # X5: Properly purge colocated staging directory via purge_wp_directory (rm-site, checked).
+    # X5 & P3-7: Properly purge staging directory via purge_wp_directory (rm-site, checked).
     if staging_subpath and target_site_id == site.id and _STAGING_SUBPATH_RE.fullmatch(staging_subpath):
         linux_user, site_root, stg_dir = _resolve_site_paths(site, db, staging_subpath)
         wordpress_live.purge_wp_directory(
@@ -3845,10 +3891,27 @@ def delete_wordpress_staging(
             stg_dir,
             recreate_empty_docroot=False,
         )
-    elif target_site_id != site.id:
-        state.get("instances", {}).pop(str(target_site_id), None)
+        # Z7: Remove the colocated staging subpath location block from the live vhost.
+        try:
+            from app.api.websites import _rewrite_website_vhost
 
-    # X5: Drop dedicated staging database & DatabaseAccount via wordpress_live (never drop live DB).
+            _rewrite_website_vhost(site, wp_staging_subpaths=[])
+        except Exception:
+            pass
+    elif target_site_id != site.id:
+        # P3-7: Purge cross-site staging files so deleting staging never leaves broken WP files
+        # pointing at the dropped staging database.
+        cross_site = db.query(Website).filter(Website.id == target_site_id).first()
+        if cross_site is not None and (cross_site.owner_id == site.owner_id or current_user.role == "admin"):
+            cross_user, cross_root, cross_wp_dir = _resolve_site_paths(cross_site, db, "")
+            wordpress_live.purge_wp_directory(
+                cross_user,
+                cross_root,
+                cross_wp_dir,
+                recreate_empty_docroot=True,
+            )
+
+    # X5 & P3-6: Drop dedicated staging database & DatabaseAccount via wordpress_live (never drop live DB).
     wordpress_live.drop_staging_database(
         db,
         owner_id=site.owner_id,
@@ -3857,7 +3920,13 @@ def delete_wordpress_staging(
         fallback_db_user=str(staging.get("db_user") or ""),
     )
 
-    inst["staging"] = None
-    _save_toolkit_state(state)
+    def _commit_staging_delete(fresh_state: Dict[str, Any]) -> None:
+        fresh_insts = fresh_state.setdefault("instances", {})
+        if str(site.id) in fresh_insts and isinstance(fresh_insts[str(site.id)], dict):
+            fresh_insts[str(site.id)]["staging"] = None
+        if target_site_id != site.id:
+            fresh_insts.pop(str(target_site_id), None)
+
+    _update_toolkit_state_atomic(_commit_staging_delete)
     log_action(db, current_user.id, "wp_staging_delete", site.domain, staging.get("url") or "", request=request)
     return {"deleted": True, "domain": site.domain}

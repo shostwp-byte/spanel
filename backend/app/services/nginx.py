@@ -38,6 +38,7 @@ HTTP_FLOOD_ZONES_FALLBACK = ["bash", "-lc", "cat >/tmp/spanel-http-flood-zones.c
 # from producing a config nginx will not load, not to ration the feature.
 MAX_BLOCKED_BOTS = 500
 MAX_BOT_NAME_LENGTH = 120
+_WP_STAGING_SUBPATH_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{1,31}$")
 WORDPRESS_CSP = (
     "default-src 'self' https: data: blob:; "
     "script-src 'self' 'unsafe-inline' 'unsafe-eval' https:; "
@@ -283,6 +284,88 @@ def _bot_block(bots: list[str]) -> str:
     return f"""    # SPANEL BOT BLOCK BEGIN
     if ($http_user_agent ~* "({alternation})") {{ return 403; }}
     # SPANEL BOT BLOCK END"""
+
+
+def normalize_wp_staging_subpaths(raw) -> list[str]:
+    """Validate and deduplicate active colocated WordPress staging subpaths."""
+    if not raw:
+        return []
+    candidates = [raw] if isinstance(raw, str) else list(raw)
+    result: list[str] = []
+    seen: set[str] = set()
+    for item in candidates:
+        sub = str(item or "").strip().strip("/").lower()
+        if not sub or sub in seen:
+            continue
+        if not _WP_STAGING_SUBPATH_RE.fullmatch(sub):
+            raise ValueError(f"Invalid WordPress staging subpath for Nginx: {sub[:40]}")
+        seen.add(sub)
+        result.append(sub)
+    return result
+
+
+def _wp_staging_subpaths_block(subpaths: list[str]) -> str:
+    """Render prefix location blocks for colocated WordPress staging subpaths (Z7).
+
+    Uses regular prefix `location /<subpath>/` (without `^~`) so Nginx regex
+    locations (`location ~ \\.php$`, static assets, upload PHP deny, dotfile deny)
+    still match inside the staging subpath while pretty permalinks such as
+    `/<subpath>/contact/` route to `/<subpath>/index.php?$query_string` instead
+    of falling through to the live site's `/index.php`.
+    """
+    parts: list[str] = ["    # SPANEL WP STAGING SUBPATHS BEGIN"]
+    for sub in subpaths:
+        parts.extend(
+            [
+                f"    location = /{sub}/wp-config.php {{",
+                "        deny all;",
+                "    }",
+                "",
+                f"    location = /{sub}/xmlrpc.php {{",
+                "        deny all;",
+                "        access_log off;",
+                "        log_not_found off;",
+                "    }",
+                "",
+                f"    location /{sub}/ {{",
+                f"        try_files $uri $uri/ /{sub}/index.php?$query_string;",
+                "    }",
+            ]
+        )
+    parts.append("    # SPANEL WP STAGING SUBPATHS END")
+    return "\n".join(parts)
+
+
+def wp_staging_subpaths_in_vhost(content: str) -> list[str]:
+    """Recover managed WordPress staging subpaths from an existing vhost config."""
+    match = re.search(
+        r"# SPANEL WP STAGING SUBPATHS BEGIN\n(.*?)\n\s*# SPANEL WP STAGING SUBPATHS END",
+        content or "",
+        re.DOTALL,
+    )
+    if not match:
+        return []
+    found = re.findall(r"location\s+/([a-z0-9][a-z0-9_-]{1,31})/\s*\{", match.group(1))
+    return normalize_wp_staging_subpaths(found)
+
+
+def _replace_wp_staging_subpaths_block(content: str, subpaths) -> str:
+    pattern = re.compile(
+        r"\n?[ \t]*# SPANEL WP STAGING SUBPATHS BEGIN\n.*?\n[ \t]*# SPANEL WP STAGING SUBPATHS END\n?",
+        re.DOTALL,
+    )
+    cleaned = pattern.sub("\n", content)
+    safe_subpaths = normalize_wp_staging_subpaths(subpaths)
+    if not safe_subpaths:
+        return cleaned.rstrip() + "\n"
+    block = _wp_staging_subpaths_block(safe_subpaths)
+    anchor = "\n    location / {"
+    if anchor in cleaned:
+        return cleaned.replace(anchor, f"\n{block}\n{anchor}", 1)
+    idx = cleaned.rfind("\n}")
+    if idx != -1:
+        return cleaned[:idx] + f"\n\n{block}\n" + cleaned[idx + 1:]
+    return cleaned.rstrip() + f"\n\n{block}\n"
 
 
 def _waf_block(domain: str) -> str:
@@ -1684,6 +1767,7 @@ def render_vhost(
     brotli_enabled: Optional[bool] = None,
     fastcgi_cache_enabled: Optional[bool] = None,
     fastcgi_cache_preset: str = "wordpress",
+    wp_staging_subpaths=None,
 ) -> str:
     server_names = _server_names(domain, aliases)
     safe_domain = server_names[0]
@@ -1744,6 +1828,8 @@ def render_vhost(
     # exactly the same thing. Done before the redirect vhosts are appended so
     # it lands in the primary server block, which is the one that serves.
     rendered = _replace_bot_block(rendered, blocked_bots)
+    if app_type in ("wordpress", "php") and wp_staging_subpaths is not None:
+        rendered = _replace_wp_staging_subpaths_block(rendered, wp_staging_subpaths)
     if app_type in ("wordpress", "php") and fastcgi_cache_enabled is not None:
         rendered = _replace_fastcgi_cache_blocks(rendered, bool(fastcgi_cache_enabled))
         preset = "laravel" if str(fastcgi_cache_preset or "").strip().lower() == "laravel" else "wordpress"
@@ -1856,6 +1942,7 @@ def rewrite_vhost(
     brotli_enabled: Optional[bool] = None,
     fastcgi_cache_enabled: Optional[bool] = None,
     fastcgi_cache_preset: Optional[str] = None,
+    wp_staging_subpaths=None,
 ) -> str:
     target = _vhost_path(domain)
     resolved_ip = bind_address or get_website_ip(_safe_domain(domain))
@@ -1869,6 +1956,8 @@ def rewrite_vhost(
             existing_disk = None
     if blocked_bots is None and existing_disk is not None:
         blocked_bots = blocked_bots_in_vhost(existing_disk)
+    if wp_staging_subpaths is None and existing_disk is not None and app_type in ("wordpress", "php"):
+        wp_staging_subpaths = wp_staging_subpaths_in_vhost(existing_disk)
     if existing_disk is not None:
         if brotli_enabled is None:
             brotli_enabled = "# SPANEL BROTLI BEGIN" in existing_disk
@@ -1900,6 +1989,7 @@ def rewrite_vhost(
         brotli_enabled=brotli_enabled,
         fastcgi_cache_enabled=fastcgi_cache_enabled,
         fastcgi_cache_preset=fastcgi_cache_preset or "wordpress",
+        wp_staging_subpaths=wp_staging_subpaths,
     )
     if settings.command_dry_run:
         return _append_redirect_vhosts(content, domain, redirects, ssl_cert_path, ssl_key_path, ssl_ca_path)

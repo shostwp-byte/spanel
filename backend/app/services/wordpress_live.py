@@ -358,18 +358,10 @@ def resolve_owned_wp_database(
     candidate_db_or_cfg: Any = None,
 ) -> Optional[DatabaseAccount]:
     """Return DatabaseAccount ONLY if owned by site.owner_id.
-    Never returns a database owned by another user or an unregistered system database."""
-    db_acc = (
-        db.query(DatabaseAccount)
-        .filter(
-            DatabaseAccount.website_id == site.id,
-            DatabaseAccount.owner_id == site.owner_id,
-        )
-        .first()
-    )
-    if db_acc is not None and db_acc.db_name.lower() not in mariadb.RESERVED_DATABASES:
-        return db_acc
-
+    Prefers an exact owned match for the DB_NAME configured in wp-config.php (Z3)
+    before falling back to the oldest DatabaseAccount attached to website_id,
+    so a secondary or staging database attached to the same website never shadows
+    the live database. Never returns another user's DB or a reserved system DB."""
     if isinstance(candidate_db_or_cfg, dict):
         clean_candidate = str(candidate_db_or_cfg.get("db_name") or "").strip()
     else:
@@ -396,7 +388,51 @@ def resolve_owned_wp_database(
                     db.rollback()
             return cand_acc
 
+    db_acc = (
+        db.query(DatabaseAccount)
+        .filter(
+            DatabaseAccount.website_id == site.id,
+            DatabaseAccount.owner_id == site.owner_id,
+        )
+        .order_by(DatabaseAccount.id.asc())
+        .first()
+    )
+    if db_acc is not None and db_acc.db_name.lower() not in mariadb.RESERVED_DATABASES:
+        return db_acc
+
     return None
+
+
+def _extract_wp_config_db_creds(wp_config_text: str) -> Dict[str, str]:
+    """Extract DB_NAME, DB_USER, DB_PASSWORD, and $table_prefix from wp-config.php."""
+    text_val = wp_config_text or ""
+    out: Dict[str, str] = {"db_name": "", "db_user": "", "db_password": "", "table_prefix": ""}
+    for key, const_name in (
+        ("db_name", "DB_NAME"),
+        ("db_user", "DB_USER"),
+        ("db_password", "DB_PASSWORD"),
+    ):
+        m = re.search(
+            rf"define\s*\(\s*['\"]{const_name}['\"]\s*,\s*['\"]([^'\"]*)['\"]\s*\)",
+            text_val,
+        )
+        if m:
+            out[key] = m.group(1)
+    pm = re.search(r"\$table_prefix\s*=\s*['\"]([A-Za-z0-9_]{2,24})['\"]\s*;", text_val)
+    if pm:
+        out["table_prefix"] = pm.group(1)
+    return out
+
+
+def _set_wp_table_prefix(wp_config_text: str, table_prefix: str) -> str:
+    if not table_prefix or not WP_PREFIX_RE.fullmatch(table_prefix):
+        return wp_config_text
+    return re.sub(
+        r"(\$table_prefix\s*=\s*)['\"][A-Za-z0-9_]{1,32}['\"](\s*;)",
+        rf"\1'{table_prefix}'\2",
+        wp_config_text,
+        count=1,
+    )
 
 
 def safe_reconcile_wordpress_databases(
@@ -1301,10 +1337,14 @@ def create_live_snapshot_archive(
     except ValueError:
         rel_wp = "public_html"
     tar_excludes: List[str] = []
+    seen_excludes: set[str] = set()
     for ex in exclude_rel_paths or []:
         clean_ex = str(ex or "").strip().strip("/")
-        if clean_ex and ".." not in clean_ex.split("/"):
-            tar_excludes.extend(["--exclude", f"./{clean_ex}", "--exclude", clean_ex])
+        if clean_ex and ".." not in clean_ex.split("/") and clean_ex not in seen_excludes:
+            seen_excludes.add(clean_ex)
+            if not tar_excludes:
+                tar_excludes.append("--anchored")
+            tar_excludes.extend(["--exclude", f"./{clean_ex}"])
     res_tar = shell.privileged(
         "terminal-exec",
         helper_args=[linux_user, str(site_root), "tar", *tar_excludes, "-czf", f"wp-snapshots/{snap_id}", "-C", rel_wp, "."],
@@ -1479,11 +1519,13 @@ def execute_live_clone_or_sync(
         force_new_db or (act == "clone" and (same_site_subpath or bool(target_subpath.strip("/"))))
     )
 
-    # Snapshot target's own Redis cache configuration BEFORE any file sync so:
+    # Snapshot target's own Redis cache configuration and DB credentials BEFORE any file sync so:
     # - act=="clone" (Clone / Create Staging) strips all source Redis config & drop-in
     #   (prevents sharing WP_REDIS_PREFIX / WP_CACHE_KEY_SALT over the same per-user socket).
-    # - act=="sync" (Push-to-Live / Sync) preserves the target's own Redis block & drop-in
-    #   status instead of overwriting them with the source's prefix or drop-in.
+    # - act=="sync" (Push-to-Live / Sync) preserves the target's own Redis block, drop-in
+    #   status, and (when sync_database=False or matching live DB) live wp-config DB credentials (Z3).
+    existing_target_cfg = ""
+    existing_target_db_creds: Dict[str, str] = {"db_name": "", "db_user": "", "db_password": "", "table_prefix": ""}
     existing_target_redis_block = ""
     existing_target_cache_salt_line = ""
     existing_target_had_dropin = False
@@ -1494,6 +1536,7 @@ def execute_live_clone_or_sync(
             )
             or ""
         )
+        existing_target_db_creds = _extract_wp_config_db_creds(existing_target_cfg)
         existing_target_redis_block = extract_wp_redis_block(existing_target_cfg)
         if not existing_target_redis_block:
             existing_target_cache_salt_line = extract_wp_cache_key_salt_line(existing_target_cfg)
@@ -1512,19 +1555,27 @@ def execute_live_clone_or_sync(
             .first()
         )
     elif not must_create_new_db:
-        target_db_acc = (
-            db.query(DatabaseAccount)
-            .filter(
-                DatabaseAccount.website_id == target_site.id,
-                DatabaseAccount.owner_id == target_site.owner_id,
-            )
-            .first()
+        target_db_acc = resolve_owned_wp_database(
+            db,
+            target_site,
+            existing_target_db_creds.get("db_name") or None,
         )
         if target_db_acc is not None and src_db_name and target_db_acc.db_name == src_db_name and act == "clone":
             target_db_acc = None
 
     created_new_db_acc = False
-    if not target_db_acc:
+    preserve_existing_target_db = bool(
+        act == "sync"
+        and not sync_database
+        and existing_target_db_creds.get("db_name")
+        and existing_target_db_creds.get("db_user")
+    )
+    if preserve_existing_target_db:
+        # Z3: On files-only push/sync, never provision a new DB or overwrite live DB credentials.
+        clone_db_name = existing_target_db_creds["db_name"]
+        clone_db_user = existing_target_db_creds["db_user"]
+        clone_db_pass = existing_target_db_creds["db_password"]
+    elif not target_db_acc:
         from app.api.databases import enforce_user_database_limit
         from app.models.entities import User
 
@@ -1587,7 +1638,19 @@ def execute_live_clone_or_sync(
             detail="Cơ sở dữ liệu nguồn và đích trùng nhau — hủy thao tác để bảo vệ dữ liệu production.",
         )
 
-    def _cleanup_created_clone_db() -> None:
+    created_target_subpath_dir = False
+
+    def _cleanup_on_failure() -> None:
+        if created_target_subpath_dir:
+            try:
+                purge_wp_directory(
+                    target_linux_user,
+                    target_site_root,
+                    target_wp_dir,
+                    recreate_empty_docroot=False,
+                )
+            except Exception:
+                pass
         if not created_new_db_acc:
             return
         try:
@@ -1623,13 +1686,17 @@ def execute_live_clone_or_sync(
                 except ValueError:
                     rel_src_wp = "public_html"
                 tar_excludes: List[str] = []
-                for ex in exclude_rel_paths or []:
-                    clean_ex = str(ex or "").strip().strip("/")
-                    if clean_ex and ".." not in clean_ex.split("/"):
-                        tar_excludes.extend(["--exclude", f"./{clean_ex}", "--exclude", clean_ex])
+                seen_excludes: set[str] = set()
+                all_excludes = list(exclude_rel_paths or [])
                 if same_site_subpath and target_subpath.strip("/"):
-                    sub_clean = target_subpath.strip("/")
-                    tar_excludes.extend(["--exclude", f"./{sub_clean}", "--exclude", sub_clean])
+                    all_excludes.append(target_subpath.strip("/"))
+                for ex in all_excludes:
+                    clean_ex = str(ex or "").strip().strip("/")
+                    if clean_ex and ".." not in clean_ex.split("/") and clean_ex not in seen_excludes:
+                        seen_excludes.add(clean_ex)
+                        if not tar_excludes:
+                            tar_excludes.append("--anchored")
+                        tar_excludes.extend(["--exclude", f"./{clean_ex}"])
                 res_pack = shell.privileged(
                     "terminal-exec",
                     helper_args=[linux_user, str(site_root), "tar", *tar_excludes, "-czf", src_stage_rel, "-C", rel_src_wp, "."],
@@ -1682,11 +1749,35 @@ def execute_live_clone_or_sync(
                     err_msg = (res_install.stderr or res_install.stdout or "site-file-install failed").strip()[:240]
                     raise HTTPException(status_code=500, detail=f"Không thể chuyển gói mã nguồn sang site đích: {err_msg}")
 
-                delete_wp_path(target_linux_user, target_site_root, target_wp_dir, "index.html")
                 try:
                     rel_dst_wp = str(target_wp_dir.relative_to(target_site_root)).replace("\\", "/")
                 except ValueError:
                     rel_dst_wp = "public_html"
+
+                # Z2: Create target_wp_dir (e.g. public_html/staging) before tar -xzf -C
+                # and remember whether we created it so failure rolls it back cleanly.
+                target_existed_before = (
+                    wp_path_exists(
+                        target_site_root,
+                        rel_dst_wp,
+                        linux_user=target_linux_user,
+                        site_root=target_site_root,
+                    )
+                    or target_wp_dir.exists()
+                )
+                res_mkdir = shell.privileged(
+                    "terminal-exec",
+                    helper_args=[target_linux_user, str(target_site_root), "mkdir", "-p", rel_dst_wp],
+                    fallback=["mkdir", "-p", str(target_wp_dir)],
+                    check=False,
+                )
+                if res_mkdir.returncode != 0:
+                    err_msg = (res_mkdir.stderr or res_mkdir.stdout or "mkdir -p failed").strip()[:240]
+                    raise HTTPException(status_code=500, detail=f"Không thể tạo thư mục đích WordPress ({rel_dst_wp}): {err_msg}")
+                if target_subpath.strip("/") and not target_existed_before:
+                    created_target_subpath_dir = True
+
+                delete_wp_path(target_linux_user, target_site_root, target_wp_dir, "index.html")
                 res_extract = shell.privileged(
                     "terminal-exec",
                     helper_args=[
@@ -1719,14 +1810,18 @@ def execute_live_clone_or_sync(
                         pass
                 delete_wp_path(linux_user, site_root, site_root, src_stage_rel)
 
-        if (
-            sync_database
-            and src_db_name
-            and clone_db_name
-            and not settings.command_dry_run
-            and is_authorized_wp_database(src_db_name, owner_id=site.owner_id, db=db)
-            and is_authorized_wp_database(clone_db_name, owner_id=target_site.owner_id, db=db)
-        ):
+        if sync_database and not settings.command_dry_run:
+            # Z3: Never silently skip database copy when sync_database=True and either DB is unauthorized/missing.
+            if not src_db_name or not is_authorized_wp_database(src_db_name, owner_id=site.owner_id, db=db):
+                raise HTTPException(
+                    status_code=400,
+                    detail="Cơ sở dữ liệu WordPress nguồn không tồn tại hoặc không thuộc quyền sở hữu của tài khoản.",
+                )
+            if not clone_db_name or not is_authorized_wp_database(clone_db_name, owner_id=target_site.owner_id, db=db):
+                raise HTTPException(
+                    status_code=400,
+                    detail="Cơ sở dữ liệu WordPress đích không tồn tại hoặc không thuộc quyền sở hữu của tài khoản.",
+                )
             try:
                 with tempfile.TemporaryDirectory(prefix="spanel-wpdb-") as tmp_dir:
                     tmp_sql = Path(tmp_dir) / "clone.sql"
@@ -1743,7 +1838,7 @@ def execute_live_clone_or_sync(
                 logger.warning("Clone/Sync database copy error: %s", exc)
                 raise HTTPException(status_code=500, detail=f"Đồng bộ cơ sở dữ liệu WordPress thất bại: {exc}") from exc
     except Exception:
-        _cleanup_created_clone_db()
+        _cleanup_on_failure()
         raise
 
     target_cfg = strip_all_wp_redis_config(
@@ -1757,6 +1852,8 @@ def execute_live_clone_or_sync(
             target_cfg = apply_wp_redis_block(target_cfg, existing_target_redis_block)
         elif existing_target_cache_salt_line:
             target_cfg = apply_wp_redis_block(target_cfg, existing_target_cache_salt_line)
+        if not sync_database and existing_target_db_creds.get("table_prefix"):
+            target_cfg = _set_wp_table_prefix(target_cfg, existing_target_db_creds["table_prefix"])
     target_cfg = set_wp_config_constant_fn(target_cfg, "DB_NAME", f"'{clone_db_name}'")
     target_cfg = set_wp_config_constant_fn(target_cfg, "DB_USER", f"'{clone_db_user}'")
     target_cfg = set_wp_config_constant_fn(target_cfg, "DB_PASSWORD", f"'{clone_db_pass}'")
@@ -1808,6 +1905,9 @@ def execute_live_clone_or_sync(
         php_socket = site_users.site_php_fpm_socket(target_linux_user, str(target_site_root), target_php_ver)
         eff_app_type = target_site.app_type if target_subpath.strip("/") else "wordpress"
         eff_rewrite_mode = (target_site.nginx_rewrite_mode or "front_controller") if target_subpath.strip("/") else "front_controller"
+        vhost_overrides: Dict[str, Any] = {}
+        if same_site_subpath and target_subpath.strip("/"):
+            vhost_overrides["wp_staging_subpaths"] = [target_subpath.strip("/").lower()]
         _rewrite_website_vhost(
             target_site,
             root_path=str(target_site_root),
@@ -1817,6 +1917,7 @@ def execute_live_clone_or_sync(
             php_fpm_socket_override=php_socket,
             document_root=target_site.document_root or "public_html",
             rewrite_mode=eff_rewrite_mode,
+            **vhost_overrides,
         )
     except Exception:
         pass
@@ -1866,6 +1967,12 @@ def drop_staging_database(
         mariadb.drop_database(stg_db_acc.db_name, drop_user)
     except Exception as exc:
         logger.warning("Failed to drop staging database %s: %s", stg_db_acc.db_name, exc)
+        # P3-6: Do not delete the DatabaseAccount row if MariaDB failed to drop the DB,
+        # otherwise the database becomes an untrackable orphan.
+        raise HTTPException(
+            status_code=500,
+            detail=f"Không thể xóa cơ sở dữ liệu staging '{stg_db_acc.db_name}': {exc}",
+        ) from exc
     db.delete(stg_db_acc)
     db.commit()
     return True
