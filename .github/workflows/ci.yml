@@ -339,6 +339,73 @@ jobs:
           SPANEL_LIVE_MARIADB: "1"
         run: python -m pytest tests/test_mariadb_live_integration.py -v
 
+  wp-staging-live-integration:
+    name: WordPress Staging live integration (real helper, MariaDB, tar & nginx -t)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: |
+            backend/requirements.txt
+            backend/requirements-dev.txt
+      - name: Install Python dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r backend/requirements.txt -r backend/requirements-dev.txt
+      - name: Install MariaDB, Nginx, ACL, and SPanel helper in production layout
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y mariadb-server nginx acl
+          sudo systemctl enable --now mariadb
+          sudo mysql <<'SQL'
+          CREATE USER IF NOT EXISTS 'spanel_ci'@'localhost' IDENTIFIED BY 'Sp4nelCiRoot!2026';
+          GRANT ALL PRIVILEGES ON *.* TO 'spanel_ci'@'localhost' WITH GRANT OPTION;
+          FLUSH PRIVILEGES;
+          SQL
+
+          # Prepare spanel user, spanel-sites group, and spanel-helper in strict production mode
+          getent group spanel-sites >/dev/null || sudo groupadd --system spanel-sites
+          id spanel >/dev/null 2>&1 || sudo useradd -r -m -d /home/spanel -s /usr/sbin/nologin spanel
+          sudo usermod -aG spanel-sites spanel
+          sudo install -d -o spanel -g spanel -m 0750 /home/spanel /var/lib/spanel
+          sudo tee /home/spanel/.my.cnf >/dev/null <<'EOF'
+          [client]
+          user=spanel_ci
+          password=Sp4nelCiRoot!2026
+          host=localhost
+          EOF
+          sudo chown spanel:spanel /home/spanel/.my.cnf
+          sudo chmod 0600 /home/spanel/.my.cnf
+
+          sudo install -o root -g root -m 0755 installer/files/spanel-helper.sh /usr/local/sbin/spanel-helper
+          sudo install -d -o root -g root -m 0755 /usr/local/lib/spanel-helper.d
+          for m in installer/files/helper.d/*.sh; do
+            sudo install -o root -g root -m 0644 "$m" "/usr/local/lib/spanel-helper.d/$(basename "$m")"
+          done
+          echo 'spanel ALL=(root) NOPASSWD: /usr/local/sbin/spanel-helper' | sudo tee /etc/sudoers.d/spanel-ci >/dev/null
+          sudo chmod 0440 /etc/sudoers.d/spanel-ci
+
+          # Prepare real SFTP-chroot tenant user (root:<user> 0751 home) and site docroot
+          sudo useradd -m -d /home/wpstageci -s /bin/bash wpstageci
+          sudo chown root:wpstageci /home/wpstageci
+          sudo chmod 0751 /home/wpstageci
+          sudo install -d -o wpstageci -g spanel-sites -m 0750 /home/wpstageci/shop.ci.example
+          sudo install -d -o wpstageci -g wpstageci -m 0755 /home/wpstageci/shop.ci.example/public_html
+          sudo install -d -o root -g spanel -m 2775 /etc/nginx/spanel/custom
+          sudo touch /etc/nginx/spanel/custom/shop.ci.example.conf
+          sudo chown root:spanel /etc/nginx/spanel/custom/shop.ci.example.conf
+          sudo chmod 0664 /etc/nginx/spanel/custom/shop.ci.example.conf
+          sudo chmod -R a+rwX /var/log/nginx /var/lib/nginx
+      - name: Run live WordPress Staging create / push-to-live / delete tests (command_dry_run=False)
+        run: |
+          PY_BIN="$(which python)"
+          sudo -u spanel env HOME=/home/spanel PYTHONPATH=backend SPANEL_LIVE_STAGING=1 SPANEL_LIVE_STAGING_USER=wpstageci \
+            "$PY_BIN" -m pytest -o cache_dir=/tmp/pytest-cache-spanel tests/test_wp_staging_live_integration.py -v
+
   whmcs-module:
     name: WHMCS module (PHP ${{ matrix.php }})
     runs-on: ubuntu-24.04
@@ -481,7 +548,10 @@ jobs:
               php_version="8.3",
               app_type="wordpress",
               waf_enabled=False,
+              wp_staging_subpaths=["staging"],
           )
+          assert "location /staging/ {" in staging_conf
+          assert "try_files $uri $uri/ /staging/index.php?$query_string;" in staging_conf
           (sites_dir / "wp-staging.conf").write_text(staging_conf, encoding="utf-8")
 
           laravel_conf = nginx.render_vhost(
