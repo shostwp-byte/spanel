@@ -4,6 +4,32 @@ Mọi thay đổi, bản vá bảo mật, tối ưu hiệu năng và tính năng
 
 ---
 
+## [v1.5.5] — 2026-12-28
+
+Bản vá khắc phục triệt để toàn bộ các phát hiện trong **Bản Thẩm định Độc lập Lần 27** (`THAM_DINH_DOC_LAP_SPANEL_LAN27.md`: **1 lỗi P1 Z1**, **7 lỗi P2 Z2–Z8**, **12 mục P3 P3-1–P3-12** và **job CI thực chiến `wp-staging-live-integration` với `command_dry_run=False`**) theo đúng thứ tự mục 6 qua 4 PR tuần tự ([PR #101](https://github.com/shostwp-byte/spanel/pull/101) – [PR #104](https://github.com/shostwp-byte/spanel/pull/104)):
+
+### 🔒 Cô lập Redis Cache WordPress khi Clone / Staging / Sync ([PR #101](https://github.com/shostwp-byte/spanel/pull/101))
+- **Z1 (P1 — Chống va chạm khóa Redis giữa các site cùng user):** Tạo hàm `wordpress_live.wp_redis_prefix_for()` sinh tiền tố duy nhất theo `<domain>:s<id>:` cho cả `WP_REDIS_PREFIX` lẫn `WP_CACHE_KEY_SALT`. Khi **Clone / Create Staging**, tự động gỡ toàn bộ khối `BEGIN SPANEL REDIS OBJECT CACHE`, các hằng số `WP_REDIS_*` / `WP_CACHE_KEY_SALT` / `WP_CACHE` và xóa `wp-content/object-cache.php`. Khi **Sync / Push-to-Live**, bảo toàn nguyên trạng cấu hình Redis & drop-in của site đích và tự động `wp cache flush` sau khi đẩy DB.
+
+### 🧪 WordPress Staging 1-Click, Nginx Subpath Routing & Live Staging CI ([PR #102](https://github.com/shostwp-byte/spanel/pull/102))
+- **Z2 (P2 — Tạo thư mục đích trước giải nén & rollback sạch):** `execute_live_clone_or_sync` chạy `mkdir -p <rel_dst_wp>` trước `tar -xzf -C <rel_dst_wp>` và tự động xóa thư mục staging + DB mới tạo nếu bước tiếp theo thất bại (tránh kẹt lỗi 409 khi thử lại).
+- **Z3 (P2 — Bảo vệ DB Live khi Push-to-Live):** `resolve_owned_wp_database` ưu tiên khớp `DB_NAME` trong `wp-config.php` (đã xác minh quyền sở hữu) trước khi fallback theo `website_id`; Push-to-Live chỉ đồng bộ files (`sync_database=False`) giữ nguyên hoàn toàn `DB_NAME`/`DB_USER`/`DB_PASSWORD`/`$table_prefix` của bản Live; khi `sync_database=True` mà DB không hợp lệ sẽ trả lỗi HTTP 400 thay vì âm thầm bỏ qua.
+- **Z7 (P2 — Permalink cho Staging Subpath trên Nginx):** Bổ sung khối quản lý `# SPANEL WP STAGING SUBPATHS BEGIN/END` (`location /<subpath>/ { try_files $uri $uri/ /<subpath>/index.php?$query_string; }` kèm chặn `wp-config.php`/`xmlrpc.php`), tự động bảo toàn qua các lần ghi lại vhost, tự dọn khi xóa staging và kiểm chứng bằng `nginx -t` thật.
+- **P3-1, P3-6, P3-7, P3-8:** Chuyển loại trừ `tar` sang `--anchored --exclude ./<subpath>` để không xóa nhầm thư mục con `wp-content/plugins/*/staging/`; `drop_staging_database` giữ lại `DatabaseAccount` nếu `mariadb.drop_database` thất bại; Cross-site staging từ chối ghi đè site đích không rỗng (409) và dọn file sạch khi xóa; Các thao tác staging dùng `_update_toolkit_state_atomic` chống ghi đè trạng thái đồng thời.
+- **Live Staging CI (`wp-staging-live-integration`):** Bổ sung job CI chạy thực chiến `command_dry_run=False` với `spanel-helper`, MariaDB, GNU `tar` và `nginx -t` thật trên toàn bộ vòng đời Create → Push-to-Live (files-only & full) → Delete Staging.
+
+### ⚙️ Vòng đời Per-User Redis Socket & Gia cố `update.sh` / Helper ([PR #103](https://github.com/shostwp-byte/spanel/pull/103))
+- **Z4 (P2 — Ngăn làm sập WordPress khi tắt Redis Socket / Redis đã tắt):** `DELETE /api/pg-redis/redis/socket` kiểm tra các site WordPress đang dùng socket và từ chối với HTTP 409 liệt kê domain bị ảnh hưởng trừ khi có `disable_sites=true` (tự động tắt an toàn trước khi dừng socket). `disable_wp_redis_object_cache_safe()` trực tiếp xác minh và xóa `wp-content/object-cache.php` ngay cả khi Redis đã dừng, và không xóa `wp-config.php` nếu drop-in chưa gỡ được.
+- **Z5 (P2 — Loại bỏ TOCTOU symlink trong `installer/update.sh`):** Tuyệt đối không đọc/copy `/home/<user>/.redis/redis.conf` dưới quyền `root`; tái tạo `/etc/spanel-redis/<user>.conf` hoàn toàn từ `limits.conf` do `root` sở hữu và template tin cậy.
+- **P3-2, P3-3, P3-12:** Sửa `60-pg-redis.sh` truyền danh sách pool qua stdin vào `reload_php_pool_owners`; bảo toàn `memory_mb` khi WP 1-Click gọi `provision_user_redis_socket` và tự khởi động lại `spanel-redis@<user>` khi giới hạn RAM thay đổi (kiểm chứng live `INFO memory` & `MemoryMax` trên CI); tự động di chuyển file chính sách `php-pool-security` cũ sang tên độc lập phiên bản PHP trong `update.sh`.
+
+### 🛠️ Sửa Job Polling PHP, Google Drive Integrity & Hoàn thiện P3 ([PR #104](https://github.com/shostwp-byte/spanel/pull/104))
+- **Z6 (P2 — Sửa kẹt 10 phút khi cài phiên bản PHP):** Tách helper dùng chung `frontend/src/utils/jobPolling.js` khớp đúng trạng thái backend `job_queue.py` (`succeeded`, `failed`, `cancelled`) cho cả `CustomBuild.jsx` và `PhpConfig.jsx`, hiển thị thông báo rõ ràng thay vì báo thành công giả khi quá hạn chờ.
+- **Z8 (P2) & P3-5 (`backup_gdrive.py`):** `download()` đối chiếu tổng byte nhận được với HTTP `Content-Length`, metadata `size` và `md5Checksum` của Google Drive trước khi đổi tên `.part` (xóa file hỏng nếu cắt giữa chừng); `upload()` không tăng `offset` khi HTTP `308` thiếu header `Range`.
+- **P3-4, P3-9, P3-10, P3-11:** Kích hoạt cảnh báo `evaluate_proactive_thresholds` trực tiếp khi malware scan hoàn tất (`_update_malware_job`); Terminal PTY cập nhật `last_activity` theo output của tiến trình mà không ảnh hưởng lịch kiểm tra lại phiên/thu hồi quyền; hiển thị `PhpSecurityCard` cho cả ứng dụng `laravel` trong `SiteWorkspace.jsx`; mặc định tạo bản `pkgacct` mới khi cPanel SSH Pull trừ khi admin chủ động chọn dùng thư mục backup có sẵn.
+
+---
+
 ## [v1.5.4] — 2026-12-21
 
 Bản vá nóng sửa lỗi `Error: 'redis' is not a registered wp command` khi bật/tắt **WordPress Redis Object Cache (1-Click)** ([PR #99](https://github.com/shostwp-byte/spanel/pull/99)):
