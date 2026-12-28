@@ -435,11 +435,20 @@ def provision_user_redis_socket(
     owner_id: int,
     linux_user: str,
     owner_username: Optional[str] = None,
-    memory_mb: int = 128,
+    memory_mb: Optional[int] = None,
 ) -> dict[str, Any]:
-    """Start an isolated Per-User Redis instance on a private Unix Socket inside user-<uid>.slice."""
+    """Start an isolated Per-User Redis instance on a private Unix Socket inside user-<uid>.slice.
+
+    When memory_mb is None (e.g. WordPress 1-Click Redis enable), preserves the user's
+    existing configured memory limit instead of silently resetting it to 128 MB (P3-3).
+    """
     safe_user = normalize_redis_username(linux_user)
-    mem = max(32, min(4096, int(memory_mb or 128)))
+    if memory_mb is None:
+        existing_sock = get_user_redis_socket(owner_id, owner_username=owner_username)
+        effective_mem = int((existing_sock or {}).get("memory_mb") or 128)
+    else:
+        effective_mem = int(memory_mb or 128)
+    mem = max(32, min(4096, effective_mem))
     socket_path = f"/home/{safe_user}/.redis/redis.sock"
 
     if not settings.command_dry_run:

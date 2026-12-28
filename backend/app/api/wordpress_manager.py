@@ -3405,19 +3405,7 @@ def toggle_wordpress_redis_object_cache(
     php_ver = site.php_version or "8.3"
 
     if not payload.enabled:
-        if not settings.command_dry_run:
-            _run_wp_cli(linux_user, php_ver, wp_dir, ["redis", "disable"], skip_plugins=False)
-            _run_wp_cli(linux_user, php_ver, wp_dir, ["plugin", "deactivate", "redis-cache"])
-            existing_cfg = _read_wp_file_text(wp_dir, "wp-config.php", linux_user=linux_user, site_root=site_root)
-            if existing_cfg and _WP_REDIS_BLOCK_BEGIN in existing_cfg:
-                _write_wp_file_text(
-                    linux_user,
-                    site_root,
-                    wp_dir,
-                    "wp-config.php",
-                    _strip_wp_redis_block(existing_cfg),
-                    mode="0640",
-                )
+        wordpress_live.disable_wp_redis_object_cache_safe(linux_user, site_root, wp_dir, php_ver)
         return {"enabled": False, "domain": site.domain, "mode": "disabled"}
 
     if payload.use_unix_socket:
@@ -3426,6 +3414,7 @@ def toggle_wordpress_redis_object_cache(
                 owner_id=site.owner_id,
                 linux_user=linux_user,
                 owner_username=owner_username,
+                memory_mb=None,
             )
         except (ValueError, RuntimeError) as exc:
             raise HTTPException(status_code=500, detail=f"Failed to start per-user Redis socket: {exc}") from exc

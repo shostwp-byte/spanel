@@ -3167,7 +3167,7 @@ export const vi = {
   "Stop serving": "Ngừng phục vụ",
   "Stop serving the mail hosts of {domain}? Mail apps go back to the server name and its certificate.": "Ngừng phục vụ các host mail của {domain}? Ứng dụng mail sẽ quay về dùng tên máy chủ và chứng chỉ của nó.",
   "Stop serving webmail at webmail.{domain}? Webmail stays available on the server's own address.": "Ngừng chạy webmail tại webmail.{domain}? Webmail vẫn dùng được trên địa chỉ của server.",
-  "Stop your isolated per-user Redis Unix socket? Websites using this socket will lose object cache until re-enabled.": "Tắt Redis Unix socket riêng của tài khoản? Các website đang dùng socket này sẽ mất object cache cho đến khi bật lại.",
+  "Stop your isolated per-user Redis Unix socket? SPanel will automatically disable Redis Object Cache on any WordPress sites using this socket first so they do not return connection errors.": "Tắt Redis Unix socket riêng của tài khoản? SPanel sẽ tự động tắt Redis Object Cache trên các website WordPress đang dùng socket này trước để tránh lỗi mất kết nối.",
   "Stopped": "Đã dừng",
   "Stopped: {names}": "Đang dừng: {names}",
   "Stops SSH password guessing by banning an address that keeps getting it wrong.": "Chặn việc dò mật khẩu SSH bằng cách cấm các địa chỉ nhập sai liên tục.",

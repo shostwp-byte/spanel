@@ -1355,16 +1355,61 @@ RCONF
         fi
       done
       for _old_c in /etc/systemd/system/spanel-redis@*.service.d/limits.conf; do
-        [[ -f "$_old_c" ]] || continue
+        [[ -f "$_old_c" && ! -L "$_old_c" ]] || continue
         _ru="$(basename "$(dirname "$_old_c")")"
         _ru="${_ru#spanel-redis@}"
         _ru="${_ru%.service.d}"
+        [[ "$_ru" =~ ^[a-z][a-z0-9_-]{1,48}$ ]] || continue
         _new_c="/etc/spanel-redis/${_ru}.conf"
-        if [[ ! -f "$_new_c" && -f "/home/${_ru}/.redis/redis.conf" && ! -L "/home/${_ru}/.redis/redis.conf" ]] && id "$_ru" >/dev/null 2>&1; then
-          install -o root -g "$_ru" -m 0640 "/home/${_ru}/.redis/redis.conf" "$_new_c"
-          rm -f -- "/home/${_ru}/.redis/redis.conf"
+        # Z5: NEVER read or copy tenant-owned /home/<user>/.redis/redis.conf as root (TOCTOU symlink race).
+        # Regenerate /etc/spanel-redis/<user>.conf purely from root-owned limits.conf & trusted template.
+        if [[ ! -f "$_new_c" && ! -L "$_new_c" ]] && id "$_ru" >/dev/null 2>&1; then
+          local _mem_max_raw _mem_mb=128 _tmp_rc
+          _mem_max_raw="$(awk -F= '/^[[:space:]]*MemoryMax=/{gsub(/[^0-9]/,"",$2); print $2; exit}' "$_old_c" 2>/dev/null || true)"
+          if [[ "$_mem_max_raw" =~ ^[0-9]+$ ]] && (( _mem_max_raw > 96 )); then
+            _mem_mb=$(( _mem_max_raw - 64 ))
+            (( _mem_mb < 32 )) && _mem_mb=32
+            (( _mem_mb > 4096 )) && _mem_mb=4096
+          fi
+          _tmp_rc="$(mktemp "/etc/spanel-redis/.${_ru}.conf.XXXXXX")"
+          cat > "$_tmp_rc" <<RUSERCONF
+port 0
+unixsocket /home/${_ru}/.redis/redis.sock
+unixsocketperm 700
+dir /home/${_ru}/.redis
+maxmemory ${_mem_mb}mb
+maxmemory-policy allkeys-lru
+save ""
+appendonly no
+daemonize no
+protected-mode yes
+rename-command FLUSHALL ""
+rename-command CONFIG ""
+rename-command DEBUG ""
+rename-command SHUTDOWN ""
+RUSERCONF
+          chown "root:${_ru}" "$_tmp_rc"
+          chmod 0640 "$_tmp_rc"
+          mv -f "$_tmp_rc" "$_new_c"
         fi
       done
+      # P3-12: Migrate legacy versioned php-pool-security env files (spanel-<user>-<hash>-<ver>.env)
+      # to version-independent spanel-<user>-<hash>.env so security policy survives PHP version switches.
+      if [[ -d /etc/spanel/php-pool-security ]]; then
+        local _leg_sec _leg_base _sec_key _sec_dest
+        for _leg_sec in /etc/spanel/php-pool-security/spanel-*.env; do
+          [[ -f "$_leg_sec" && ! -L "$_leg_sec" ]] || continue
+          _leg_base="$(basename "$_leg_sec")"
+          if [[ "$_leg_base" =~ ^(spanel-[a-z_][a-z0-9_-]{2,31}-[0-9a-f]{12})-(5_6|7_4|8_[0-5])\.env$ ]]; then
+            _sec_key="${BASH_REMATCH[1]}"
+            _sec_dest="/etc/spanel/php-pool-security/${_sec_key}.env"
+            if [[ ! -e "$_sec_dest" && ! -L "$_sec_dest" ]]; then
+              install -o root -g root -m 0644 "$_leg_sec" "$_sec_dest"
+            fi
+            rm -f -- "$_leg_sec"
+          fi
+        done
+      fi
       systemctl daemon-reload 2>/dev/null || true
       for _new_c in /etc/spanel-redis/*.conf; do
         [[ -f "$_new_c" ]] || continue
