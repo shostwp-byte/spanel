@@ -15,7 +15,12 @@ export function PgRedisSection({ request, setNotice, copyText, initialState = nu
   async function load() {
     if (!request) return;
     const data = await request('/pg-redis/status', { silent: true });
-    if (data) setState(data);
+    if (data) {
+      setState(data);
+      if (data.redis_socket?.memory_mb) {
+        setSocketMemMb(Number(data.redis_socket.memory_mb));
+      }
+    }
   }
 
   useEffect(() => {
@@ -144,13 +149,13 @@ export function PgRedisSection({ request, setNotice, copyText, initialState = nu
 
   async function handleDisableRedisSocket() {
     const ok = await confirmDialog(
-      t('Stop your isolated per-user Redis Unix socket? Websites using this socket will lose object cache until re-enabled.'),
+      t('Stop your isolated per-user Redis Unix socket? SPanel will automatically disable Redis Object Cache on any WordPress sites using this socket first so they do not return connection errors.'),
       { tone: 'danger' },
     );
     if (!ok) return;
     setBusy(true);
     try {
-      const res = await request('/pg-redis/redis/socket', { method: 'DELETE' });
+      const res = await request('/pg-redis/redis/socket?disable_sites=true', { method: 'DELETE' });
       if (res) {
         setNotice?.(t('Per-user Redis Unix socket stopped.'));
         await load();

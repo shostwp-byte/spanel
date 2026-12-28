@@ -250,18 +250,48 @@ rename-command SHUTDOWN ""
 CONF
   chown "root:${linux_user}" "$tmp_conf"
   chmod 0640 "$tmp_conf"
-  mv -f "$tmp_conf" "$conf"
+  local _need_restart=0
+  if [[ ! -f "$conf" ]] || ! cmp -s "$tmp_conf" "$conf"; then
+    mv -f "$tmp_conf" "$conf"
+    _need_restart=1
+  else
+    rm -f "$tmp_conf"
+  fi
 
   local dropin_dir="/etc/systemd/system/spanel-redis@${linux_user}.service.d"
+  local dropin_file="${dropin_dir}/limits.conf"
   install -d -m 0755 "$dropin_dir"
-  cat > "${dropin_dir}/limits.conf" <<DROPIN
+  local tmp_dropin
+  tmp_dropin="$(mktemp "${dropin_dir}/.limits.conf.XXXXXX")"
+  cat > "$tmp_dropin" <<DROPIN
 [Service]
 Slice=user-${uid}.slice
 MemoryMax=$(( memory_mb + 64 ))M
 MemorySwapMax=0
 DROPIN
+  chmod 0644 "$tmp_dropin"
+  if [[ ! -f "$dropin_file" ]] || ! cmp -s "$tmp_dropin" "$dropin_file"; then
+    mv -f "$tmp_dropin" "$dropin_file"
+    _need_restart=1
+  else
+    rm -f "$tmp_dropin"
+  fi
   systemctl daemon-reload
-  systemctl enable --now "spanel-redis@${linux_user}.service"
+  if systemctl is-active --quiet "spanel-redis@${linux_user}.service"; then
+    systemctl enable "spanel-redis@${linux_user}.service" >/dev/null 2>&1 || true
+    if (( _need_restart == 1 )); then
+      # P3-3: Restart running per-user Redis so updated maxmemory / MemoryMax actually takes effect.
+      systemctl restart "spanel-redis@${linux_user}.service"
+    fi
+  else
+    systemctl enable --now "spanel-redis@${linux_user}.service"
+  fi
+  # Wait briefly for the Unix socket to come online after start/restart.
+  local _w=0
+  while [[ ! -S "$sock" ]] && (( _w < 30 )); do
+    sleep 0.1
+    _w=$(( _w + 1 ))
+  done
 
   # Ensure existing PHP-FPM pools for this user allow /home/<user>/.redis in open_basedir
   # so WordPress cache plugins (Redis Object Cache, LiteSpeed, W3TC) can stat & connect to the Unix socket.
@@ -285,7 +315,8 @@ DROPIN
     fi
   done
   if (( ${#_updated_pools[@]} > 0 )) && declare -F reload_php_pool_owners >/dev/null 2>&1; then
-    reload_php_pool_owners "${_updated_pools[@]}" >/dev/null 2>&1 || true
+    # P3-2: reload_php_pool_owners reads pool paths from stdin (one per line), not argv.
+    printf '%s\n' "${_updated_pools[@]}" | reload_php_pool_owners >/dev/null 2>&1 || true
   fi
 
   echo "redis_socket=${sock}"

@@ -181,13 +181,44 @@ def enable_redis_socket(
 @router.delete("/redis/socket")
 def disable_redis_socket(
     request: Request,
+    disable_sites: bool = False,
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
+    from app.services import wordpress_live
+
+    existing_sock = pg_redis.get_user_redis_socket(current_user.id, owner_username=current_user.username)
+    affected_sites = (
+        wordpress_live.find_wp_sites_using_redis_socket(db, current_user.id, existing_sock.get("socket_path", ""))
+        if existing_sock
+        else []
+    )
+    if affected_sites:
+        domains = [item["domain"] for item in affected_sites]
+        if not disable_sites:
+            raise HTTPException(
+                status_code=409,
+                detail=(
+                    f"Cannot stop per-user Redis socket while WordPress Redis Object Cache is still active on: "
+                    f"{', '.join(domains)}. Disable Redis Object Cache on those sites first "
+                    f"(or confirm stopping with disable_sites=true so SPanel disables them safely)."
+                ),
+            )
+        for item in affected_sites:
+            wordpress_live.disable_wp_redis_object_cache_safe(
+                item["linux_user"],
+                item["site_root"],
+                item["wp_dir"],
+                item["php_version"],
+            )
+
     try:
         disabled = pg_redis.disable_user_redis_socket(owner_id=current_user.id, owner_username=current_user.username)
     except RuntimeError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     if disabled:
         log_action(db, current_user.id, "disable_redis_socket", current_user.username, request=request)
-    return {"status": "disabled" if disabled else "not_found"}
+    return {
+        "status": "disabled" if disabled else "not_found",
+        "disabled_wordpress_sites": [item["domain"] for item in affected_sites],
+    }

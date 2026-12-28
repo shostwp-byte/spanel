@@ -113,6 +113,123 @@ def apply_wp_redis_block(wp_config_text: str, block: str) -> str:
     return cleaned + sep + block + "\n"
 
 
+def is_redis_cache_dropin(dropin_text: str) -> bool:
+    """Return True if wp-content/object-cache.php belongs to the Redis Object Cache plugin."""
+    text = (dropin_text or "").strip()
+    if not text:
+        return True
+    markers = (
+        "Redis Object Cache",
+        "WP_REDIS_",
+        "Rhuba",
+        "Till Kr",
+        "Credis_Client",
+        "PhpRedis",
+        "predis",
+        "SPANEL REDIS OBJECT CACHE",
+    )
+    return any(m in text for m in markers)
+
+
+def disable_wp_redis_object_cache_safe(
+    linux_user: str,
+    site_root: Path,
+    wp_dir: Path,
+    php_ver: str,
+) -> None:
+    """Safely disable WordPress Redis Object Cache even if Redis is already stopped (Z4).
+
+    Guarantees wp-content/object-cache.php (when owned by redis-cache) is removed and
+    verified absent BEFORE stripping WP_REDIS_* constants from wp-config.php, preventing
+    the drop-in from falling back to unauthenticated 127.0.0.1:6379 (NOAUTH fatal error).
+    """
+    if settings.command_dry_run:
+        return
+
+    # 1. Best-effort WP-CLI disable & deactivate (may fail if Redis is already down)
+    run_wp_cli(linux_user, php_ver, wp_dir, ["redis", "disable"], skip_plugins=False)
+    run_wp_cli(linux_user, php_ver, wp_dir, ["plugin", "deactivate", "redis-cache"])
+
+    # 2. Directly remove wp-content/object-cache.php if it still exists and belongs to redis-cache
+    if wp_path_exists(wp_dir, "wp-content/object-cache.php", linux_user=linux_user, site_root=site_root):
+        dropin_content = read_wp_file_text(
+            wp_dir, "wp-content/object-cache.php", linux_user=linux_user, site_root=site_root
+        )
+        if not is_redis_cache_dropin(dropin_content):
+            raise HTTPException(
+                status_code=409,
+                detail=(
+                    "wp-content/object-cache.php belongs to another caching plugin; "
+                    "aborting wp-config.php cleanup to avoid breaking the site."
+                ),
+            )
+        delete_wp_path(linux_user, site_root, wp_dir, "wp-content/object-cache.php")
+
+    # 3. Verify drop-in is actually gone before stripping wp-config.php
+    if wp_path_exists(wp_dir, "wp-content/object-cache.php", linux_user=linux_user, site_root=site_root):
+        raise HTTPException(
+            status_code=500,
+            detail=(
+                "Could not remove wp-content/object-cache.php; keeping wp-config.php Redis settings "
+                "intact so WordPress does not fall back to 127.0.0.1:6379."
+            ),
+        )
+
+    # 4. Strip SPanel Redis block from wp-config.php
+    existing_cfg = read_wp_file_text(wp_dir, "wp-config.php", linux_user=linux_user, site_root=site_root)
+    if existing_cfg and WP_REDIS_BLOCK_BEGIN in existing_cfg:
+        write_wp_file_text(
+            linux_user,
+            site_root,
+            wp_dir,
+            "wp-config.php",
+            strip_wp_redis_block(existing_cfg),
+            mode="0640",
+        )
+
+
+def find_wp_sites_using_redis_socket(
+    db: Session,
+    owner_id: int,
+    socket_path: str,
+) -> List[Dict[str, Any]]:
+    """Return owner's WordPress sites actively configured to use the per-user Redis Unix socket (Z4)."""
+    if settings.command_dry_run or not socket_path:
+        return []
+    sites = (
+        db.query(Website)
+        .filter(Website.owner_id == owner_id)
+        .order_by(Website.id.asc())
+        .all()
+    )
+    affected: List[Dict[str, Any]] = []
+    for site in sites:
+        if not site.root_path or not site.linux_user:
+            continue
+        site_root = Path(site.root_path)
+        doc_rel = (site.document_root or "public_html").strip("/") or "public_html"
+        wp_dir = site_root / doc_rel
+        cfg = read_wp_file_text(wp_dir, "wp-config.php", linux_user=site.linux_user, site_root=site_root)
+        if not cfg:
+            continue
+        uses_socket = socket_path in cfg
+        has_dropin = wp_path_exists(
+            wp_dir, "wp-content/object-cache.php", linux_user=site.linux_user, site_root=site_root
+        )
+        if uses_socket and has_dropin:
+            affected.append(
+                {
+                    "website": site,
+                    "domain": site.domain,
+                    "linux_user": site.linux_user,
+                    "site_root": site_root,
+                    "wp_dir": wp_dir,
+                    "php_version": site.php_version or "8.3",
+                }
+            )
+    return affected
+
+
 def toolkit_state_path() -> Path:
     """Return a panel-owned state file path (never in /tmp)."""
     candidates = [

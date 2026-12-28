@@ -769,9 +769,13 @@ jobs:
           sudo systemctl is-active --quiet spanel-redis@citestuser.service
           sudo test -S /home/citestuser/.redis/redis.sock
           test "$(sudo -u citestuser redis-cli -s /home/citestuser/.redis/redis.sock PING)" = "PONG"
+          # P3-3: Verify live maxmemory reflects 64 MB initially, and actually restarts & updates to 128 MB on resize
+          sudo -u citestuser redis-cli -s /home/citestuser/.redis/redis.sock INFO memory | tr -d '\r' | grep -qx 'maxmemory:67108864'
           # Idempotent re-enable / limit update on root-owned chroot home
           helper redis-socket-enable citestuser 128
           test "$(sudo -u citestuser redis-cli -s /home/citestuser/.redis/redis.sock PING)" = "PONG"
+          sudo -u citestuser redis-cli -s /home/citestuser/.redis/redis.sock INFO memory | tr -d '\r' | grep -qx 'maxmemory:134217728'
+          test "$(sudo systemctl show -p MemoryMax --value spanel-redis@citestuser.service)" = "201326592"
           helper redis-socket-disable citestuser
           test ! -e /etc/spanel-redis/citestuser.conf
 
