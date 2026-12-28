@@ -403,8 +403,11 @@ jobs:
       - name: Run live WordPress Staging create / push-to-live / delete tests (command_dry_run=False)
         run: |
           PY_BIN="$(which python)"
-          sudo -u spanel env HOME=/home/spanel PYTHONPATH=backend SPANEL_LIVE_STAGING=1 SPANEL_LIVE_STAGING_USER=wpstageci \
-            "$PY_BIN" -m pytest -o cache_dir=/tmp/pytest-cache-spanel tests/test_wp_staging_live_integration.py -v
+          # Allow unprivileged spanel user to traverse and read the checked-out workspace
+          sudo chmod o+rx /home/runner /home/runner/work /home/runner/work/spanel "$GITHUB_WORKSPACE"
+          sudo chmod -R a+rX "$GITHUB_WORKSPACE/backend" "$GITHUB_WORKSPACE/tests"
+          sudo -u spanel env HOME=/home/spanel PYTHONPATH="$GITHUB_WORKSPACE/backend" SPANEL_LIVE_STAGING=1 SPANEL_LIVE_STAGING_USER=wpstageci \
+            "$PY_BIN" -m pytest -o cache_dir=/tmp/pytest-cache-spanel "$GITHUB_WORKSPACE/tests/test_wp_staging_live_integration.py" -v
 
   whmcs-module:
     name: WHMCS module (PHP ${{ matrix.php }})
