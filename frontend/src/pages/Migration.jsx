@@ -94,6 +94,7 @@ export function Migration({ request, setError, setNotice, loading }) {
   const [probedHostKey, setProbedHostKey] = useState(null);
   const [sshDiscovering, setSshDiscovering] = useState(false);
   const [sshPulling, setSshPulling] = useState(false);
+  const [useExistingRemoteBackupDir, setUseExistingRemoteBackupDir] = useState(false);
 
   // Main migration form
   const [migrateForm, setMigrateForm] = useState({
@@ -384,7 +385,9 @@ export function Migration({ request, setError, setNotice, loading }) {
           host_key_fingerprint: migrateForm.ssh_host_key_fingerprint.trim(),
           panel_type: migrateForm.panel_type,
           accounts: selectedRemoteAccounts,
-          remote_backup_dir: migrateForm.ftp_path || '',
+          // P3-11: Default to empty remote_backup_dir so cPanel SSH Pull creates a fresh pkgacct archive
+          // instead of silently pulling a stale archive from /backup unless the admin explicitly opts in.
+          remote_backup_dir: useExistingRemoteBackupDir ? (migrateForm.ftp_path || '') : '',
         }),
       });
       if (data?.job_id) {
@@ -1429,6 +1432,26 @@ export function Migration({ request, setError, setNotice, loading }) {
                     )}
                   </div>
                   <div style={{ gridColumn: '1 / -1' }}>
+                    <label
+                      style={{
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: 8,
+                        fontSize: 12.5,
+                        fontWeight: 500,
+                        marginBottom: 8,
+                        cursor: 'pointer',
+                        color: 'var(--text)',
+                      }}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={useExistingRemoteBackupDir}
+                        onChange={(e) => setUseExistingRemoteBackupDir(e.target.checked)}
+                        style={{ margin: 0, width: 'auto' }}
+                      />
+                      <span>{t('Use existing remote backup directory instead of creating a fresh backup')}</span>
+                    </label>
                     <label style={{ fontSize: 12.5, fontWeight: 600, display: 'block', marginBottom: 5, color: 'var(--text)' }}>
                       Đường dẫn File hoặc Thư mục Backup trên VPS cũ
                     </label>

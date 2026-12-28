@@ -404,10 +404,15 @@ async def terminal_websocket(
             reader_registered = True
 
             async def _pump_pty_output() -> None:
+                nonlocal last_activity
                 while True:
                     chunk = await out_queue.get()
                     if chunk is None:
                         break
+                    # P3-9: Active PTY output resets idle timeout so long-running commands
+                    # (apt/composer/tar/wp) are not disconnected while streaming output;
+                    # wall-clock auth/revocation re-checks remain independent via last_recheck.
+                    last_activity = loop.time()
                     await websocket.send_json({
                         "type": "pty_output",
                         "data": chunk.decode("utf-8", errors="replace"),

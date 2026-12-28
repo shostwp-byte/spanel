@@ -788,16 +788,42 @@ def _remember_malware_job(job: dict) -> dict:
 
 
 def _update_malware_job(job_id: str, **updates) -> None:
+    terminal_done = {"done", "completed", "succeeded", "finished", "clean", "infected"}
+    just_finished = False
     with MALWARE_JOBS_LOCK:
         job = MALWARE_JOBS.get(job_id)
         if not job:
             return
+        prev_status = str(job.get("status") or "").lower()
         updates.setdefault("updated_at", _now_iso())
         job.update(updates)
         if len(job.get("log", [])) > MAX_MALWARE_LOG_LINES:
             job["log"] = job["log"][-MAX_MALWARE_LOG_LINES:]
+        new_status = str(job.get("status") or "").lower()
+        just_finished = new_status in terminal_done and prev_status not in terminal_done
         snapshot = dict(job)
     _write_malware_job(snapshot)
+    if just_finished:
+        # P3-4: Trigger proactive malware alerts immediately upon scan completion
+        # even when nobody opens /malware/jobs in the panel UI.
+        infected_count = int(snapshot.get("infected") or 0)
+        if infected_count > 0:
+            try:
+                from app.services import alert_webhooks
+
+                alert_webhooks.evaluate_proactive_thresholds(
+                    malware_infected=infected_count,
+                    malware_scan_id=str(job_id),
+                )
+            except Exception:
+                pass
+        try:
+            from app.services import job_queue
+
+            if job_queue._load_job_raw(f"mlw-{job_id}") is not None:
+                job_queue.sync_malware_scan_record(snapshot)
+        except Exception:
+            pass
 
 
 def _append_malware_log(job_id: str, line: str) -> None:
