@@ -237,6 +237,12 @@ def test_r27_live_staging_create_push_delete_with_real_helper_mariadb_and_nginx(
         vhost_text = vhost_file.read_text(encoding="utf-8")
         assert "location /staging/ {" in vhost_text
         assert "try_files $uri $uri/ /staging/index.php?$query_string;" in vhost_text
+        import shutil
+
+        for inc in ("fastcgi_params", "proxy_params", "mime.types"):
+            src_inc = Path("/etc/nginx") / inc
+            if src_inc.is_file():
+                shutil.copy(src_inc, tmp_path / inc)
         cache_dir = tmp_path / "nginx-cache"
         cache_dir.mkdir(parents=True, exist_ok=True)
         # Ensure custom include file exists for nginx -t
