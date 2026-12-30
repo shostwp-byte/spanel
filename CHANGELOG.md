@@ -4,6 +4,21 @@ Mọi thay đổi, bản vá bảo mật, tối ưu hiệu năng và tính năng
 
 ---
 
+## [v1.5.6] — 2026-12-30
+
+Bản nâng cấp toàn diện **Trải nghiệm triển khai Docker & Docker Compose** trên giao diện Người dùng (End User) giúp triển khai ứng dụng Full-Stack nhiều dịch vụ nhanh gọn, trực quan và an toàn ngay trong SPanel ([PR #106](https://github.com/shostwp-byte/spanel/pull/106)):
+
+### 🐳 Nâng cấp Docker / Compose Deployment Wizard (`Applications.jsx`, `DockerToolsPanels.jsx`, `dockerTemplates.js`)
+- **Mặc định đúng ngữ cảnh & Bộ chọn Runtime trực quan:** Khi mở menu **Docker** (`docker_manager`), hệ thống tự động chọn sẵn runtime **Docker Compose** kèm thanh chuyển chế độ dạng thẻ (`Docker Compose`, `Container`, `Node.js`, `Python`) và thanh hướng dẫn 3 bước hiển thị đường dẫn upload đích `/home/<user>/apps/<name>` có nút **Sao chép đường dẫn 1-Click**.
+- **Thư viện Mẫu triển khai 1-Click (Starter Templates):** Tích hợp sẵn các mẫu tương thích 100% với sandbox SPanel (không `build:`, không host path, dùng `nginx-unprivileged` cổng 8080 cho router bind-mount): **Full-Stack AI (Node.js + pgvector + Redis 7 + Nginx SPA)**, **Node.js API + PostgreSQL + Redis**, **n8n Automation**, **Uptime Kuma**.
+- **Nhập file trực tiếp từ máy tính (`Import docker-compose.yml` & `Import .env`):** Cho phép chọn file `docker-compose.yml` và `.env` từ máy người dùng, tự động kiểm tra hợp lệ (`Validate Compose`) và hiển thị cảnh báo rõ ràng ngay trước khi cài đặt.
+- **Gắn tên miền 1-Click (`Bind / Unbind Domain`):** Thêm API `POST /api/site-apps/{app_id}/bind-domain` và `DELETE /api/site-apps/{app_id}/bind-domain/{website_id}` gắn trực tiếp trên từng thẻ ứng dụng đã cài, tự động cấu hình Nginx Reverse Proxy và hiển thị danh sách tên miền đang trỏ kèm trạng thái SSL.
+- **Giám sát trạng thái Container Compose trực tiếp:** Thêm `GET /api/site-apps/{app_id}/services` hiển thị trạng thái từng service (`running`, `restarting`, `OOMKilled`) ngay trên thẻ ứng dụng.
+- **Chạy lệnh một lần an toàn trong Container (`Run Command / Exec`):** Thêm `POST /api/site-apps/{app_id}/exec` đi qua cổng kiểm duyệt `spanel-helper site-app-exec` (duyệt đường dẫn tệp stdin bằng `O_NOFOLLOW` trong phạm vi `$app_dir`, xác minh chủ sở hữu UID, giới hạn 25 MB, timeout 120s) kèm preset nhanh như **Nạp tệp SQL (`psql`)** cho `infra/postgres/init.sql` và bảng kiểm tra toàn vẹn đầu ra.
+- **Kiểm thử & Bản địa hóa:** Bổ sung bộ unit test backend (`tests/test_docker_ux_and_exec.py`) và frontend (`frontend/src/pages/__tests__/dockerUx.test.jsx`) cùng đầy đủ bản dịch tiếng Việt (`tools/i18n/vi_part21.py`, `frontend/src/locales/vi.js`).
+
+---
+
 ## [v1.5.5] — 2026-12-28
 
 Bản vá khắc phục triệt để toàn bộ các phát hiện trong **Bản Thẩm định Độc lập Lần 27** (`THAM_DINH_DOC_LAP_SPANEL_LAN27.md`: **1 lỗi P1 Z1**, **7 lỗi P2 Z2–Z8**, **12 mục P3 P3-1–P3-12** và **job CI thực chiến `wp-staging-live-integration` với `command_dry_run=False`**) theo đúng thứ tự mục 6 qua 4 PR tuần tự ([PR #101](https://github.com/shostwp-byte/spanel/pull/101) – [PR #104](https://github.com/shostwp-byte/spanel/pull/104)):
