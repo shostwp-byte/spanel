@@ -41,9 +41,9 @@ export function DockerGuidedStrip({
         }}
       >
         <div>
-          <strong>1. {t('Configure stack')}</strong>
+          <strong>1. {t('Install & auto-scaffold')}</strong>
           <div className="hint" style={{ margin: '2px 0 0' }}>
-            {t('Pick a starter template or import docker-compose.yml & .env from your computer.')}
+            {t('Pick a starter template or import docker-compose.yml & .env, then click Install — SPanel creates the folder & default nginx.conf automatically.')}
           </div>
         </div>
         <div>
@@ -59,6 +59,9 @@ export function DockerGuidedStrip({
             >
               <Copy size={11} />
             </button>
+          </div>
+          <div className="hint" style={{ margin: '2px 0 0', fontSize: '11.5px' }}>
+            {t('Click Files on the installed app card to open this exact folder (do not upload inside your domain folder).')}
           </div>
         </div>
         <div>

@@ -91,6 +91,7 @@ describe('Docker & Compose Applications UX', () => {
     expect(fullStack).toBeTruthy();
     expect(fullStack.compose_source).toContain('pgvector/pgvector:pg16');
     expect(fullStack.compose_source).toContain('nginxinc/nginx-unprivileged:1.27-alpine');
+    expect(fullStack.compose_source).toContain('--env-file=.env');
     expect(fullStack.compose_source).not.toContain('build:');
     expect(fullStack.compose_source).not.toContain('env_file:');
     expect(DOCKER_EXEC_PRESETS.some((p) => p.id === 'pg_init_sql')).toBe(true);

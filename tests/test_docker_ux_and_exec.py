@@ -237,7 +237,83 @@ def test_bind_unbind_domain_and_services_endpoints(monkeypatch):
     assert alice_site.app_type == "static"
     assert alice_site.app_id is None
 
-    # Helper script contains hardened site-app-exec with O_NOFOLLOW
+    # Helper script contains hardened site-app-exec and symlink-safe Compose file scaffolding
     helper_sh = (REPO_ROOT / "installer" / "files" / "spanel-helper.sh").read_text(encoding="utf-8")
     assert "site-app-exec)" in helper_sh
     assert "os.O_NOFOLLOW" in helper_sh
+    assert "is_compose_file_mount()" in helper_sh
+    assert "scaffold_compose_file_safe()" in helper_sh
+    assert "os.O_EXCL" in helper_sh
+
+
+def test_settled_state_waits_through_activating_for_compose(monkeypatch):
+    """Compose stacks spend several seconds in 'activating' during ExecStartPre=down."""
+    from types import SimpleNamespace
+    from app.services import site_apps
+
+    app = SimpleNamespace(kind="compose", name="ai-platform")
+    states = iter(["activating", "activating", "active", "active", "active", "active"])
+    monkeypatch.setattr(site_apps, "active_state", lambda _a: next(states))
+    monkeypatch.setattr(site_apps.time, "sleep", lambda _s: None)
+
+    assert site_apps.settled_state(app, checks=4, delay=0.01, activate_checks=5) == "active"
+
+
+def test_settled_state_returns_activating_when_budget_exhausted(monkeypatch):
+    from types import SimpleNamespace
+    from app.services import site_apps
+
+    app = SimpleNamespace(kind="compose", name="ai-platform")
+    monkeypatch.setattr(site_apps, "active_state", lambda _a: "activating")
+    monkeypatch.setattr(site_apps.time, "sleep", lambda _s: None)
+
+    assert site_apps.settled_state(app, checks=2, delay=0.01, activate_checks=3) == "activating"
+
+
+def test_site_app_status_and_list_reconcile_stale_error_when_live_healthy(monkeypatch):
+    """If systemd recovered to active with no Compose trouble, clear stale 'error' & last_error."""
+    from app.api import site_apps as site_apps_api
+    from app.models.entities import SiteApp, User
+
+    db = _make_db()
+    alice = User(username="alice", email="alice@example.com", hashed_password="x", role="end_user")
+    db.add(alice)
+    db.commit()
+    db.refresh(alice)
+    app = SiteApp(
+        owner_id=alice.id,
+        name="ai-platform",
+        kind="compose",
+        port=21067,
+        compose_source=SAMPLE_COMPOSE,
+        web_service="web",
+        container_port=8080,
+        env="POSTGRES_PASSWORD=StrongPass123!\nREDIS_PASSWORD=RedisPass123!",
+        status="error",
+        last_error="The application did not stay running (systemd reports 'activating'). Check the log.",
+    )
+    db.add(app)
+    db.commit()
+    db.refresh(app)
+
+    monkeypatch.setattr(site_apps_api.settings, "command_dry_run", False)
+    monkeypatch.setattr(site_apps_api.site_apps, "active_state", lambda _a: "active")
+    monkeypatch.setattr(site_apps_api.site_apps, "is_running", lambda _a: True)
+    monkeypatch.setattr(site_apps_api.site_apps, "compose_trouble", lambda _a: "")
+
+    listing = site_apps_api.list_site_apps(db=db, current_user=alice)
+    item = listing["items"][0]
+    assert item["status"] == "running"
+    assert item["last_error"] == ""
+
+    # Put stale error back and verify /status also self-heals
+    app.status = "error"
+    app.last_error = "stale failure"
+    db.commit()
+    status_out = site_apps_api.site_app_status(app.id, db=db, current_user=alice)
+    assert status_out["running"] is True
+    assert status_out["status"] == "running"
+    assert status_out["last_error"] == ""
+    db.refresh(app)
+    assert app.status == "running"
+    assert app.last_error == ""

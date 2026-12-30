@@ -147,4 +147,7 @@ PART21 = {
     "Enabling...": "Đang bật...",
     "Enable Redis Object Cache (1-Click)": "Bật Redis Object Cache (1-Click)",
     "For LiteSpeed Cache or W3 Total Cache, set Redis Host to the Unix socket path above and Port to 0 (leave password blank).": "Với LiteSpeed Cache hoặc W3 Total Cache, nhập Host là đường dẫn Unix socket ở trên và Port là 0 (để trống mật khẩu).",
+    "Install & auto-scaffold": "Cài đặt & tạo khung tự động",
+    "Pick a starter template or import docker-compose.yml & .env, then click Install — SPanel creates the folder & default nginx.conf automatically.": "Chọn mẫu khởi tạo hoặc nhập docker-compose.yml & .env rồi bấm Cài đặt — SPanel tự tạo thư mục và tệp nginx.conf mặc định.",
+    "Click Files on the installed app card to open this exact folder (do not upload inside your domain folder).": "Bấm nút Files trên thẻ ứng dụng đã cài để mở đúng thư mục này (không upload vào bên trong thư mục tên miền).",
 }
