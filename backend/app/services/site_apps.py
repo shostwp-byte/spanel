@@ -794,6 +794,65 @@ def install_dependencies(app: SiteApp) -> str:
     return (result.stdout or "").strip()[-4000:]
 
 
+_EXEC_SERVICE_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,30}$")
+_EXEC_STDIN_REL_RE = re.compile(r"^[A-Za-z0-9._/-]{1,200}$")
+
+
+def validate_exec_stdin_rel_path(rel_path: Optional[str]) -> str:
+    clean = (rel_path or "").strip().replace("\\", "/")
+    if not clean:
+        return "-"
+    if clean.startswith("/") or ".." in clean.split("/"):
+        raise ValueError("Stdin file path must be a safe relative path inside the application directory (e.g. infra/postgres/init.sql).")
+    while clean.startswith("./"):
+        clean = clean[2:]
+    if not clean or clean.startswith("/") or ".." in clean.split("/") or not _EXEC_STDIN_REL_RE.fullmatch(clean):
+        raise ValueError("Stdin file path must be a safe relative path inside the application directory (e.g. infra/postgres/init.sql).")
+    return clean
+
+
+def exec_in_app(
+    app: SiteApp,
+    *,
+    command: str,
+    service: Optional[str] = None,
+    stdin_rel_path: Optional[str] = None,
+) -> dict:
+    """Run a bounded one-shot command inside a running Docker or Docker Compose container."""
+    if app.kind not in {"docker", "compose"}:
+        raise ValueError("Container command execution is only available for Docker and Docker Compose applications.")
+    cmd = (command or "").strip()
+    if not cmd or len(cmd) > 1000 or "\x00" in cmd or "\n" in cmd or "\r" in cmd:
+        raise ValueError("Command must be a single line (1-1000 characters, no control characters).")
+
+    if app.kind == "docker":
+        target_service = "__single__"
+    else:
+        target_service = (service or app.web_service or "").strip().lower()
+        if not _EXEC_SERVICE_RE.fullmatch(target_service):
+            raise ValueError("Pick a valid Compose service name (lowercase letters, digits, hyphens, underscores).")
+        plan = compose_plan(app)
+        known_services = {s.name for s in plan.services}
+        if known_services and target_service not in known_services:
+            raise ValueError(f"Service '{target_service}' is not declared in this Compose stack.")
+
+    safe_stdin_rel = validate_exec_stdin_rel_path(stdin_rel_path)
+    result = shell.privileged(
+        "site-app-exec",
+        helper_args=[owner_linux_user(app), validate_name(app.name), target_service, safe_stdin_rel, cmd],
+        check=False,
+        timeout=135,
+        fallback=["bash", "-lc", f"echo dry-run-exec:{target_service}"],
+    )
+    output = "\n".join(part for part in (result.stdout, result.stderr) if part).strip()
+    return {
+        "returncode": int(result.returncode),
+        "ok": result.returncode == 0,
+        "service": app.name if target_service == "__single__" else target_service,
+        "output": output[-65536:],
+    }
+
+
 def _require_app_secret_key() -> bytes:
     # WEBHOOK_SECRET_KEY, when set, rotates every webhook URL and secret
     # without touching SECRET_KEY (sessions, encrypted settings).

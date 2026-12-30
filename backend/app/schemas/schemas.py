@@ -1046,6 +1046,16 @@ class SiteAppControl(BaseModel):
     action: Literal["start", "stop", "restart"]
 
 
+class SiteAppBindDomainRequest(BaseModel):
+    website_id: int = Field(ge=1)
+
+
+class SiteAppExecRequest(BaseModel):
+    service: Optional[str] = Field(default=None, max_length=32)
+    command: str = Field(min_length=1, max_length=1000)
+    stdin_rel_path: Optional[str] = Field(default=None, max_length=200)
+
+
 class NodeInstallRequest(BaseModel):
     major: str
 
