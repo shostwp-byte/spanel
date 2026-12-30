@@ -4,6 +4,20 @@ Mọi thay đổi, bản vá bảo mật, tối ưu hiệu năng và tính năng
 
 ---
 
+## [v1.5.7] — 2026-12-30
+
+Bản vá khắc phục dứt điểm lỗi trạng thái Compose, lỗi tạo nhầm thư mục bind-mount file (`./nginx.conf`), lỗi nhảy tab Runtime mặc định và lỗi nền hover tên miền trên trang Domains ([PR #108](https://github.com/shostwp-byte/spanel/pull/108)):
+
+### 🐳 Ổn định Docker Compose & Tự tạo khung tệp chuẩn Hosting
+- **Hết báo `Failed (systemd reports 'activating')` oan khi deploy Compose (`site_apps.py`):** `settled_state()` chờ qua pha chuyển tiếp `activating` / `reloading` / `deactivating` (tối đa 18 giây cho Compose) trước khi kiểm tra độ ổn định, đồng thời `_reconcile_live_status()` tự đồng bộ trạng thái `running` và xóa `last_error` cũ ngay khi stack thực sự đã chạy khỏe.
+- **Chặn lỗi biến file bind-mount (`./nginx.conf`) thành thư mục & Auto-Scaffold (`spanel-helper.sh`):** Sửa `ensure_compose_bind_dirs()` phân biệt rõ tệp cấu hình với thư mục, tự dọn thư mục rỗng lỡ tạo từ bản cũ và dùng Python `O_NOFOLLOW | O_CREAT | O_EXCL` tự tạo sẵn tệp `nginx.conf` chuẩn cổng `8080` cùng `public_html/index.html` mẫu thuộc `user:spanel-sites`.
+- **Giữ đúng tab `Docker Compose` & tối ưu mẫu `Full-Stack AI` (`Applications.jsx`, `dockerTemplates.js`, `DockerToolsPanels.jsx`):** Sửa race condition khiến trang Docker tự nhảy về `Node.js` trước khi API `/site-runtimes/status` trả về; cập nhật mẫu `Full-Stack AI` chạy `node --env-file=.env` + `BACKUP_STORAGE_DIR: /app/backups` và làm rõ hướng dẫn mở nút **Files** trên thẻ ứng dụng.
+
+### 🎨 Sửa giao diện Domains
+- **Loại bỏ background xanh khi hover tên miền (`ui-kit.css`):** Nâng độ ưu tiên `.sp-ui-ws-domain-trigger` để giữ nền trong suốt, không nhảy chiều cao/đổ bóng, chỉ hiện gạch chân nhẹ tên miền khi di chuột.
+
+---
+
 ## [v1.5.6] — 2026-12-30
 
 Bản nâng cấp toàn diện **Trải nghiệm triển khai Docker & Docker Compose** trên giao diện Người dùng (End User) giúp triển khai ứng dụng Full-Stack nhiều dịch vụ nhanh gọn, trực quan và an toàn ngay trong SPanel ([PR #106](https://github.com/shostwp-byte/spanel/pull/106)):

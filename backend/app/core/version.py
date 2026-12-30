@@ -1,6 +1,6 @@
 from pathlib import Path
 
-APP_VERSION_FALLBACK = "1.5.6"
+APP_VERSION_FALLBACK = "1.5.7"
 
 
 def _read_app_version() -> str:
