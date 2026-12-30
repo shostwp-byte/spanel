@@ -184,6 +184,14 @@ def list_site_apps(
     else:
         query = query.filter(SiteApp.owner_id == current_user.id)
     apps = query.order_by(SiteApp.id).all()
+    if not settings.command_dry_run:
+        dirty = False
+        for app in apps:
+            if app.status in {"running", "error"}:
+                if _reconcile_live_status(db, app, commit=False):
+                    dirty = True
+        if dirty:
+            db.commit()
     quota_info = _website_quota_status(db, current_user, apps if not is_admin_role(current_user.role) else None)
     return {
         "items": [_app_out(app) for app in apps],
@@ -547,17 +555,58 @@ def control_site_app(app_id: int, payload: SiteAppControl, db: Session = Depends
     return {"action": payload.action, "running": running, "status": app.status, "output": output[-2000:]}
 
 
+def _reconcile_live_status(db: Session, app: SiteApp, *, commit: bool = True) -> bool:
+    """Sync stored SiteApp status/last_error with live systemd + container state.
+
+    Returns True when the DB row changed so callers can batch commits cleanly.
+    """
+    state = site_apps.active_state(app)
+    if state in {"activating", "reloading", "deactivating"}:
+        # Still transitioning; leave stored status alone until settled.
+        return False
+    running = state == "active"
+    trouble = site_apps.compose_trouble(app) if running and app.kind == "compose" else ""
+    changed = False
+    if running and not trouble:
+        if app.status != "running" or (app.last_error or ""):
+            app.status = "running"
+            app.last_error = ""
+            changed = True
+    elif running and trouble:
+        if app.status != "error" or app.last_error != trouble:
+            app.status = "error"
+            app.last_error = trouble
+            changed = True
+    elif state in {"inactive", "dead"} and app.status == "running":
+        app.status = "stopped"
+        app.last_error = ""
+        changed = True
+    elif state == "failed" and app.status == "running":
+        app.status = "error"
+        app.last_error = "The application is no longer running (systemd reports 'failed'). Check the log."
+        changed = True
+    if changed and commit:
+        db.commit()
+    return changed
+
+
 @router.get("/{app_id}/status")
 def site_app_status(app_id: int, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
     ensure_role(current_user.role, Role.end_user)
     app = _owned_app(db, current_user, app_id)
     running = site_apps.is_running(app)
     trouble = site_apps.compose_trouble(app) if running and app.kind == "compose" else ""
+    if running and not trouble:
+        if app.status != "running" or (app.last_error or ""):
+            _record_status(db, app, "running", "")
+    elif running and trouble:
+        if app.status != "error" or app.last_error != trouble:
+            _record_status(db, app, "error", trouble)
     return {
         "running": running and not trouble,
         "unit": site_apps.unit_name(app),
-        "status": "error" if trouble else app.status,
-        "last_error": trouble or app.last_error,
+        "status": "error" if trouble else ("running" if running else app.status),
+        "last_error": trouble or ("" if running else app.last_error),
     }
 
 

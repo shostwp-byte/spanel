@@ -50,7 +50,7 @@ export const DOCKER_STARTER_TEMPLATES = [
   backend:
     image: node:22-alpine
     working_dir: /app
-    command: ["node", "dist/index.js"]
+    command: ["node", "--env-file=.env", "dist/index.js"]
     mem_limit: 1024m
     depends_on:
       - postgres
@@ -58,6 +58,7 @@ export const DOCKER_STARTER_TEMPLATES = [
     environment:
       NODE_ENV: production
       PORT: "4000"
+      BACKUP_STORAGE_DIR: /app/backups
       DATABASE_URL: \${DATABASE_URL}
       REDIS_URL: \${REDIS_URL}
     volumes:
@@ -68,13 +69,14 @@ export const DOCKER_STARTER_TEMPLATES = [
   worker:
     image: node:22-alpine
     working_dir: /app
-    command: ["node", "dist/worker.js"]
+    command: ["node", "--env-file=.env", "dist/worker.js"]
     mem_limit: 512m
     depends_on:
       - postgres
       - redis
     environment:
       NODE_ENV: production
+      BACKUP_STORAGE_DIR: /app/backups
       DATABASE_URL: \${DATABASE_URL}
       REDIS_URL: \${REDIS_URL}
     volumes:

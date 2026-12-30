@@ -73,6 +73,7 @@ export function ApplicationsPage({ page, request, API, setPage, isReseller, file
     kind: isDockerView ? 'compose' : EMPTY_SITE_APP_DRAFT.kind,
   }));
   const [didInitRuntime, setDidInitRuntime] = useState(false);
+  const [runtimesLoaded, setRuntimesLoaded] = useState(false);
   const [siteAppLog, setSiteAppLog] = useState(null);
   const [siteAppEdit, setSiteAppEdit] = useState(null);
   const [siteAppEditPlan, setSiteAppEditPlan] = useState(null);
@@ -90,16 +91,21 @@ export function ApplicationsPage({ page, request, API, setPage, isReseller, file
   const composeFileInputRef = useRef(null);
   const envFileInputRef = useRef(null);
 
-  useEffect(() => { loadSiteApps(); loadSiteRuntimes(); }, []);
   useEffect(() => {
-    if (didInitRuntime) return;
-    if (siteRuntimes.docker !== undefined) {
-      if (isDockerView && !siteRuntimes.docker?.installed && (siteAppDraft.kind === 'compose' || siteAppDraft.kind === 'docker')) {
-        setSiteAppDraft(prev => ({ ...prev, kind: 'node' }));
-      }
-      setDidInitRuntime(true);
+    let cancelled = false;
+    loadSiteApps();
+    Promise.resolve(loadSiteRuntimes()).finally(() => {
+      if (!cancelled) setRuntimesLoaded(true);
+    });
+    return () => { cancelled = true; };
+  }, []);
+  useEffect(() => {
+    if (!runtimesLoaded || didInitRuntime) return;
+    if (isDockerView && !siteRuntimes.docker?.installed && (siteAppDraft.kind === 'compose' || siteAppDraft.kind === 'docker')) {
+      setSiteAppDraft(prev => ({ ...prev, kind: 'node' }));
     }
-  }, [siteRuntimes.docker, isDockerView, didInitRuntime, siteAppDraft.kind]);
+    setDidInitRuntime(true);
+  }, [runtimesLoaded, siteRuntimes.docker, isDockerView, didInitRuntime, siteAppDraft.kind]);
   useEffect(() => {
     if (siteAppEdit && !siteAppEditPlan && siteAppEdit.kind === 'compose') {
       checkSiteAppEdit();
@@ -407,7 +413,10 @@ export function ApplicationsPage({ page, request, API, setPage, isReseller, file
     const data = await request('/site-apps', { method: 'POST', body: JSON.stringify(body) }, t('Creating application...'));
     if (data) {
       setNotice(`Application ${data.name} created. Upload your files to ${data.directory} and press Deploy.`);
-      setSiteAppDraft(EMPTY_SITE_APP_DRAFT);
+      setSiteAppDraft({
+        ...EMPTY_SITE_APP_DRAFT,
+        kind: isDockerView && siteRuntimes.docker?.installed ? 'compose' : EMPTY_SITE_APP_DRAFT.kind,
+      });
       setComposePlan(null);
       await loadSiteApps();
     }

@@ -716,14 +716,33 @@ def compose_trouble(app: SiteApp) -> str:
     return "; ".join(problems)
 
 
-def settled_state(app: SiteApp, checks: int = 4, delay: float = 1.5) -> str:
-    """The unit's state once it has had a moment to fall over.
+def settled_state(
+    app: SiteApp,
+    checks: int = 4,
+    delay: float = 1.5,
+    activate_checks: Optional[int] = None,
+) -> str:
+    """The unit's state once it has had a moment to activate and settle.
 
-    systemd calls a Type=simple unit active the instant it forks, so an app that
-    dies on startup still reads "active" for a second and a deploy would report
-    success on a crash loop. Sampling a few times catches the restart.
+    Compose stacks run ``ExecStartPre=docker compose down`` before starting
+    containers, so systemd legitimately sits in ``activating`` for several
+    seconds after ``restart``. Wait out transient activation states before
+    sampling stability so healthy multi-container stacks are not falsely
+    marked as failed.
     """
+    transient = {"activating", "reloading", "deactivating"}
+    wait_budget = (
+        activate_checks
+        if activate_checks is not None
+        else (12 if getattr(app, "kind", "") == "compose" else 6)
+    )
     state = active_state(app)
+    waited = 0
+    while state in transient and waited < max(0, wait_budget):
+        time.sleep(delay)
+        waited += 1
+        state = active_state(app)
+
     for _ in range(max(0, checks - 1)):
         if state != "active":
             return state
