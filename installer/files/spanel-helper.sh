@@ -7115,6 +7115,80 @@ EOF
       -p "$(app_container_name "$user" "$app_name")" pull
     ;;
 
+  site-app-exec)
+    [[ $# -eq 5 ]] || deny "usage: site-app-exec <owner-user> <name> <service|__single__> <stdin-rel-path|-> <command>"
+    user="$1"; app_name="$2"; exec_service="$3"; exec_stdin_rel="$4"; exec_cmd="$5"
+    require_linux_user "$user"
+    require_app_name "$app_name"
+    if [[ "$exec_service" != "__single__" && ! "$exec_service" =~ ^[a-z0-9][a-z0-9_-]{0,30}$ ]]; then
+      deny "invalid compose service name: ${exec_service}"
+    fi
+    [[ -n "$exec_cmd" && "${#exec_cmd}" -le 1000 ]] || deny "command must be 1-1000 characters"
+    if [[ "$exec_cmd" == *$'\n'* || "$exec_cmd" == *$'\r'* ]]; then
+      deny "command must be a single line"
+    fi
+    command -v docker >/dev/null 2>&1 || deny "Docker is not installed; run docker-install first"
+    app_dir="$(app_directory "$user" "$app_name")"
+    project="$(app_container_name "$user" "$app_name")"
+    compose_file="$(app_compose_file "$user" "$app_name")"
+
+    if [[ "$exec_service" == "__single__" ]]; then
+      _docker_cmd=(timeout 120 docker exec -i "$project" sh -c "$exec_cmd")
+    else
+      [[ -f "$compose_file" ]] || deny "no compose file for ${app_name}; deploy it once first"
+      _docker_cmd=(timeout 120 docker compose -f "$compose_file" --project-directory "$app_dir" -p "$project" exec -T "$exec_service" sh -c "$exec_cmd")
+    fi
+
+    if [[ "$exec_stdin_rel" != "-" ]]; then
+      [[ "$exec_stdin_rel" =~ ^[A-Za-z0-9._/-]{1,200}$ ]] || deny "invalid stdin file path"
+      [[ "$exec_stdin_rel" != /* && "$exec_stdin_rel" != *".."* ]] || deny "stdin path must stay inside app directory"
+      _target_uid="$(id -u "$user")"
+      # Open tenant file strictly via O_NOFOLLOW walk inside $app_dir, verify regular file & owner,
+      # and stream fd into docker exec stdin without ever following symlinks as root.
+      python3 - "$app_dir" "$exec_stdin_rel" "$_target_uid" "${_docker_cmd[@]}" <<'PY'
+import os, stat, subprocess, sys
+
+app_dir, rel_path, expected_uid = sys.argv[1], sys.argv[2], int(sys.argv[3])
+docker_argv = sys.argv[4:]
+parts = [p for p in rel_path.split("/") if p and p != "."]
+if not parts or any(p == ".." for p in parts):
+    raise SystemExit("invalid relative stdin path")
+
+dir_fd = os.open(app_dir, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+try:
+    cur_fd = dir_fd
+    for idx, part in enumerate(parts):
+        is_last = idx == len(parts) - 1
+        flags = os.O_RDONLY | os.O_NOFOLLOW | (0 if is_last else os.O_DIRECTORY)
+        next_fd = os.open(part, flags, dir_fd=cur_fd)
+        if cur_fd != dir_fd:
+            os.close(cur_fd)
+        cur_fd = next_fd
+    st = os.fstat(cur_fd)
+    if not stat.S_ISREG(st.st_mode):
+        raise SystemExit("stdin path must be a regular file")
+    if st.st_uid != expected_uid:
+        raise SystemExit("stdin file must be owned by the application user")
+    if st.st_size > 25 * 1024 * 1024:
+        raise SystemExit("stdin file exceeds 25 MB limit")
+    proc = subprocess.run(docker_argv, stdin=cur_fd, check=False)
+    sys.exit(proc.returncode)
+finally:
+    try:
+        if "cur_fd" in locals() and cur_fd != dir_fd:
+            os.close(cur_fd)
+    except OSError:
+        pass
+    try:
+        os.close(dir_fd)
+    except OSError:
+        pass
+PY
+      exit $?
+    fi
+    exec "${_docker_cmd[@]}" </dev/null
+    ;;
+
   site-app-pull)
     [[ $# -eq 1 ]] || deny "usage: site-app-pull <image>"
     command -v docker >/dev/null 2>&1 || deny "Docker is not installed; run docker-install first"

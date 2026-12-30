@@ -22,8 +22,10 @@ from app.models.entities import SiteApp, User
 from app.schemas.schemas import (
     ComposeValidateRequest,
     NodeInstallRequest,
+    SiteAppBindDomainRequest,
     SiteAppControl,
     SiteAppCreate,
+    SiteAppExecRequest,
     SiteAppOut,
     SiteAppUpdate,
 )
@@ -567,6 +569,150 @@ def site_app_logs(app_id: int, lines: int = 200, db: Session = Depends(get_db), 
         return {"log": site_apps.logs(app, lines)}
     except (RuntimeError, ValueError) as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.get("/{app_id}/services")
+def site_app_services(app_id: int, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
+    """Return declared services and live Docker container states for a Compose or Docker app."""
+    ensure_role(current_user.role, Role.end_user)
+    app = _owned_app(db, current_user, app_id)
+    if app.kind == "compose":
+        plan = site_apps.compose_plan(app)
+        live_states = site_apps.compose_service_states(app) or []
+        by_name = {str(item.get("service") or ""): item for item in live_states}
+        services = []
+        for svc in plan.services:
+            live = by_name.get(svc.name, {})
+            services.append(
+                {
+                    "name": svc.name,
+                    "image": svc.image,
+                    "web": svc.name == (app.web_service or plan.web_service),
+                    "container_port": svc.container_port,
+                    "state": live.get("state") or ("running" if app.status == "running" and settings.command_dry_run else "stopped"),
+                    "restarts": int(live.get("restarts") or 0),
+                    "oom": bool(live.get("oom")),
+                    "exit": live.get("exit"),
+                }
+            )
+        return {"kind": app.kind, "services": services}
+    if app.kind == "docker":
+        return {
+            "kind": app.kind,
+            "services": [
+                {
+                    "name": app.name,
+                    "image": app.image or "",
+                    "web": True,
+                    "container_port": app.container_port,
+                    "state": "running" if app.status == "running" else "stopped",
+                    "restarts": 0,
+                    "oom": False,
+                    "exit": None,
+                }
+            ],
+        }
+    return {"kind": app.kind, "services": []}
+
+
+@router.post("/{app_id}/bind-domain")
+def bind_domain_to_site_app(
+    app_id: int,
+    payload: SiteAppBindDomainRequest,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Point an owned website directly at this application and rewrite its Nginx reverse proxy."""
+    from app.api.websites import _rewrite_website_vhost
+    from app.models.entities import Website
+
+    ensure_role(current_user.role, Role.end_user)
+    app = _owned_app(db, current_user, app_id)
+    website = db.query(Website).filter(Website.id == payload.website_id).first()
+    if not website:
+        raise HTTPException(status_code=404, detail="Website not found")
+    if website.owner_id != app.owner_id:
+        raise HTTPException(status_code=403, detail="Website and application must belong to the same account")
+    if website.owner_id != current_user.id:
+        ensure_role(current_user.role, Role.admin)
+
+    prev_type, prev_app_id = website.app_type, website.app_id
+    website.app_type = "application"
+    website.app_id = app.id
+    try:
+        _rewrite_website_vhost(website, app_type="application", app_port=app.port)
+    except (RuntimeError, ValueError) as exc:
+        website.app_type = prev_type
+        website.app_id = prev_app_id
+        db.rollback()
+        raise HTTPException(status_code=400, detail=f"Cannot configure Nginx proxy for {website.domain}: {exc}") from exc
+
+    db.commit()
+    db.refresh(app)
+    # Re-apply runtime if a deployed Compose file uses ${spanel_URL} / ${spanel_DOMAIN}
+    if app.kind == "compose" and ("spanel_URL" in (app.compose_source or "") or "spanel_DOMAIN" in (app.compose_source or "")):
+        _reapply_runtime(db, app)
+    log_action(db, current_user.id, "bind_site_app_domain", app.name, website.domain)
+    return {"bound": website.domain, "app": _app_out(app)}
+
+
+@router.delete("/{app_id}/bind-domain/{website_id}")
+def unbind_domain_from_site_app(
+    app_id: int,
+    website_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Detach a website from this application and switch it back to static mode."""
+    from app.api.websites import _rewrite_website_vhost
+    from app.models.entities import Website
+
+    ensure_role(current_user.role, Role.end_user)
+    app = _owned_app(db, current_user, app_id)
+    website = db.query(Website).filter(Website.id == website_id).first()
+    if not website or website.app_id != app.id:
+        raise HTTPException(status_code=404, detail="Website is not bound to this application")
+    if website.owner_id != current_user.id:
+        ensure_role(current_user.role, Role.admin)
+
+    prev_type, prev_app_id = website.app_type, website.app_id
+    website.app_type = "static"
+    website.app_id = None
+    try:
+        _rewrite_website_vhost(website, app_type="static", app_port=None)
+    except (RuntimeError, ValueError) as exc:
+        website.app_type = prev_type
+        website.app_id = prev_app_id
+        db.rollback()
+        raise HTTPException(status_code=400, detail=f"Cannot rewrite Nginx config for {website.domain}: {exc}") from exc
+
+    db.commit()
+    db.refresh(app)
+    log_action(db, current_user.id, "unbind_site_app_domain", app.name, website.domain)
+    return {"unbound": website.domain, "app": _app_out(app)}
+
+
+@router.post("/{app_id}/exec")
+def exec_site_app_command(
+    app_id: int,
+    payload: SiteAppExecRequest,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Run a one-shot command inside a running Docker / Docker Compose container (e.g. init.sql or DB migrations)."""
+    ensure_role(current_user.role, Role.end_user)
+    app = _owned_app(db, current_user, app_id)
+    try:
+        res = site_apps.exec_in_app(
+            app,
+            command=payload.command,
+            service=payload.service,
+            stdin_rel_path=payload.stdin_rel_path,
+        )
+    except (RuntimeError, ValueError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    log_action(db, current_user.id, "exec_site_app", app.name, f"service={res['service']} rc={res['returncode']}")
+    return res
 
 
 @router.post("/{app_id}/git-deploy")
