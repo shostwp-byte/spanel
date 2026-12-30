@@ -248,6 +248,9 @@ def test_bind_unbind_domain_and_services_endpoints(monkeypatch):
 
 def test_settled_state_waits_through_activating_for_compose(monkeypatch):
     """Compose stacks spend several seconds in 'activating' during ExecStartPre=down."""
+    from types import SimpleNamespace
+    from app.services import site_apps
+
     app = SimpleNamespace(kind="compose", name="ai-platform")
     states = iter(["activating", "activating", "active", "active", "active", "active"])
     monkeypatch.setattr(site_apps, "active_state", lambda _a: next(states))
@@ -257,6 +260,9 @@ def test_settled_state_waits_through_activating_for_compose(monkeypatch):
 
 
 def test_settled_state_returns_activating_when_budget_exhausted(monkeypatch):
+    from types import SimpleNamespace
+    from app.services import site_apps
+
     app = SimpleNamespace(kind="compose", name="ai-platform")
     monkeypatch.setattr(site_apps, "active_state", lambda _a: "activating")
     monkeypatch.setattr(site_apps.time, "sleep", lambda _s: None)
@@ -266,22 +272,23 @@ def test_settled_state_returns_activating_when_budget_exhausted(monkeypatch):
 
 def test_site_app_status_and_list_reconcile_stale_error_when_live_healthy(monkeypatch):
     """If systemd recovered to active with no Compose trouble, clear stale 'error' & last_error."""
-    engine = create_engine("sqlite:///:memory:", connect_args={"check_same_thread": False})
-    Base.metadata.create_all(bind=engine)
-    SessionLocal = sessionmaker(bind=engine)
-    db = SessionLocal()
+    from app.api import site_apps as site_apps_api
+    from app.models.entities import SiteApp, User
 
-    alice = User(username="alice", password_hash="x", role="end_user")
+    db = _make_db()
+    alice = User(username="alice", email="alice@example.com", hashed_password="x", role="end_user")
     db.add(alice)
-    db.flush()
+    db.commit()
+    db.refresh(alice)
     app = SiteApp(
         owner_id=alice.id,
         name="ai-platform",
         kind="compose",
         port=21067,
-        compose_source=FULLSTACK_COMPOSE,
+        compose_source=SAMPLE_COMPOSE,
         web_service="web",
         container_port=8080,
+        env="POSTGRES_PASSWORD=StrongPass123!\nREDIS_PASSWORD=RedisPass123!",
         status="error",
         last_error="The application did not stay running (systemd reports 'activating'). Check the log.",
     )
