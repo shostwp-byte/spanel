@@ -391,7 +391,7 @@ def test_create_site_app_with_website_id_binds_atomically_and_blocks_cross_tenan
     from app.schemas.schemas import SiteAppCreate
 
     db = _make_db()
-    pkg = UserPackage(name="docker-pro", website_limit=5, node_app_limit=5, node_app_memory_mb=2048)
+    pkg = UserPackage(name="docker-pro", website_limit=5, node_apps_limit=5, node_app_memory_mb=2048)
     db.add(pkg)
     db.commit()
     db.refresh(pkg)
