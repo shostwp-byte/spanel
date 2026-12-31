@@ -6487,8 +6487,8 @@ EOF
     # and it did not matter until the confinement above made the cwd visible.
     cd "$HOME_ROOT/$user" 2>/dev/null || deny "no home for $user"
     exec runuser -u "$user" -- env HOME="$HOME_ROOT/$user" \
-      WP_CLI_PHP_ARGS="-d pcre.jit=0 -d display_errors=0 -d log_errors=1 -d open_basedir=$wp_site_basedir" \
-      "$wp_php" -d pcre.jit=0 -d display_errors=0 -d log_errors=1 -d open_basedir="$wp_site_basedir" /usr/local/bin/wp "$@"
+      WP_CLI_PHP_ARGS="-d pcre.jit=0 -d display_errors=0 -d log_errors=0 -d open_basedir=$wp_site_basedir" \
+      "$wp_php" -d pcre.jit=0 -d display_errors=0 -d log_errors=0 -d open_basedir="$wp_site_basedir" /usr/local/bin/wp "$@"
     ;;
 
   # ---- crontab managed via root-owned /etc/cron.d/spanel-user-<user> ---

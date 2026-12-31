@@ -692,7 +692,7 @@ def optimize_database(db_name: str) -> dict:
     tables = get_database_tables_breakdown(safe_db)
     if not tables:
         return {"optimized_tables": 0, "db_name": safe_db}
-    stmts = [f"OPTIMIZE TABLE {_quote_identifier(safe_db)}.{_quote_identifier(t['table_name'])};" for t in tables[:30] if IDENTIFIER_CHARS.issuperset(t['table_name'].lower())]
+    stmts = [f"OPTIMIZE TABLE {_quote_identifier(safe_db)}.{_quote_identifier(t['table_name'])};" for t in tables[:200] if IDENTIFIER_CHARS.issuperset(t['table_name'].lower())]
     if stmts:
         _run_sql("\n".join(stmts) + "\n", check=False)
     return {"optimized_tables": len(stmts), "db_name": safe_db}
