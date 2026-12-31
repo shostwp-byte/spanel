@@ -4,6 +4,15 @@ Mọi thay đổi, bản vá bảo mật, tối ưu hiệu năng và tính năng
 
 ---
 
+## [v1.6.1] — 2027-01-01
+
+Bản vá sửa lỗi **Tối ưu hóa cơ sở dữ liệu WordPress (`optimize_db`)** báo `PHP Warning: is_readable(): open_basedir restriction in effect. File(/home)` ([PR #113](https://github.com/shostwp-byte/spanel/pull/113)):
+
+- **Tối ưu hóa DB WordPress trực tiếp qua MariaDB/MySQL Backend (`wordpress_manager.py`, `mariadb.py`):** `execute_wp_tool(action="optimize_db")` xác minh chủ sở hữu DB qua `resolve_owned_wp_database()` rồi chạy `db_backends.backend_for(db_acc).optimize(db_acc.db_name)` (tối đa 200 bảng/lần, hỗ trợ cả local và remote DB, không phụ thuộc `mysqlcheck` / `proc_open` dưới `open_basedir`).
+- **Tắt spam PHP Warning trên `stderr` cho `wp-site` mà vẫn giữ chặt `open_basedir` (`spanel-helper.sh`):** Chuyển `wp-site` sang `-d display_errors=0 -d log_errors=0` (giữ nguyên `-d open_basedir="$wp_site_basedir"` cô lập tuyệt đối tài khoản) và lọc bỏ các dòng `PHP Warning:` trong `_require_wp_cli_ok()` để luôn hiển thị đúng dòng `Error:` thực sự nếu WP-CLI thất bại.
+
+---
+
 ## [v1.6.0] — 2026-12-31
 
 Bản nâng cấp **Docker & Compose 1-Click Deployment UX** giải quyết dứt điểm 2 điểm ma sát cuối cùng cho End User trên trang **Docker / Applications** ([PR #110](https://github.com/shostwp-byte/spanel/pull/110)):
