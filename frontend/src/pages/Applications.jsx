@@ -3,6 +3,7 @@ import { Archive, ArchiveRestore, ArrowLeft, Ban, Bot, Boxes, Check, ChevronDown
 import { EmptyState } from '../components/EmptyState.jsx';
 import { PermissionsPolicyPanel } from '../components/PermissionsPolicyPanel.jsx';
 import {
+  DockerAppCard,
   DockerBindDomainBar,
   DockerBoundDomainsBadges,
   DockerExecDrawer,
@@ -99,6 +100,9 @@ export function ApplicationsPage({ page, request, API, setPage, isReseller, file
   const [depsSubdir, setDepsSubdir] = useState('backend');
   const [depsBusy, setDepsBusy] = useState(false);
   const [depsResultMap, setDepsResultMap] = useState({});
+  const [cardTabMap, setCardTabMap] = useState({});
+  const [showCreateWizard, setShowCreateWizard] = useState(false);
+  const [didInitCreateOpen, setDidInitCreateOpen] = useState(false);
   const composeFileInputRef = useRef(null);
   const envFileInputRef = useRef(null);
 
@@ -117,6 +121,34 @@ export function ApplicationsPage({ page, request, API, setPage, isReseller, file
     }
     setDidInitRuntime(true);
   }, [runtimesLoaded, siteRuntimes.docker, isDockerView, didInitRuntime, siteAppDraft.kind]);
+  useEffect(() => {
+    if (didInitCreateOpen) return;
+    if (Array.isArray(siteApps.items)) {
+      if (siteApps.items.length === 0) setShowCreateWizard(true);
+      setDidInitCreateOpen(true);
+    }
+  }, [siteApps.items, didInitCreateOpen]);
+
+  function selectCardTab(app, tab) {
+    setCardTabMap(prev => ({ ...prev, [app.id]: tab }));
+    if (tab === 'services' && (app.kind === 'compose' || app.kind === 'docker')) {
+      setExecResult(null);
+      const svcs = appServicesMap[app.id];
+      const defaultService = app.kind === 'compose' ? (svcs?.[0]?.name || app.web_service || '') : app.name;
+      setExecForm(prev => ({
+        service: prev.service || defaultService,
+        command: prev.command || '',
+        stdin_rel_path: prev.stdin_rel_path || '',
+      }));
+      if (!svcs) loadAppServices(app);
+    }
+    if (tab === 'code') setZipFile(null);
+    if (tab !== 'config' && siteAppEdit?.id === app.id) {
+      setSiteAppEdit(null);
+      setSiteAppEditPlan(null);
+    }
+  }
+
   useEffect(() => {
     if (siteAppEdit && !siteAppEditPlan && siteAppEdit.kind === 'compose') {
       checkSiteAppEdit();
@@ -343,6 +375,7 @@ export function ApplicationsPage({ page, request, API, setPage, isReseller, file
   }
 
   function openInitSqlExec(app, sqlPath) {
+    setCardTabMap(prev => ({ ...prev, [app.id]: 'services' }));
     setExecOpenAppId(app.id);
     setExecResult(null);
     setExecForm({
@@ -593,7 +626,17 @@ export function ApplicationsPage({ page, request, API, setPage, isReseller, file
               {siteApps.limit > 0 && <> {t('Using {used} of {limit} allowed.', { used: siteApps.used, limit: siteApps.limit })}</>}
             </p>
           </div>
-          <button className="secondary-light" disabled={!!loading} onClick={() => { loadSiteApps(); loadSiteRuntimes(); }}><RefreshCw size={14}/>{t('Refresh')}</button>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', alignItems: 'center' }}>
+            <button
+              type="button"
+              disabled={!!loading}
+              onClick={() => setShowCreateWizard(prev => !prev)}
+            >
+              {showCreateWizard ? <X size={14} /> : <Plus size={14} />}
+              {showCreateWizard ? t('Close Form') : t('New Application')}
+            </button>
+            <button className="secondary-light" disabled={!!loading} onClick={() => { loadSiteApps(); loadSiteRuntimes(); }}><RefreshCw size={14}/>{t('Refresh')}</button>
+          </div>
         </div>
         <div className="site-runtime-strip">
           <span>{t('Docker:')}{' '}<strong>{dockerReady ? (siteRuntimes.docker.version || 'installed') : 'not installed'}</strong></span>
@@ -608,6 +651,7 @@ export function ApplicationsPage({ page, request, API, setPage, isReseller, file
           </span>)}
           <button className="mini secondary-light" disabled={!!loading} onClick={pruneDocker}>{t('Prune unused layers')}</button>
         </div>}
+        {(showCreateWizard || siteApps.items.length === 0) && <>
         <DockerGuidedStrip
           previewAppDir={previewAppDir}
           copyTextValue={copyTextValue}
@@ -790,6 +834,7 @@ export function ApplicationsPage({ page, request, API, setPage, isReseller, file
           </div>}
         </div>
         {kindHint && <p className="hint site-apps-note">{kindHint} {t('Containers publish on 127.0.0.1 only, run as your own user with no capabilities, and are capped at the memory shown.')} {t('Images come from {list}.', { list: (siteRuntimes.allowed_registries || []).join(', ') || t('the allowed registries') })}</p>}
+        </>}
       </div>
 
       <div className="section">
@@ -797,7 +842,6 @@ export function ApplicationsPage({ page, request, API, setPage, isReseller, file
           <div><h2>{t('Installed')}</h2><p className="hint">{t('{n} application(s)', { n: siteApps.items.length })}</p></div>
         </div>
         {siteApps.items.length === 0 && <EmptyState icon={Server} message={t('No applications yet. Install one above.')} />}
-        {siteApps.items.some(app => app.webhook_path) && <p className="hint site-apps-note"><AlertCircle size={13}/> {t('Since v1.0.7 the Git webhook URL has changed and every push must be signed. A webhook set up before then is rejected: paste the new URL and the Webhook Secret into GitHub/GitLab again.')}</p>}
         <div className="site-app-list">
           {siteApps.items.map(app => {
             const linkedSites = (websites || []).filter(
@@ -807,128 +851,9 @@ export function ApplicationsPage({ page, request, API, setPage, isReseller, file
               w => Number(w.owner_id) === Number(app.owner_id) && Number(w.app_id) !== Number(app.id)
             );
             const servicesList = appServicesMap[app.id] || null;
-            return <div className="site-app-item" key={app.id}>
-            <div className="site-app-head">
-              <strong>{app.name}</strong>
-              <span className="badge">{SITE_APP_KIND_LABELS[app.kind] || app.kind}</span>
-              <code>127.0.0.1:{app.port}</code>
-              <span className={`badge ${app.status === 'running' ? 'ok' : app.status === 'error' ? 'bad' : ''}`}>
-                {app.status === 'running' ? 'Running' : app.status === 'error' ? 'Failed' : 'Stopped'}
-              </span>
-              <DockerBoundDomainsBadges
-                linkedSites={linkedSites}
-                binding={bindingAppId === app.id}
-                loading={loading}
-                onUnbind={site => unbindDomainFromApp(app, site)}
-              />
-            </div>
-            {app.last_error && <p className="site-app-error">{app.last_error}</p>}
-            <DockerServicesStrip servicesList={servicesList} />
-            <dl className="site-app-meta">
-              <div><dt>{t('Upload code to')}</dt><dd><code>{app.directory}</code></dd></div>
-              {app.kind === 'node' && <div><dt>{t('Start')}</dt><dd><code>{app.start_kind} {app.start_arg}</code></dd></div>}
-              {app.kind === 'node' && <div><dt>Node</dt><dd>v{app.node_major || '22'}</dd></div>}
-              {app.kind === 'python' && <div><dt>{t('Python Runner')}</dt><dd><code>{app.start_kind} {app.start_arg}</code> (.venv)</dd></div>}
-              {app.kind === 'compose' && <div><dt>{t('Serves domain')}</dt><dd><code>{app.web_service}</code></dd></div>}
-              {app.kind === 'docker' && <div><dt>{t('Image')}</dt><dd><code>{app.image}</code></dd></div>}
-              {app.kind === 'docker' && <div><dt>{t('In container')}</dt><dd>port {app.container_port} · {app.cpu_limit} CPU</dd></div>}
-              <div><dt>{t('Unit')}</dt><dd><code>{app.unit}</code></dd></div>
-              {app.webhook_path && <div><dt>{t('Git Webhook')}</dt><dd><code>{app.webhook_path}</code></dd></div>}
-              {app.webhook_secret && <div><dt>{t('Webhook Secret')}</dt><dd><code onClick={() => copyWebhookSecret(app)} style={{ cursor: 'pointer' }} title={t('Click to copy HMAC Secret')}>{app.webhook_secret.slice(0, 16)}…</code></dd></div>}
-            </dl>
-            <DockerBindDomainBar
-              bindableSites={bindableSites}
-              selectedSiteId={bindSitePick[app.id] || ''}
-              onChangeSite={val => setBindSitePick(prev => ({ ...prev, [app.id]: val }))}
-              onBind={() => bindDomainToApp(app)}
-              binding={bindingAppId === app.id}
-              loading={loading}
-            />
-            <div className="site-app-actions">
-              <div className="site-app-fields">
-                <label className="site-app-port">
-                  <span>{t('Port')}</span>
-                  <input
-                    type="number"
-                    defaultValue={app.port}
-                    min={portFrom}
-                    max={portTo}
-                    disabled={!!loading}
-                    onBlur={e => {
-                      const next = Number(e.target.value);
-                      if (next && next !== app.port) updateSiteApp(app, { port: next }, t('Moving application port...'));
-                    }}
-                  />
-                </label>
-                <label className="site-app-port">
-                  <span>{t('Memory (MB)')}</span>
-                  <input
-                    type="number"
-                    defaultValue={app.memory_limit_mb}
-                    min={64}
-                    max={isAdmin ? 16384 : (siteApps.memory_ceiling_mb || 512)}
-                    disabled={!!loading}
-                    onBlur={e => {
-                      const next = Number(e.target.value);
-                      if (next && next !== app.memory_limit_mb) updateSiteApp(app, { memory_limit_mb: next }, t('Applying the new memory limit...'));
-                    }}
-                  />
-                </label>
-                {app.kind === 'docker' && <label className="site-app-port">
-                  <span>CPU</span>
-                  <input
-                    defaultValue={app.cpu_limit}
-                    disabled={!!loading}
-                    onBlur={e => {
-                      const next = e.target.value.trim();
-                      if (next && next !== app.cpu_limit) updateSiteApp(app, { cpu_limit: next }, t('Applying the new CPU limit...'));
-                    }}
-                  />
-                </label>}
-              </div>
-              <div className="site-app-buttons">
-                <button className="mini secondary-light" disabled={!!loading} onClick={() => openSiteAppEdit(app)}><Pencil size={13}/> {app.kind === 'compose' ? 'Compose' : 'Environment'}</button>
-                <button
-                  type="button"
-                  className={`mini ${zipOpenAppId === app.id ? '' : 'secondary-light'}`}
-                  disabled={!!loading || zipBusy}
-                  onClick={() => { setZipOpenAppId(prev => (prev === app.id ? null : app.id)); setZipFile(null); }}
-                  title={t('Upload and extract a .zip source package directly into this app directory')}
-                >
-                  <Upload size={13}/> {t('Upload .zip')}
-                </button>
-                {(app.kind === 'compose' || app.kind === 'docker') && <>
-                  <button
-                    type="button"
-                    className={`mini ${depsOpenAppId === app.id ? '' : 'secondary-light'}`}
-                    disabled={!!loading || depsBusy}
-                    onClick={() => setDepsOpenAppId(prev => (prev === app.id ? null : app.id))}
-                    title={t('Install production Node.js dependencies (npm ci --omit=dev) inside app directory')}
-                  >
-                    <PackageOpen size={13}/> {t('Install Deps')}
-                  </button>
-                  <button type="button" className="mini secondary-light" disabled={!!loading || servicesLoadingId === app.id} onClick={() => loadAppServices(app)} title={t('Check container service states')}><Boxes size={13}/> {t('Services')}</button>
-                  <button type="button" className={`mini ${execOpenAppId === app.id ? '' : 'secondary-light'}`} disabled={!!loading} onClick={() => toggleExecDrawer(app)} title={t('Run a one-shot command inside a container (e.g. psql init.sql or migrations)')}><TerminalIcon size={13}/> {t('Run Command')}</button>
-                </>}
-                <button
-                  type="button"
-                  className={`mini ${siteAppPpOpenId === app.id ? '' : 'secondary-light'}`}
-                  disabled={!!loading}
-                  onClick={() => setSiteAppPpOpenId(prev => (prev === app.id ? null : app.id))}
-                >
-                  <ShieldCheck size={13}/> Permissions-Policy
-                </button>
-                {!isAdmin && !isReseller && <button className="mini secondary-light" disabled={!!loading} onClick={() => openAppFileManager(app)}><FolderOpen size={13}/>{t('Files')}</button>}
-                <button className="mini secondary-light" disabled={!!loading} onClick={() => copyWebhookUrl(app)} title={t('Copy GitHub/GitLab Push Webhook URL')}><Copy size={13}/>{t('Webhook')}</button>
-                <button className="mini secondary-light" disabled={!!loading} onClick={() => gitDeploySiteApp(app)} title={t('Pull latest Git commit & redeploy')}><Download size={13}/>{t('Git Deploy')}</button>
-                <button className="mini" disabled={!!loading} onClick={() => deploySiteApp(app)}><Play size={13}/>{t('Deploy')}</button>
-                <button className="mini secondary-light" disabled={!!loading} onClick={() => controlSiteApp(app, 'restart')}><RotateCcw size={13}/>{t('Restart')}</button>
-                <button className="mini secondary-light" disabled={!!loading} onClick={() => controlSiteApp(app, 'stop')}><Square size={13}/>{t('Stop')}</button>
-                <button className="mini secondary-light" disabled={!!loading} onClick={() => openSiteAppLog(app)}><FileText size={13}/>{t('Log')}</button>
-                <button className="mini danger" disabled={!!loading} onClick={() => deleteSiteApp(app)}><Trash2 size={13}/>{t('Delete')}</button>
-              </div>
-            </div>
-            {zipOpenAppId === app.id && (
+            const activeTab = cardTabMap[app.id] || null;
+            const codeDrawer = (
+              <>
               <DockerUploadZipPanel
                 app={app}
                 busy={zipBusy || depsBusy || !!loading}
@@ -941,10 +866,9 @@ export function ApplicationsPage({ page, request, API, setPage, isReseller, file
                 onQuickInstallDeps={sub => installComposeDeps(app, sub)}
                 onQuickRunInitSql={sqlPath => openInitSqlExec(app, sqlPath)}
                 onQuickDeploy={() => deploySiteApp(app)}
-                onClose={() => setZipOpenAppId(null)}
+                onClose={() => selectCardTab(app, null)}
               />
-            )}
-            {depsOpenAppId === app.id && (
+              {(app.kind === 'compose' || app.kind === 'docker') && (
               <DockerInstallDepsPanel
                 app={app}
                 subdir={depsSubdir}
@@ -952,10 +876,12 @@ export function ApplicationsPage({ page, request, API, setPage, isReseller, file
                 busy={depsBusy || !!loading}
                 result={depsResultMap[app.id] || null}
                 onInstall={sub => installComposeDeps(app, sub)}
-                onClose={() => setDepsOpenAppId(null)}
+                onClose={() => selectCardTab(app, null)}
               />
-            )}
-            {execOpenAppId === app.id && (
+              )}
+              </>
+            );
+            const servicesDrawer = (
               <DockerExecDrawer
                 app={app}
                 servicesList={servicesList}
@@ -965,17 +891,22 @@ export function ApplicationsPage({ page, request, API, setPage, isReseller, file
                 execResult={execResult}
                 onApplyPreset={preset => applyExecPreset(app, preset)}
                 onRun={() => runExecCommand(app)}
-                onClose={() => { setExecOpenAppId(null); setExecResult(null); }}
+                onClose={() => { selectCardTab(app, null); setExecResult(null); }}
               />
-            )}
-            {siteAppPpOpenId === app.id && (() => {
-              const linkedSites = (websites || []).filter(
-                w => Number(w.app_id) === Number(app.id) || (app.websites || []).includes(w.domain)
-              );
+            );
+            const domainsDrawer = (() => {
               const selectedSiteId = siteAppPpSiteIds[app.id] || linkedSites[0]?.id;
               const targetSite = linkedSites.find(w => Number(w.id) === Number(selectedSiteId)) || linkedSites[0] || null;
               return (
-                <div style={{ marginTop: '12px', display: 'grid', gap: '10px' }}>
+                <div style={{ display: 'grid', gap: '10px' }}>
+                  <DockerBindDomainBar
+                    bindableSites={bindableSites}
+                    selectedSiteId={bindSitePick[app.id] || ''}
+                    onChangeSite={val => setBindSitePick(prev => ({ ...prev, [app.id]: val }))}
+                    onBind={() => bindDomainToApp(app)}
+                    binding={bindingAppId === app.id}
+                    loading={loading}
+                  />
                   {linkedSites.length === 0 ? (
                     <p className="hint" style={{ margin: 0 }}>
                       Chưa có tên miền nào trỏ về ứng dụng này. Hãy gắn ứng dụng vào một website ở mục <strong>Domains</strong> (chế độ Application) để cấu hình HTTP Permissions-Policy trên Nginx.
@@ -1010,8 +941,43 @@ export function ApplicationsPage({ page, request, API, setPage, isReseller, file
                   )}
                 </div>
               );
-            })()}
-            {siteAppEdit?.id === app.id && <div className="site-app-editor">
+            })();
+            return <DockerAppCard
+              key={app.id}
+              app={app}
+              kindLabel={SITE_APP_KIND_LABELS[app.kind] || app.kind}
+              linkedSites={linkedSites}
+              bindableSites={bindableSites}
+              servicesList={servicesList}
+              servicesLoading={servicesLoadingId === app.id}
+              activeTab={activeTab}
+              onSelectTab={tab => selectCardTab(app, tab)}
+              loading={loading}
+              isAdmin={isAdmin}
+              isReseller={isReseller}
+              portFrom={portFrom}
+              portTo={portTo}
+              memoryCeilingMb={siteApps.memory_ceiling_mb}
+              binding={bindingAppId === app.id}
+              onUnbindDomain={site => unbindDomainFromApp(app, site)}
+              onCopyText={copyTextValue}
+              onOpenFiles={() => openAppFileManager(app)}
+              onOpenEdit={() => openSiteAppEdit(app)}
+              onDeploy={() => deploySiteApp(app)}
+              onRestart={() => controlSiteApp(app, 'restart')}
+              onStop={() => controlSiteApp(app, 'stop')}
+              onOpenLog={() => openSiteAppLog(app)}
+              onDelete={() => deleteSiteApp(app)}
+              onGitDeploy={() => gitDeploySiteApp(app)}
+              onCopyWebhookUrl={() => copyWebhookUrl(app)}
+              onCopyWebhookSecret={() => copyWebhookSecret(app)}
+              onUpdateApp={(patch, label) => updateSiteApp(app, patch, label)}
+              onRefreshServices={() => loadAppServices(app)}
+              codeDrawer={codeDrawer}
+              servicesDrawer={servicesDrawer}
+              domainsDrawer={domainsDrawer}
+            >
+            {siteAppEdit?.id === app.id && <div className="site-app-editor" style={{ marginTop: 0 }}>
               {app.kind === 'compose' ? <>
                 <label className="site-app-env"><span>docker-compose.yml</span>
                   <textarea
@@ -1073,7 +1039,7 @@ export function ApplicationsPage({ page, request, API, setPage, isReseller, file
                 </ul>}
               </div>}
             </div>}
-          </div>;
+            </DockerAppCard>;
           })}
         </div>
         {siteAppLog && <div className="site-app-log">

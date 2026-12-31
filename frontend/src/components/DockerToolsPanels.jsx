@@ -5,13 +5,22 @@ import {
   CheckCircle,
   Copy,
   Database,
+  Download,
   ExternalLink,
+  FileText,
+  FolderOpen,
   Globe,
   Link2,
   PackageOpen,
+  Pencil,
   Play,
+  RotateCcw,
   Server,
+  Settings,
+  ShieldCheck,
+  Square,
   Terminal as TerminalIcon,
+  Trash2,
   Unlink,
   Upload,
   X,
@@ -510,6 +519,345 @@ export function DockerInstallDepsPanel({
             </h4>
           </div>
           <pre>{result.output || t('(No output)')}</pre>
+        </div>
+      )}
+    </div>
+  );
+}
+
+export function DockerAppCard({
+  app,
+  kindLabel,
+  linkedSites,
+  bindableSites,
+  servicesList,
+  servicesLoading,
+  activeTab,
+  onSelectTab,
+  loading,
+  isAdmin,
+  isReseller,
+  portFrom,
+  portTo,
+  memoryCeilingMb,
+  binding,
+  onUnbindDomain,
+  onCopyText,
+  onOpenFiles,
+  onOpenEdit,
+  onDeploy,
+  onRestart,
+  onStop,
+  onOpenLog,
+  onDelete,
+  onGitDeploy,
+  onCopyWebhookUrl,
+  onCopyWebhookSecret,
+  onUpdateApp,
+  onRefreshServices,
+  codeDrawer,
+  servicesDrawer,
+  domainsDrawer,
+  children,
+}) {
+  const isContainerKind = app.kind === 'compose' || app.kind === 'docker';
+  const statusText = app.status === 'running' ? t('Running') : app.status === 'error' ? t('Failed') : t('Stopped');
+  const statusClass = app.status === 'running' ? 'ok' : app.status === 'error' ? 'bad' : '';
+
+  const runtimeSummary =
+    app.kind === 'compose'
+      ? `${t('Service')}: ${app.web_service || 'web'}`
+      : app.kind === 'docker'
+        ? `${app.image} (:${app.container_port})`
+        : app.kind === 'node'
+          ? `Node v${app.node_major || '22'} · ${app.start_kind} ${app.start_arg}`
+          : `${app.start_kind} ${app.start_arg}`;
+
+  return (
+    <div className="sp-ui-docker-card">
+      <div className="sp-ui-docker-card-head">
+        <div className="sp-ui-docker-identity">
+          <span className="sp-ui-docker-title">{app.name}</span>
+          <span className="badge">{kindLabel}</span>
+          <span className={`badge ${statusClass}`}>{statusText}</span>
+          <DockerBoundDomainsBadges
+            linkedSites={linkedSites}
+            binding={binding}
+            loading={loading}
+            onUnbind={onUnbindDomain}
+          />
+          {linkedSites.length === 0 && bindableSites.length > 0 && (
+            <button
+              type="button"
+              className="mini secondary-light"
+              disabled={!!loading}
+              onClick={() => onSelectTab(activeTab === 'domains' ? null : 'domains')}
+            >
+              <Link2 size={12} /> {t('Bind domain')}
+            </button>
+          )}
+        </div>
+        <div className="sp-ui-docker-controls">
+          <button type="button" className="mini" disabled={!!loading} onClick={onDeploy}>
+            <Play size={13} /> {t('Deploy')}
+          </button>
+          <button type="button" className="mini secondary-light" disabled={!!loading} onClick={onRestart}>
+            <RotateCcw size={13} /> {t('Restart')}
+          </button>
+          <button type="button" className="mini secondary-light" disabled={!!loading} onClick={onStop}>
+            <Square size={13} /> {t('Stop')}
+          </button>
+          <button type="button" className="mini secondary-light" disabled={!!loading} onClick={onOpenLog}>
+            <FileText size={13} /> {t('Log')}
+          </button>
+          <button
+            type="button"
+            className="mini danger"
+            disabled={!!loading}
+            onClick={onDelete}
+            title={t('Delete')}
+            aria-label={t('Delete')}
+          >
+            <Trash2 size={13} />
+          </button>
+        </div>
+      </div>
+
+      <div className="sp-ui-docker-meta-bar">
+        <div className="sp-ui-docker-meta-group">
+          <FolderOpen size={13} />
+          <code>{app.directory}</code>
+          <button
+            type="button"
+            className="mini secondary-light"
+            style={{ height: '24px', minHeight: '24px', padding: '0 6px' }}
+            onClick={() => onCopyText(app.directory, t('Copied application upload path.'))}
+            title={t('Copy path')}
+          >
+            <Copy size={11} />
+          </button>
+          {!isAdmin && !isReseller && (
+            <button
+              type="button"
+              className="mini secondary-light"
+              style={{ height: '24px', minHeight: '24px', padding: '0 8px' }}
+              disabled={!!loading}
+              onClick={onOpenFiles}
+            >
+              <FolderOpen size={11} /> {t('Open Files')}
+            </button>
+          )}
+        </div>
+        <div className="sp-ui-docker-meta-group">
+          <code>127.0.0.1:{app.port}</code>
+          <span>·</span>
+          <span>{runtimeSummary}</span>
+          <span>·</span>
+          <span>{app.memory_limit_mb} MB</span>
+        </div>
+      </div>
+
+      {app.last_error && (
+        <div style={{ padding: '10px 16px 0' }}>
+          <p className="site-app-error" style={{ margin: 0 }}>{app.last_error}</p>
+        </div>
+      )}
+
+      {servicesList && servicesList.length > 0 && (
+        <div style={{ padding: '6px 16px 0' }}>
+          <DockerServicesStrip servicesList={servicesList} />
+        </div>
+      )}
+
+      <div className="sp-ui-docker-tabs" role="tablist" aria-label={t('Application tools')}>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === 'code'}
+          className={`sp-ui-docker-tab ${activeTab === 'code' ? 'is-active' : ''}`}
+          disabled={!!loading}
+          onClick={() => onSelectTab(activeTab === 'code' ? null : 'code')}
+        >
+          <Upload size={13} /> {isContainerKind ? t('Upload .zip & Deps') : t('Upload .zip & Git')}
+        </button>
+        {isContainerKind && (
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'services'}
+            className={`sp-ui-docker-tab ${activeTab === 'services' ? 'is-active' : ''}`}
+            disabled={!!loading}
+            onClick={() => onSelectTab(activeTab === 'services' ? null : 'services')}
+          >
+            <Boxes size={13} /> {t('Services & Exec')}
+          </button>
+        )}
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === 'config'}
+          className={`sp-ui-docker-tab ${activeTab === 'config' ? 'is-active' : ''}`}
+          disabled={!!loading}
+          onClick={() => {
+            if (activeTab === 'config') {
+              onSelectTab(null);
+            } else {
+              onSelectTab('config');
+              onOpenEdit();
+            }
+          }}
+        >
+          <Pencil size={13} /> {app.kind === 'compose' ? t('Compose & .env') : t('Environment')}
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === 'domains'}
+          className={`sp-ui-docker-tab ${activeTab === 'domains' ? 'is-active' : ''}`}
+          disabled={!!loading}
+          onClick={() => onSelectTab(activeTab === 'domains' ? null : 'domains')}
+        >
+          <ShieldCheck size={13} /> {t('Domains & Security')}
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === 'settings'}
+          className={`sp-ui-docker-tab ${activeTab === 'settings' ? 'is-active' : ''}`}
+          disabled={!!loading}
+          onClick={() => onSelectTab(activeTab === 'settings' ? null : 'settings')}
+        >
+          <Settings size={13} /> {t('Settings & Webhook')}
+        </button>
+      </div>
+
+      {activeTab === 'code' && (
+        <div className="sp-ui-docker-drawer">
+          {codeDrawer}
+          <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: '8px', paddingTop: '4px' }}>
+            <span className="hint" style={{ margin: 0 }}>
+              {t('Need to pull updates from Git?')}
+            </span>
+            <button type="button" className="mini secondary-light" disabled={!!loading} onClick={onGitDeploy}>
+              <Download size={12} /> {t('Git Deploy')}
+            </button>
+          </div>
+        </div>
+      )}
+
+      {activeTab === 'services' && isContainerKind && (
+        <div className="sp-ui-docker-drawer">
+          <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
+            <strong style={{ fontSize: '13px', display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+              <Boxes size={13} /> {t('Container Services Status')}
+            </strong>
+            <button
+              type="button"
+              className="mini secondary-light"
+              disabled={!!loading || servicesLoading}
+              onClick={onRefreshServices}
+            >
+              <RotateCcw size={12} /> {servicesLoading ? t('Checking...') : t('Refresh Services')}
+            </button>
+          </div>
+          {!servicesList?.length && (
+            <p className="hint" style={{ margin: 0 }}>
+              {t('Click Refresh Services to inspect live container states.')}
+            </p>
+          )}
+          {servicesDrawer}
+        </div>
+      )}
+
+      {activeTab === 'domains' && (
+        <div className="sp-ui-docker-drawer">
+          {domainsDrawer}
+        </div>
+      )}
+
+      {activeTab === 'settings' && (
+        <div className="sp-ui-docker-drawer">
+          <div className="sp-ui-docker-settings-grid">
+            <label>
+              <span>{t('Port')}</span>
+              <input
+                type="number"
+                defaultValue={app.port}
+                min={portFrom}
+                max={portTo}
+                disabled={!!loading}
+                onBlur={(e) => {
+                  const next = Number(e.target.value);
+                  if (next && next !== app.port) onUpdateApp({ port: next }, t('Moving application port...'));
+                }}
+              />
+            </label>
+            <label>
+              <span>{t('Memory (MB)')}</span>
+              <input
+                type="number"
+                defaultValue={app.memory_limit_mb}
+                min={64}
+                max={isAdmin ? 16384 : (memoryCeilingMb || 512)}
+                disabled={!!loading}
+                onBlur={(e) => {
+                  const next = Number(e.target.value);
+                  if (next && next !== app.memory_limit_mb) {
+                    onUpdateApp({ memory_limit_mb: next }, t('Applying the new memory limit...'));
+                  }
+                }}
+              />
+            </label>
+            {app.kind === 'docker' && (
+              <label>
+                <span>CPU</span>
+                <input
+                  defaultValue={app.cpu_limit}
+                  disabled={!!loading}
+                  onBlur={(e) => {
+                    const next = e.target.value.trim();
+                    if (next && next !== app.cpu_limit) {
+                      onUpdateApp({ cpu_limit: next }, t('Applying the new CPU limit...'));
+                    }
+                  }}
+                />
+              </label>
+            )}
+            <label>
+              <span>{t('Systemd Unit')}</span>
+              <input value={app.unit || ''} readOnly />
+            </label>
+          </div>
+          {app.webhook_path && (
+            <div className="sp-ui-docker-webhook-box">
+              <div className="sp-ui-docker-webhook-row">
+                <div>
+                  <strong>{t('Git Push Webhook (HMAC Signed)')}</strong>
+                  <div><code>{app.webhook_path}</code></div>
+                </div>
+                <button type="button" className="mini secondary-light" onClick={onCopyWebhookUrl}>
+                  <Copy size={12} /> {t('Copy Webhook URL')}
+                </button>
+              </div>
+              {app.webhook_secret && (
+                <div className="sp-ui-docker-webhook-row">
+                  <div>
+                    <span className="hint" style={{ margin: 0 }}>{t('Webhook Secret')}: </span>
+                    <code>{app.webhook_secret.slice(0, 16)}…</code>
+                  </div>
+                  <button type="button" className="mini secondary-light" onClick={onCopyWebhookSecret}>
+                    <Copy size={12} /> {t('Copy Secret')}
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      )}
+
+      {children && (
+        <div className="sp-ui-docker-drawer">
+          {children}
         </div>
       )}
     </div>
