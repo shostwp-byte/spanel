@@ -4,6 +4,20 @@ Mọi thay đổi, bản vá bảo mật, tối ưu hiệu năng và tính năng
 
 ---
 
+## [v1.6.0] — 2026-12-31
+
+Bản nâng cấp **Docker & Compose 1-Click Deployment UX** giải quyết dứt điểm 2 điểm ma sát cuối cùng cho End User trên trang **Docker / Applications** ([PR #110](https://github.com/shostwp-byte/spanel/pull/110)):
+
+### 📦 Tải lên & Giải nén gói mã nguồn `.zip` trực tiếp trên thẻ ứng dụng
+- **Helper bảo mật đa lớp (`site-app-upload-zip` trong `spanel-helper.sh`):** Đọc stream `.zip` từ `stdin` vào tệp tạm unlinked, chống **Zip-Slip** (`..`, đường dẫn tuyệt đối `/...`, `\`, null byte), chống **Zip-Bomb** (giới hạn 200 MB nén / 1 GB sau giải nén / 25.000 tệp / tỷ lệ nén ≤ 100x), chặn tuyệt đối symlink/FIFO/device/socket, giải nén qua `O_NOFOLLOW` chuẩn chủ sở hữu `<user>:spanel-sites` (`0600` cho `.env`, `0755` cho `.sh` thực thi, `0644` cho tệp thường) và hỗ trợ tự bỏ thư mục bọc ngoài (`strip-top-dir`).
+- **API & Gợi ý bước tiếp theo thông minh (`POST /api/site-apps/{app_id}/upload-zip`):** Streaming `UploadFile`, kiểm tra quyền sở hữu và disk quota (`storage_quota.enforce_user_storage_quota`), tự nhận diện thiếu `node_modules`, có tệp `init.sql` hoặc `.env` còn placeholder để hiển thị banner hành động 1-Click (**Install Backend Deps**, **Import SQL**, **Deploy**) ngay trên thẻ ứng dụng.
+
+### 🚀 Gắn Tên miền ngay lúc tạo App & Nút 1-Click Cài Backend Deps (`npm ci`)
+- **Gắn Domain nguyên tử khi tạo ứng dụng (`SiteAppCreate.website_id`):** Cho phép chọn tên miền/subdomain ngay trong form tạo app (**Bind to domain (optional)**), xác minh quyền sở hữu (chặn cross-tenant 403), tự động ghi Nginx Reverse Proxy (`app_type="application"`) và rollback sạch nếu cấu hình vhost lỗi.
+- **Cài đặt thư viện Node.js production cho Compose (`site-app-compose-deps` & `POST /api/site-apps/{app_id}/install-deps`):** Xác minh thư mục con hợp lệ (`backend`, `.`, `server`, `api`...) bằng `O_NOFOLLOW` + owner UID, chạy `npm ci --omit=dev` (hoặc `npm install --omit=dev`) bên trong `run_in_tenant_home_jail` có CPU cap & timeout 900s kèm nút **Install Deps** trực tiếp trên thẻ ứng dụng.
+
+---
+
 ## [v1.5.7] — 2026-12-30
 
 Bản vá khắc phục dứt điểm lỗi trạng thái Compose, lỗi tạo nhầm thư mục bind-mount file (`./nginx.conf`), lỗi nhảy tab Runtime mặc định và lỗi nền hover tên miền trên trang Domains ([PR #108](https://github.com/shostwp-byte/spanel/pull/108)):
