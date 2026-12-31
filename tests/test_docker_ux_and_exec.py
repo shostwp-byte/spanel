@@ -387,12 +387,24 @@ def test_create_site_app_with_website_id_binds_atomically_and_blocks_cross_tenan
     """Creating an app with website_id binds Nginx immediately and rejects another user's domain with 403."""
     from app.api import site_apps as site_apps_api
     from app.api import websites as websites_api
-    from app.models.entities import SiteApp, User, Website
+    from app.models.entities import SiteApp, User, UserPackage, Website
     from app.schemas.schemas import SiteAppCreate
 
     db = _make_db()
-    alice = User(username="alice", email="alice@example.com", hashed_password="x", role="end_user")
-    bob = User(username="bob", email="bob@example.com", hashed_password="x", role="end_user")
+    pkg = UserPackage(name="docker-pro", website_limit=5, node_app_limit=5, node_app_memory_mb=2048)
+    db.add(pkg)
+    db.commit()
+    db.refresh(pkg)
+
+    alice = User(
+        username="alice",
+        email="alice@example.com",
+        hashed_password="x",
+        role="end_user",
+        package_id=pkg.id,
+        website_limit=5,
+    )
+    bob = User(username="bob", email="bob@example.com", hashed_password="x", role="end_user", package_id=pkg.id)
     db.add_all([alice, bob])
     db.commit()
     db.refresh(alice)
