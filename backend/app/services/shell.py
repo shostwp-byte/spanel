@@ -101,6 +101,7 @@ class ShellRunner:
         helper_args: Optional[List[str]] = None,
         check: bool = True,
         input: Optional[str] = None,
+        stdin_file=None,
         sensitive: bool = False,
         fallback: Optional[List[str]] = None,
         timeout: Optional[float] = None,
@@ -121,7 +122,14 @@ class ShellRunner:
                 f"spanel-helper is not available and no fallback was provided "
                 f"for privileged operation '{helper_command}'"
             )
-        return self._exec(argv, check=check, input=input, sensitive=sensitive, timeout=timeout)
+        return self._exec(
+            argv,
+            check=check,
+            input=input,
+            stdin_file=stdin_file,
+            sensitive=sensitive,
+            timeout=timeout,
+        )
 
     def _exec(
         self,
@@ -129,6 +137,7 @@ class ShellRunner:
         *,
         check: bool,
         input: Optional[str],
+        stdin_file=None,
         sensitive: bool,
         timeout: Optional[float] = None,
     ) -> CommandResult:
@@ -137,14 +146,17 @@ class ShellRunner:
         if settings.command_dry_run:
             return CommandResult(command=log_command, returncode=0, stdout=f"DRY RUN: {log_command}", stderr="")
         try:
-            completed = subprocess.run(
-                argv,
-                capture_output=True,
-                text=True,
-                check=False,
-                input=input,
-                timeout=timeout,
-            )
+            run_kwargs = {
+                "capture_output": True,
+                "text": True,
+                "check": False,
+                "timeout": timeout,
+            }
+            if stdin_file is not None:
+                run_kwargs["stdin"] = stdin_file
+            else:
+                run_kwargs["input"] = input
+            completed = subprocess.run(argv, **run_kwargs)
         except subprocess.TimeoutExpired as exc:
             stdout = _decode_stream(exc.stdout)
             stderr = _decode_stream(exc.stderr)

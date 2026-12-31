@@ -1,14 +1,19 @@
 import React from 'react';
 import {
+  AlertCircle,
   Boxes,
+  CheckCircle,
   Copy,
+  Database,
   ExternalLink,
   Globe,
   Link2,
+  PackageOpen,
   Play,
   Server,
   Terminal as TerminalIcon,
   Unlink,
+  Upload,
   X,
   Zap,
 } from 'lucide-react';
@@ -306,6 +311,205 @@ export function DockerExecDrawer({
             </h4>
           </div>
           <pre>{execResult.output || t('(No output)')}</pre>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function formatByteSize(bytes) {
+  const n = Number(bytes || 0);
+  if (n < 1024) return `${n} B`;
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
+  return `${(n / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+export function DockerUploadZipPanel({
+  app,
+  busy,
+  stripTopDir,
+  setStripTopDir,
+  selectedFile,
+  onPickFile,
+  onUpload,
+  result,
+  onQuickInstallDeps,
+  onQuickRunInitSql,
+  onQuickDeploy,
+  onClose,
+}) {
+  const hints = result?.hints || {};
+  return (
+    <div className="site-app-editor" style={{ marginTop: '12px', display: 'grid', gap: '10px' }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px' }}>
+        <strong style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+          <Upload size={13} /> {t('Upload & Extract .zip Source Package')}
+        </strong>
+        <button type="button" className="mini secondary-light" onClick={onClose}>
+          <X size={12} /> {t('Close')}
+        </button>
+      </div>
+      <div className="hint" style={{ margin: 0 }}>
+        {t('Files are extracted safely into')} <code>{app.directory}</code>{' '}
+        {t('(max 200 MB compressed / 1 GB extracted; symlinks & path traversal blocked).')}
+      </div>
+      <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '10px' }}>
+        <input
+          type="file"
+          accept=".zip,application/zip"
+          disabled={busy}
+          onChange={(e) => onPickFile(e.target.files?.[0] || null)}
+          style={{ maxWidth: '340px' }}
+        />
+        <label style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', margin: 0, fontSize: '12.5px', cursor: 'pointer' }}>
+          <input
+            type="checkbox"
+            checked={!!stripTopDir}
+            disabled={busy}
+            onChange={(e) => setStripTopDir(e.target.checked)}
+            style={{ width: 'auto', minHeight: 'auto', margin: 0 }}
+          />
+          <span>{t('Auto-strip single wrapper folder')}</span>
+        </label>
+        <button
+          type="button"
+          className="mini"
+          disabled={busy || !selectedFile}
+          onClick={onUpload}
+        >
+          <Upload size={12} /> {busy ? t('Uploading & extracting...') : t('Upload & Extract')}
+        </button>
+      </div>
+
+      {result && (
+        <div
+          style={{
+            padding: '10px 12px',
+            borderRadius: '8px',
+            border: '1px solid var(--border)',
+            background: 'var(--surface-alt, rgba(16,185,129,0.06))',
+            display: 'grid',
+            gap: '8px',
+            fontSize: '12.5px',
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+            <CheckCircle size={14} style={{ color: 'var(--ok, #10b981)' }} />
+            <strong>
+              {t('Extracted {count} file(s) ({size})', {
+                count: result.files_extracted ?? 0,
+                size: formatByteSize(result.bytes_extracted),
+              })}
+            </strong>
+            {result.stripped_prefix && (
+              <span className="badge">
+                {t('Stripped wrapper folder: {folder}', { folder: result.stripped_prefix })}
+              </span>
+            )}
+          </div>
+          {hints.env_has_placeholders && (
+            <div style={{ display: 'flex', alignItems: 'center', gap: '6px', color: 'var(--warn, #d97706)' }}>
+              <AlertCircle size={13} />
+              <span>
+                {t('Placeholder values detected in {file}. Review secrets before deploying.', {
+                  file: hints.env_file_path || '.env',
+                })}
+              </span>
+            </div>
+          )}
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', alignItems: 'center' }}>
+            {hints.needs_deps_subdir && (
+              <button
+                type="button"
+                className="mini"
+                disabled={busy}
+                onClick={() => onQuickInstallDeps(hints.needs_deps_subdir)}
+              >
+                <PackageOpen size={12} />{' '}
+                {t('Install Backend Deps (npm ci) in {subdir}', { subdir: hints.needs_deps_subdir })}
+              </button>
+            )}
+            {hints.has_init_sql && (
+              <button
+                type="button"
+                className="mini secondary-light"
+                disabled={busy}
+                onClick={() => onQuickRunInitSql(hints.init_sql_path)}
+              >
+                <Database size={12} /> {t('Import SQL ({path})', { path: hints.init_sql_path })}
+              </button>
+            )}
+            <button
+              type="button"
+              className="mini secondary-light"
+              disabled={busy}
+              onClick={onQuickDeploy}
+            >
+              <Play size={12} /> {t('Deploy')}
+            </button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+export function DockerInstallDepsPanel({
+  app,
+  subdir,
+  setSubdir,
+  busy,
+  result,
+  onInstall,
+  onClose,
+}) {
+  return (
+    <div className="site-app-editor" style={{ marginTop: '12px', display: 'grid', gap: '10px' }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px' }}>
+        <strong style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+          <PackageOpen size={13} /> {t('Install Backend Dependencies (npm ci --omit=dev)')}
+        </strong>
+        <button type="button" className="mini secondary-light" onClick={onClose}>
+          <X size={12} /> {t('Close')}
+        </button>
+      </div>
+      <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '8px' }}>
+        {['backend', '.', 'server', 'api'].map((preset) => (
+          <button
+            key={preset}
+            type="button"
+            className={`mini ${subdir === preset ? '' : 'secondary-light'}`}
+            disabled={busy}
+            onClick={() => setSubdir(preset)}
+          >
+            <code>{preset === '.' ? './ (root)' : `${preset}/`}</code>
+          </button>
+        ))}
+        <input
+          value={subdir}
+          disabled={busy}
+          placeholder="backend"
+          aria-label={t('Subdirectory containing package.json')}
+          onChange={(e) => setSubdir(e.target.value)}
+          style={{ width: '160px', height: '32px', minHeight: '32px' }}
+        />
+        <button
+          type="button"
+          className="mini"
+          disabled={busy}
+          onClick={() => onInstall(subdir || 'backend')}
+        >
+          <PackageOpen size={12} /> {busy ? t('Installing deps...') : t('Install Deps (npm ci)')}
+        </button>
+      </div>
+      {result && (
+        <div className="site-app-log" style={{ marginTop: 0 }}>
+          <div className="site-app-log-head">
+            <h4>
+              {app.name} · {result.subdir || 'backend'}
+            </h4>
+          </div>
+          <pre>{result.output || t('(No output)')}</pre>
         </div>
       )}
     </div>

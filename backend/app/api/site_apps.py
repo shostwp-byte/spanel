@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Optional
 import json
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, UploadFile, status
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -26,6 +26,7 @@ from app.schemas.schemas import (
     SiteAppControl,
     SiteAppCreate,
     SiteAppExecRequest,
+    SiteAppInstallDepsRequest,
     SiteAppOut,
     SiteAppUpdate,
 )
@@ -290,6 +291,20 @@ def create_site_app(payload: SiteAppCreate, db: Session = Depends(get_db), curre
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
+    # Pre-validate optional website_id before creating the SiteApp row so cross-tenant
+    # or invalid domain picks fail cleanly before any DB write.
+    bind_website = None
+    if payload.website_id is not None:
+        from app.models.entities import Website
+
+        bind_website = db.query(Website).filter(Website.id == payload.website_id).first()
+        if not bind_website:
+            raise HTTPException(status_code=404, detail="Website not found")
+        if bind_website.owner_id != owner.id:
+            raise HTTPException(status_code=403, detail="Website and application must belong to the same account")
+        if bind_website.owner_id != current_user.id:
+            ensure_role(current_user.role, Role.admin)
+
     app = SiteApp(
         owner_id=owner.id,
         name=name,
@@ -314,13 +329,40 @@ def create_site_app(payload: SiteAppCreate, db: Session = Depends(get_db), curre
         db.rollback()
         raise HTTPException(status_code=409, detail="You already have an application with that name") from exc
     db.refresh(app)
+
+    if bind_website is not None:
+        from app.api.websites import _rewrite_website_vhost
+
+        prev_type, prev_app_id = bind_website.app_type, bind_website.app_id
+        bind_website.app_type = "application"
+        bind_website.app_id = app.id
+        try:
+            _rewrite_website_vhost(bind_website, app_type="application", app_port=app.port)
+        except (RuntimeError, ValueError) as exc:
+            bind_website.app_type = prev_type
+            bind_website.app_id = prev_app_id
+            db.delete(app)
+            db.commit()
+            raise HTTPException(
+                status_code=400,
+                detail=f"Cannot configure Nginx proxy for {bind_website.domain}: {exc}",
+            ) from exc
+        db.commit()
+        db.refresh(app)
+
     # So the customer can upload code straight away instead of having to deploy
     # an empty application first.
     try:
         site_apps.ensure_directory(app)
     except (RuntimeError, ValueError):
         pass
-    log_action(db, current_user.id, "create_site_app", owner.username, f"{name} :{port}")
+    log_action(
+        db,
+        current_user.id,
+        "create_site_app",
+        owner.username,
+        f"{name} :{port}" + (f" -> {bind_website.domain}" if bind_website is not None else ""),
+    )
     return _app_out(app)
 
 
@@ -739,6 +781,78 @@ def unbind_domain_from_site_app(
     db.refresh(app)
     log_action(db, current_user.id, "unbind_site_app_domain", app.name, website.domain)
     return {"unbound": website.domain, "app": _app_out(app)}
+
+
+@router.post("/{app_id}/upload-zip")
+def upload_site_app_zip(
+    app_id: int,
+    file: UploadFile = File(...),
+    strip_top_dir: bool = Form(default=True),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Upload and safely extract a .zip source package directly into the application directory."""
+    from app.services import storage_quota
+
+    ensure_role(current_user.role, Role.end_user)
+    app = _owned_app(db, current_user, app_id)
+    filename = (file.filename or "").strip().lower()
+    if not filename.endswith(".zip"):
+        raise HTTPException(status_code=400, detail="Only .zip archives are supported for application upload.")
+
+    owner = db.query(User).filter(User.id == app.owner_id).first()
+
+    def _check_quota(extra_bytes: int) -> None:
+        if owner is not None and not is_admin_role(current_user.role):
+            storage_quota.enforce_user_storage_quota(db, owner, incoming_bytes=extra_bytes)
+
+    try:
+        result = site_apps.upload_app_zip(
+            app,
+            file.file,
+            strip_top_dir=bool(strip_top_dir),
+            quota_check=_check_quota,
+        )
+    except storage_quota.StorageQuotaExceeded as exc:
+        raise HTTPException(status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE, detail=str(exc)) from exc
+    except (RuntimeError, ValueError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    if owner is not None:
+        storage_quota.forget_user_storage(owner.id)
+
+    log_action(
+        db,
+        current_user.id,
+        "upload_site_app_zip",
+        app.name,
+        f"files={result.get('files_extracted', 0)} bytes={result.get('bytes_extracted', 0)}",
+    )
+    return result
+
+
+@router.post("/{app_id}/install-deps")
+def install_site_app_deps(
+    app_id: int,
+    payload: Optional[SiteAppInstallDepsRequest] = None,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Install production dependencies (npm ci --omit=dev) for Compose/Docker or Node/Python apps."""
+    ensure_role(current_user.role, Role.end_user)
+    app = _owned_app(db, current_user, app_id)
+    try:
+        if app.kind in {"compose", "docker"}:
+            subdir = payload.subdir if payload and payload.subdir is not None else "backend"
+            node_major = payload.node_major if payload else None
+            res = site_apps.install_compose_dependencies(app, subdir=subdir, node_major=node_major)
+        else:
+            out = site_apps.install_dependencies(app)
+            res = {"ok": True, "subdir": ".", "output": out}
+    except (RuntimeError, ValueError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    log_action(db, current_user.id, "install_site_app_deps", app.name, f"subdir={res.get('subdir', '.')}")
+    return res
 
 
 @router.post("/{app_id}/exec")

@@ -7353,6 +7353,395 @@ PY
     exec "${_docker_cmd[@]}" </dev/null
     ;;
 
+  site-app-upload-zip)
+    [[ $# -ge 2 && $# -le 3 ]] || deny "usage: site-app-upload-zip <owner-user> <name> [strip-top-dir:0|1]"
+    user="$1"; app_name="$2"; strip_top="${3:-1}"
+    require_linux_user "$user"
+    require_app_name "$app_name"
+    is_in "$strip_top" 0 1 || deny "invalid strip-top-dir flag: ${strip_top}"
+    app_dir="$(ensure_app_directory "$user" "$app_name")"
+    exec python3 - "$app_dir" "$user" "$SPANEL_SITES_GROUP" "$strip_top" <<'PY'
+import grp
+import json
+import os
+import posixpath
+import pwd
+import stat
+import sys
+import tempfile
+import zipfile
+
+MAX_COMPRESSED = 200 * 1024 * 1024
+MAX_UNCOMPRESSED = 1024 * 1024 * 1024
+MAX_FILES = 25000
+MAX_RATIO = 100.0
+
+app_dir, username, groupname, strip_flag = sys.argv[1:5]
+strip_top = strip_flag == "1"
+pw = pwd.getpwnam(username)
+try:
+    sites_gid = grp.getgrnam(groupname).gr_gid
+except KeyError:
+    sites_gid = pw.pw_gid
+
+def fail(msg):
+    sys.stderr.write(msg + "\n")
+    sys.exit(1)
+
+# Verify destination app_dir without following symlinks
+root_fd = os.open(app_dir, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+try:
+    rst = os.fstat(root_fd)
+    if rst.st_uid != pw.pw_uid:
+        fail("Application directory is not owned by the expected user.")
+
+    # Stream stdin into an unlinked private temporary file enforcing compressed size cap
+    tmp = tempfile.TemporaryFile()
+    try:
+        total_in = 0
+        stdin_buf = sys.stdin.buffer
+        while True:
+            chunk = stdin_buf.read(1024 * 1024)
+            if not chunk:
+                break
+            total_in += len(chunk)
+            if total_in > MAX_COMPRESSED:
+                fail("Zip archive exceeds 200 MB compressed size limit.")
+            tmp.write(chunk)
+        if total_in == 0:
+            fail("Uploaded zip archive is empty.")
+        tmp.seek(0)
+
+        try:
+            zf = zipfile.ZipFile(tmp, "r")
+        except zipfile.BadZipFile:
+            fail("Uploaded file is not a valid .zip archive.")
+
+        with zf:
+            infos = zf.infolist()
+            if len(infos) > MAX_FILES:
+                fail(f"Zip archive contains too many entries (limit {MAX_FILES}).")
+
+            clean_entries = []
+            total_uncomp = 0
+            for info in infos:
+                raw = info.filename
+                if "\x00" in raw or "\\" in raw:
+                    fail(f"Unsafe archive member path: {raw!r}")
+                if raw.startswith("/") or (len(raw) >= 2 and raw[1] == ":"):
+                    fail(f"Absolute path not allowed in zip archive: {raw!r}")
+                parts = [p for p in raw.split("/") if p]
+                if any(p in (".", "..") for p in parts):
+                    fail(f"Path traversal ('..') not allowed in zip archive: {raw!r}")
+                if not parts:
+                    continue
+                if parts[0] == "__MACOSX" or parts[-1] == ".DS_Store":
+                    continue
+
+                mode = (info.external_attr >> 16) & 0xFFFF
+                if mode:
+                    if (
+                        stat.S_ISLNK(mode)
+                        or stat.S_ISFIFO(mode)
+                        or stat.S_ISCHR(mode)
+                        or stat.S_ISBLK(mode)
+                        or stat.S_ISSOCK(mode)
+                    ):
+                        fail(f"Special file or symlink not allowed in zip archive: {raw!r}")
+
+                if info.file_size < 0:
+                    fail(f"Invalid member size in zip archive: {raw!r}")
+                total_uncomp += info.file_size
+                if total_uncomp > MAX_UNCOMPRESSED:
+                    fail("Uncompressed archive size exceeds 1 GB limit.")
+                if info.file_size > 1024 * 1024:
+                    if info.compress_size <= 0 or (info.file_size / info.compress_size) > MAX_RATIO:
+                        fail(f"Suspicious compression ratio (possible zip bomb) for {raw!r}.")
+                clean_entries.append((info, parts))
+
+            if total_uncomp > 10 * 1024 * 1024 and (total_in <= 0 or (total_uncomp / total_in) > MAX_RATIO):
+                fail("Suspicious overall compression ratio (possible zip bomb).")
+
+            # Smart single wrapper folder strip
+            stripped_prefix = ""
+            if strip_top and clean_entries:
+                top_names = {parts[0] for _i, parts in clean_entries}
+                has_root_file = any(len(parts) == 1 and not info.is_dir() for info, parts in clean_entries)
+                if len(top_names) == 1 and not has_root_file:
+                    stripped_prefix = next(iter(top_names))
+
+            def ensure_dir_fd(parent_fd, rel_parts):
+                cur_fd = parent_fd
+                opened = []
+                try:
+                    for seg in rel_parts:
+                        try:
+                            os.mkdir(seg, 0o750, dir_fd=cur_fd)
+                        except FileExistsError:
+                            pass
+                        nxt = os.open(seg, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=cur_fd)
+                        st = os.fstat(nxt)
+                        if st.st_uid != pw.pw_uid:
+                            os.fchown(nxt, pw.pw_uid, sites_gid)
+                        os.fchmod(nxt, 0o750)
+                        opened.append(nxt)
+                        cur_fd = nxt
+                    return cur_fd, opened
+                except Exception:
+                    for fd in reversed(opened):
+                        try:
+                            os.close(fd)
+                        except OSError:
+                            pass
+                    raise
+
+            files_extracted = 0
+            bytes_extracted = 0
+
+            for info, parts in clean_entries:
+                rel_parts = parts[1:] if stripped_prefix else parts
+                if not rel_parts:
+                    continue
+                if info.is_dir():
+                    _dfd, opened = ensure_dir_fd(root_fd, rel_parts)
+                    for fd in reversed(opened):
+                        os.close(fd)
+                    continue
+
+                dir_fd, opened = ensure_dir_fd(root_fd, rel_parts[:-1])
+                try:
+                    leaf = rel_parts[-1]
+                    # Never follow a pre-existing symlink
+                    try:
+                        lst = os.lstat(leaf, dir_fd=dir_fd)
+                        if stat.S_ISLNK(lst.st_mode):
+                            fail(f"Refusing to overwrite symlink in application directory: {'/'.join(rel_parts)}")
+                        if stat.S_ISDIR(lst.st_mode):
+                            try:
+                                os.rmdir(leaf, dir_fd=dir_fd)
+                            except OSError:
+                                fail(f"Cannot overwrite non-empty directory with file: {'/'.join(rel_parts)}")
+                    except FileNotFoundError:
+                        pass
+
+                    mode = (info.external_attr >> 16) & 0xFFFF
+                    is_env = leaf == ".env" or leaf.startswith(".env.")
+                    is_exec_sh = leaf.endswith(".sh") and bool(mode & 0o111)
+                    file_mode = 0o600 if is_env else (0o755 if is_exec_sh else 0o644)
+
+                    out_fd = os.open(
+                        leaf,
+                        os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW,
+                        file_mode,
+                        dir_fd=dir_fd,
+                    )
+                    try:
+                        written = 0
+                        with zf.open(info, "r") as src:
+                            while True:
+                                buf = src.read(65536)
+                                if not buf:
+                                    break
+                                written += len(buf)
+                                bytes_extracted += len(buf)
+                                if bytes_extracted > MAX_UNCOMPRESSED:
+                                    fail("Extracted bytes exceeded 1 GB limit.")
+                                os.write(out_fd, buf)
+                        os.fchown(out_fd, pw.pw_uid, sites_gid)
+                        os.fchmod(out_fd, file_mode)
+                        files_extracted += 1
+                    finally:
+                        os.close(out_fd)
+                finally:
+                    for fd in reversed(opened):
+                        os.close(fd)
+
+        # Post-extract smart hints (strictly O_NOFOLLOW)
+        def has_rel(rel_p, want_dir=False):
+            segs = [s for s in rel_p.split("/") if s]
+            cur = root_fd
+            fds = []
+            try:
+                for i, seg in enumerate(segs):
+                    last = i == len(segs) - 1
+                    flags = os.O_RDONLY | os.O_NOFOLLOW | (os.O_DIRECTORY if (not last or want_dir) else 0)
+                    nxt = os.open(seg, flags, dir_fd=cur)
+                    fds.append(nxt)
+                    cur = nxt
+                st = os.fstat(cur)
+                return stat.S_ISDIR(st.st_mode) if want_dir else stat.S_ISREG(st.st_mode)
+            except OSError:
+                return False
+            finally:
+                for fd in reversed(fds):
+                    try:
+                        os.close(fd)
+                    except OSError:
+                        pass
+
+        deps_subdirs = []
+        needs_deps_subdir = ""
+        for cand in ("backend", "server", "api", "."):
+            pkg_rel = "package.json" if cand == "." else f"{cand}/package.json"
+            nm_rel = "node_modules" if cand == "." else f"{cand}/node_modules"
+            if has_rel(pkg_rel, want_dir=False):
+                deps_subdirs.append(cand)
+                if not needs_deps_subdir and not has_rel(nm_rel, want_dir=True):
+                    needs_deps_subdir = cand
+
+        init_sql_path = ""
+        for sql_cand in ("infra/postgres/init.sql", "postgres/init.sql", "init.sql", "db/init.sql"):
+            if has_rel(sql_cand, want_dir=False):
+                init_sql_path = sql_cand
+                break
+
+        env_found = ""
+        env_placeholders = False
+        for env_cand in (".env", "backend/.env"):
+            if has_rel(env_cand, want_dir=False):
+                env_found = env_cand
+                try:
+                    segs = env_cand.split("/")
+                    cur = root_fd
+                    fds = []
+                    for i, seg in enumerate(segs):
+                        last = i == len(segs) - 1
+                        nxt = os.open(seg, os.O_RDONLY | os.O_NOFOLLOW | (0 if last else os.O_DIRECTORY), dir_fd=cur)
+                        fds.append(nxt)
+                        cur = nxt
+                    raw_env = os.read(cur, 32768).decode("utf-8", errors="ignore")
+                    for marker in ("CHANGE_ME", "ChangeMe", "your_api_key", "REPLACE_ME"):
+                        if marker in raw_env:
+                            env_placeholders = True
+                            break
+                except OSError:
+                    pass
+                finally:
+                    for fd in reversed(fds):
+                        try:
+                            os.close(fd)
+                        except OSError:
+                            pass
+                break
+
+        print(json.dumps({
+            "ok": True,
+            "files_extracted": files_extracted,
+            "bytes_extracted": bytes_extracted,
+            "stripped_prefix": stripped_prefix,
+            "hints": {
+                "deps_subdirs": deps_subdirs,
+                "needs_deps_subdir": needs_deps_subdir,
+                "has_init_sql": bool(init_sql_path),
+                "init_sql_path": init_sql_path,
+                "has_env_file": bool(env_found),
+                "env_file_path": env_found,
+                "env_has_placeholders": env_placeholders,
+                "has_compose_file": has_rel("docker-compose.yml", want_dir=False) or has_rel("compose.yml", want_dir=False),
+            },
+        }))
+    finally:
+        tmp.close()
+finally:
+    os.close(root_fd)
+PY
+    ;;
+
+  site-app-compose-deps)
+    [[ $# -ge 3 && $# -le 4 ]] || deny "usage: site-app-compose-deps <owner-user> <name> <rel-subdir> [node-major]"
+    user="$1"; app_name="$2"; rel_subdir="$3"; req_node_major="${4:-}"
+    require_linux_user "$user"
+    require_app_name "$app_name"
+    [[ "$rel_subdir" == "." || "$rel_subdir" =~ ^[A-Za-z0-9._/-]{1,120}$ ]] || deny "invalid subdir: ${rel_subdir}"
+    [[ "$rel_subdir" != /* && "$rel_subdir" != *".."* ]] || deny "unsafe subdir path: ${rel_subdir}"
+    app_dir="$(ensure_app_directory "$user" "$app_name")"
+
+    # Verify target subdir & package.json strictly with O_NOFOLLOW and owner UID check
+    target_dir="$(python3 - "$app_dir" "$rel_subdir" "$(id -u "$user")" <<'PY'
+import os, stat, sys
+app_dir, rel_sub, exp_uid = sys.argv[1], sys.argv[2], int(sys.argv[3])
+parts = [] if rel_sub in ("", ".") else [p for p in rel_sub.split("/") if p and p != "."]
+if any(p == ".." for p in parts):
+    raise SystemExit("unsafe subdir")
+dfd = os.open(app_dir, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+fds = [dfd]
+try:
+    cur = dfd
+    for seg in parts:
+        nxt = os.open(seg, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=cur)
+        fds.append(nxt)
+        cur = nxt
+    st = os.fstat(cur)
+    if st.st_uid != exp_uid:
+        raise SystemExit("target directory is not owned by the application user")
+    pfd = os.open("package.json", os.O_RDONLY | os.O_NOFOLLOW, dir_fd=cur)
+    try:
+        pst = os.fstat(pfd)
+        if not stat.S_ISREG(pst.st_mode):
+            raise SystemExit("package.json must be a regular file")
+    finally:
+        os.close(pfd)
+    print(os.path.join(app_dir, *parts) if parts else app_dir)
+finally:
+    for fd in reversed(fds):
+        try:
+            os.close(fd)
+        except OSError:
+            pass
+PY
+)" || deny "Cannot access package.json in ${rel_subdir}"
+
+    bin_dir=""
+    if [[ -n "$req_node_major" ]]; then
+      require_node_major "$req_node_major"
+      bin_dir="$(resolve_node_bin_dir "$req_node_major" 2>/dev/null || true)"
+    fi
+    if [[ -z "$bin_dir" ]]; then
+      for cand_major in 22 20 24 18; do
+        bin_dir="$(resolve_node_bin_dir "$cand_major" 2>/dev/null || true)"
+        [[ -n "$bin_dir" ]] && break
+      done
+    fi
+    if [[ -z "$bin_dir" ]] && command -v npm >/dev/null 2>&1; then
+      bin_dir="$(dirname "$(command -v npm)")"
+    fi
+    [[ -n "$bin_dir" && -x "${bin_dir}/npm" ]] || deny "Node.js / npm is not installed on this server"
+
+    npm_subcmd="install"
+    if [[ -f "${target_dir}/package-lock.json" && ! -L "${target_dir}/package-lock.json" ]]; then
+      npm_subcmd="ci"
+    fi
+
+    node_cpu_cap=()
+    uid_num="$(id -u "$user" 2>/dev/null || echo 1000)"
+    [[ "$uid_num" =~ ^[0-9]+$ ]] || uid_num=1000
+    total_cores="$(nproc 2>/dev/null || getconf _NPROCESSORS_ONLN 2>/dev/null || echo 1)"
+    [[ "$total_cores" =~ ^[0-9]+$ ]] || total_cores=1
+    if (( total_cores > 4 )) && command -v taskset >/dev/null 2>&1; then
+      c0=$(( uid_num % total_cores ))
+      c1=$(( (uid_num + 1) % total_cores ))
+      c2=$(( (uid_num + 2) % total_cores ))
+      c3=$(( (uid_num + 3) % total_cores ))
+      if taskset -c "${c0},${c1},${c2},${c3}" true >/dev/null 2>&1; then
+        node_cpu_cap=(taskset -c "${c0},${c1},${c2},${c3}")
+      elif taskset -c 0-3 true >/dev/null 2>&1; then
+        node_cpu_cap=(taskset -c 0-3)
+      fi
+    fi
+
+    run_in_tenant_home_jail "$user" "$target_dir" 900 "${node_cpu_cap[@]}" env -i \
+      HOME="${HOME_ROOT}/${user}" \
+      npm_config_cache="${HOME_ROOT}/${user}/.npm" \
+      npm_config_jobs=4 \
+      UV_THREADPOOL_SIZE=4 \
+      RAYON_NUM_THREADS=4 \
+      TOKIO_WORKER_THREADS=4 \
+      NEXT_TELEMETRY_DISABLED=1 \
+      PATH="${bin_dir}:/usr/local/bin:/usr/bin:/bin" \
+      NODE_ENV=production \
+      "${bin_dir}/npm" "$npm_subcmd" --omit=dev --no-audit --no-fund --prefix "$target_dir"
+    ;;
+
   site-app-pull)
     [[ $# -eq 1 ]] || deny "usage: site-app-pull <image>"
     command -v docker >/dev/null 2>&1 || deny "Docker is not installed; run docker-install first"

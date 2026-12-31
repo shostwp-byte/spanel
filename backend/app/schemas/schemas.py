@@ -1024,6 +1024,8 @@ class SiteAppCreate(BaseModel):
     env: Optional[str] = None
     memory_limit_mb: Optional[int] = None
     autostart: bool = True
+    # Optionally bind a domain/subdomain immediately upon creation.
+    website_id: Optional[int] = Field(default=None, ge=1)
 
 
 class SiteAppUpdate(BaseModel):
@@ -1054,6 +1056,11 @@ class SiteAppExecRequest(BaseModel):
     service: Optional[str] = Field(default=None, max_length=32)
     command: str = Field(min_length=1, max_length=1000)
     stdin_rel_path: Optional[str] = Field(default=None, max_length=200)
+
+
+class SiteAppInstallDepsRequest(BaseModel):
+    subdir: Optional[str] = Field(default=None, max_length=120)
+    node_major: Optional[str] = Field(default=None, max_length=4)
 
 
 class NodeInstallRequest(BaseModel):
