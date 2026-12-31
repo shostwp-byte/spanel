@@ -81,6 +81,9 @@ describe('Docker & Compose Applications UX', () => {
     expect(html).toContain('Import .env');
     expect(html).toContain('aiplatform.digipower.cloud');
     expect(html).toContain('Bind domain');
+    expect(html).toContain('Bind to domain (optional)');
+    expect(html).toContain('Upload .zip');
+    expect(html).toContain('Install Deps');
     expect(html).toContain('Services');
     expect(html).toContain('Run Command');
   });

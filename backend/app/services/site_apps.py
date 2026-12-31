@@ -815,6 +815,317 @@ def install_dependencies(app: SiteApp) -> str:
 
 _EXEC_SERVICE_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,30}$")
 _EXEC_STDIN_REL_RE = re.compile(r"^[A-Za-z0-9._/-]{1,200}$")
+_DEPS_SUBDIR_RE = re.compile(r"^[A-Za-z0-9._/-]{1,120}$")
+
+MAX_APP_ZIP_BYTES = 200 * 1024 * 1024
+MAX_APP_ZIP_UNCOMPRESSED_BYTES = 1024 * 1024 * 1024
+MAX_APP_ZIP_FILES = 25000
+MAX_APP_ZIP_RATIO = 100.0
+
+
+def validate_deps_subdir(subdir: Optional[str]) -> str:
+    clean = (subdir or "").strip().replace("\\", "/")
+    if not clean or clean == ".":
+        return "."
+    if clean.startswith("/") or ".." in clean.split("/"):
+        raise ValueError("Subdirectory must be a safe relative path inside the application directory (e.g. 'backend' or '.').")
+    while clean.startswith("./"):
+        clean = clean[2:]
+    clean = clean.strip("/")
+    if not clean or clean == ".":
+        return "."
+    if clean.startswith("/") or ".." in clean.split("/") or not _DEPS_SUBDIR_RE.fullmatch(clean):
+        raise ValueError("Subdirectory must be a safe relative path inside the application directory (e.g. 'backend' or '.').")
+    return clean
+
+
+def inspect_zip_archive(
+    zip_path: Path,
+    *,
+    strip_top_dir: bool = True,
+    max_files: int = MAX_APP_ZIP_FILES,
+    max_uncompressed_bytes: int = MAX_APP_ZIP_UNCOMPRESSED_BYTES,
+    max_ratio: float = MAX_APP_ZIP_RATIO,
+) -> dict:
+    """Validate a zip archive against Zip-Slip, Zip-Bomb, and symlinks/special files."""
+    import stat as stat_mod
+    import zipfile
+
+    compressed_total = zip_path.stat().st_size
+    if compressed_total <= 0:
+        raise ValueError("Uploaded zip archive is empty.")
+    if compressed_total > MAX_APP_ZIP_BYTES:
+        raise ValueError("Zip archive exceeds 200 MB compressed size limit.")
+
+    try:
+        zf = zipfile.ZipFile(zip_path, "r")
+    except zipfile.BadZipFile as exc:
+        raise ValueError("Uploaded file is not a valid .zip archive.") from exc
+
+    with zf:
+        infos = zf.infolist()
+        if len(infos) > max_files:
+            raise ValueError(f"Zip archive contains too many entries (limit {max_files}).")
+
+        entries: list[tuple[zipfile.ZipInfo, list[str]]] = []
+        total_uncompressed = 0
+        for info in infos:
+            raw = info.filename
+            if "\x00" in raw or "\\" in raw:
+                raise ValueError(f"Unsafe archive member path: {raw!r}")
+            if raw.startswith("/") or (len(raw) >= 2 and raw[1] == ":"):
+                raise ValueError(f"Absolute path not allowed in zip archive: {raw!r}")
+            parts = [p for p in raw.split("/") if p]
+            if any(p in (".", "..") for p in parts):
+                raise ValueError(f"Path traversal ('..') not allowed in zip archive: {raw!r}")
+            if not parts:
+                continue
+            if parts[0] == "__MACOSX" or parts[-1] == ".DS_Store":
+                continue
+
+            mode = (info.external_attr >> 16) & 0xFFFF
+            if mode and (
+                stat_mod.S_ISLNK(mode)
+                or stat_mod.S_ISFIFO(mode)
+                or stat_mod.S_ISCHR(mode)
+                or stat_mod.S_ISBLK(mode)
+                or stat_mod.S_ISSOCK(mode)
+            ):
+                raise ValueError(f"Symlink or special file not allowed in zip archive: {raw!r}")
+
+            if info.file_size < 0:
+                raise ValueError(f"Invalid entry size in zip archive: {raw!r}")
+            total_uncompressed += info.file_size
+            if total_uncompressed > max_uncompressed_bytes:
+                raise ValueError("Uncompressed archive size exceeds 1 GB limit.")
+            if info.file_size > 1024 * 1024:
+                if info.compress_size <= 0 or (info.file_size / info.compress_size) > max_ratio:
+                    raise ValueError(f"Suspicious compression ratio (possible zip bomb) for {raw!r}.")
+            entries.append((info, parts))
+
+        if total_uncompressed > 10 * 1024 * 1024 and (total_uncompressed / compressed_total) > max_ratio:
+            raise ValueError("Suspicious overall compression ratio (possible zip bomb).")
+
+        stripped_prefix = ""
+        if strip_top_dir and entries:
+            top_names = {parts[0] for _i, parts in entries}
+            has_root_file = any(len(parts) == 1 and not info.is_dir() for info, parts in entries)
+            if len(top_names) == 1 and not has_root_file:
+                stripped_prefix = next(iter(top_names))
+
+        file_paths = []
+        for info, parts in entries:
+            rel_parts = parts[1:] if stripped_prefix else parts
+            if not rel_parts or info.is_dir():
+                continue
+            file_paths.append("/".join(rel_parts))
+
+        return {
+            "entries_count": len(file_paths),
+            "total_uncompressed": total_uncompressed,
+            "stripped_prefix": stripped_prefix,
+            "file_paths": file_paths,
+        }
+
+
+def _compute_app_dir_hints(app_dir: Path) -> dict:
+    deps_subdirs: list[str] = []
+    needs_deps_subdir = ""
+    for cand in ("backend", "server", "api", "."):
+        pkg = app_dir / "package.json" if cand == "." else app_dir / cand / "package.json"
+        nm = app_dir / "node_modules" if cand == "." else app_dir / cand / "node_modules"
+        if pkg.is_file() and not pkg.is_symlink():
+            deps_subdirs.append(cand)
+            if not needs_deps_subdir and not (nm.is_dir() and not nm.is_symlink()):
+                needs_deps_subdir = cand
+
+    init_sql_path = ""
+    for sql_cand in ("infra/postgres/init.sql", "postgres/init.sql", "init.sql", "db/init.sql"):
+        p = app_dir / sql_cand
+        if p.is_file() and not p.is_symlink():
+            init_sql_path = sql_cand
+            break
+
+    env_file_path = ""
+    env_placeholders = False
+    for env_cand in (".env", "backend/.env"):
+        p = app_dir / env_cand
+        if p.is_file() and not p.is_symlink():
+            env_file_path = env_cand
+            try:
+                raw_env = p.read_text(encoding="utf-8", errors="ignore")[:32768]
+                env_placeholders = any(m in raw_env for m in ("CHANGE_ME", "ChangeMe", "your_api_key", "REPLACE_ME"))
+            except OSError:
+                pass
+            break
+
+    has_compose = (app_dir / "docker-compose.yml").is_file() or (app_dir / "compose.yml").is_file()
+    return {
+        "deps_subdirs": deps_subdirs,
+        "needs_deps_subdir": needs_deps_subdir,
+        "has_init_sql": bool(init_sql_path),
+        "init_sql_path": init_sql_path,
+        "has_env_file": bool(env_file_path),
+        "env_file_path": env_file_path,
+        "env_has_placeholders": env_placeholders,
+        "has_compose_file": has_compose,
+    }
+
+
+def extract_validated_zip_local(zip_path: Path, dest_dir: Path, *, strip_top_dir: bool = True) -> dict:
+    """Safely extract a validated zip into dest_dir (used in dev/dry-run/unit tests)."""
+    import zipfile
+
+    plan = inspect_zip_archive(zip_path, strip_top_dir=strip_top_dir)
+    dest_dir.mkdir(parents=True, exist_ok=True)
+    stripped_prefix = plan["stripped_prefix"]
+    files_extracted = 0
+    bytes_extracted = 0
+    with zipfile.ZipFile(zip_path, "r") as zf:
+        for info in zf.infolist():
+            parts = [p for p in info.filename.split("/") if p]
+            if not parts or parts[0] == "__MACOSX" or parts[-1] == ".DS_Store":
+                continue
+            rel_parts = parts[1:] if stripped_prefix else parts
+            if not rel_parts:
+                continue
+            target = dest_dir.joinpath(*rel_parts)
+            if info.is_dir():
+                target.mkdir(parents=True, exist_ok=True)
+                continue
+            target.parent.mkdir(parents=True, exist_ok=True)
+            if target.is_symlink():
+                raise ValueError(f"Refusing to overwrite symlink: {'/'.join(rel_parts)}")
+            with zf.open(info, "r") as src, open(target, "wb") as dst:
+                while True:
+                    chunk = src.read(65536)
+                    if not chunk:
+                        break
+                    bytes_extracted += len(chunk)
+                    if bytes_extracted > MAX_APP_ZIP_UNCOMPRESSED_BYTES:
+                        raise ValueError("Uncompressed archive size exceeds 1 GB limit.")
+                    dst.write(chunk)
+            if os.name != "nt":
+                leaf = rel_parts[-1]
+                mode = (info.external_attr >> 16) & 0xFFFF
+                if leaf == ".env" or leaf.startswith(".env."):
+                    os.chmod(target, 0o600)
+                elif leaf.endswith(".sh") and bool(mode & 0o111):
+                    os.chmod(target, 0o755)
+                else:
+                    os.chmod(target, 0o644)
+            files_extracted += 1
+
+    return {
+        "ok": True,
+        "files_extracted": files_extracted,
+        "bytes_extracted": bytes_extracted,
+        "stripped_prefix": stripped_prefix,
+        "hints": _compute_app_dir_hints(dest_dir),
+    }
+
+
+def upload_app_zip(app: SiteApp, file_obj, *, strip_top_dir: bool = True, quota_check=None) -> dict:
+    """Stream an uploaded .zip into a private temp file, validate, and extract via spanel-helper."""
+    import tempfile
+
+    tmp_fd, tmp_name = tempfile.mkstemp(prefix="spanel-app-zip-", suffix=".zip")
+    tmp_path = Path(tmp_name)
+    try:
+        if os.name != "nt":
+            os.chmod(tmp_path, 0o600)
+        total = 0
+        with os.fdopen(tmp_fd, "wb") as out:
+            while True:
+                chunk = file_obj.read(1024 * 1024)
+                if not chunk:
+                    break
+                total += len(chunk)
+                if total > MAX_APP_ZIP_BYTES:
+                    raise ValueError("Zip archive exceeds 200 MB compressed size limit.")
+                out.write(chunk)
+
+        plan = inspect_zip_archive(tmp_path, strip_top_dir=strip_top_dir)
+        if quota_check is not None:
+            quota_check(plan["total_uncompressed"])
+
+        if settings.command_dry_run:
+            return {
+                "ok": True,
+                "files_extracted": plan["entries_count"],
+                "bytes_extracted": plan["total_uncompressed"],
+                "stripped_prefix": plan["stripped_prefix"],
+                "hints": {
+                    "deps_subdirs": ["backend"] if any(p == "backend/package.json" for p in plan["file_paths"]) else [],
+                    "needs_deps_subdir": "backend"
+                    if any(p == "backend/package.json" for p in plan["file_paths"])
+                    and not any(p.startswith("backend/node_modules/") for p in plan["file_paths"])
+                    else "",
+                    "has_init_sql": any(p.endswith("init.sql") for p in plan["file_paths"]),
+                    "init_sql_path": next((p for p in plan["file_paths"] if p.endswith("init.sql")), ""),
+                    "has_env_file": any(p in {".env", "backend/.env"} for p in plan["file_paths"]),
+                    "env_file_path": next((p for p in plan["file_paths"] if p in {".env", "backend/.env"}), ""),
+                    "env_has_placeholders": False,
+                    "has_compose_file": any(p in {"docker-compose.yml", "compose.yml"} for p in plan["file_paths"]),
+                },
+            }
+
+        with open(tmp_path, "rb") as stream:
+            result = shell.privileged(
+                "site-app-upload-zip",
+                helper_args=[owner_linux_user(app), validate_name(app.name), "1" if strip_top_dir else "0"],
+                stdin_file=stream,
+                check=False,
+                timeout=300,
+                fallback=["bash", "-lc", "cat >/dev/null && echo '{\"ok\":true,\"files_extracted\":0,\"bytes_extracted\":0,\"stripped_prefix\":\"\",\"hints\":{}}'"],
+            )
+        if result.returncode != 0:
+            raise RuntimeError((result.stderr or result.stdout or "Failed to extract zip archive").strip()[-2000:])
+        try:
+            parsed = json.loads((result.stdout or "").strip().splitlines()[-1])
+            if isinstance(parsed, dict):
+                return parsed
+        except Exception:
+            pass
+        return {
+            "ok": True,
+            "files_extracted": plan["entries_count"],
+            "bytes_extracted": plan["total_uncompressed"],
+            "stripped_prefix": plan["stripped_prefix"],
+            "hints": {},
+        }
+    finally:
+        tmp_path.unlink(missing_ok=True)
+
+
+def install_compose_dependencies(
+    app: SiteApp,
+    *,
+    subdir: Optional[str] = "backend",
+    node_major: Optional[str] = None,
+) -> dict:
+    """Run npm ci/install --omit=dev inside a validated subdirectory of a Docker/Compose app."""
+    if app.kind not in {"compose", "docker"}:
+        raise ValueError("Compose dependency install is only available for Docker and Docker Compose applications.")
+    safe_subdir = validate_deps_subdir(subdir)
+    helper_args = [owner_linux_user(app), validate_name(app.name), safe_subdir]
+    if node_major:
+        helper_args.append(validate_node_major(node_major))
+    result = shell.privileged(
+        "site-app-compose-deps",
+        helper_args=helper_args,
+        check=False,
+        timeout=960,
+        fallback=["bash", "-lc", f"echo dry-run-compose-deps:{safe_subdir}"],
+    )
+    output = "\n".join(part for part in (result.stdout, result.stderr) if part).strip()
+    if result.returncode != 0:
+        raise RuntimeError((output or "npm ci failed")[-4000:])
+    return {
+        "ok": True,
+        "subdir": safe_subdir,
+        "output": output[-8000:],
+    }
 
 
 def validate_exec_stdin_rel_path(rel_path: Optional[str]) -> str:

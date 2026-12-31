@@ -317,3 +317,198 @@ def test_site_app_status_and_list_reconcile_stale_error_when_live_healthy(monkey
     db.refresh(app)
     assert app.status == "running"
     assert app.last_error == ""
+
+
+def _write_zip(path: Path, members: list[tuple[str, bytes, int | None]]) -> Path:
+    import zipfile
+
+    with zipfile.ZipFile(path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        for name, data, unix_mode in members:
+            info = zipfile.ZipInfo(name)
+            if unix_mode is not None:
+                info.external_attr = (unix_mode & 0xFFFF) << 16
+            zf.writestr(info, data)
+    return path
+
+
+def test_zip_validation_blocks_zip_slip_absolute_paths_and_symlinks(tmp_path):
+    """Hardened zip extractor must block .. traversal, absolute paths, null bytes, and symlinks."""
+    import stat
+    from app.services import site_apps
+
+    traversal_zip = _write_zip(tmp_path / "slip.zip", [("../evil.txt", b"pwn", 0o100644)])
+    with pytest.raises(ValueError, match="traversal"):
+        site_apps.inspect_zip_archive(traversal_zip)
+
+    abs_zip = _write_zip(tmp_path / "abs.zip", [("/etc/passwd", b"root", 0o100644)])
+    with pytest.raises(ValueError, match="Absolute path"):
+        site_apps.inspect_zip_archive(abs_zip)
+
+    symlink_mode = stat.S_IFLNK | 0o777
+    symlink_zip = _write_zip(tmp_path / "link.zip", [("backend/leak", b"/etc/shadow", symlink_mode)])
+    with pytest.raises(ValueError, match="Symlink"):
+        site_apps.inspect_zip_archive(symlink_zip)
+
+    fifo_mode = stat.S_IFIFO | 0o644
+    fifo_zip = _write_zip(tmp_path / "fifo.zip", [("backend/pipe", b"", fifo_mode)])
+    with pytest.raises(ValueError, match="Symlink or special file"):
+        site_apps.inspect_zip_archive(fifo_zip)
+
+
+def test_zip_extraction_strips_single_wrapper_dir_and_detects_hints(tmp_path):
+    """Smart strip-top-dir unpacks wrapper folder flat and reports missing node_modules + init.sql + .env."""
+    from app.services import site_apps
+
+    pkg_zip = _write_zip(
+        tmp_path / "app.zip",
+        [
+            ("__MACOSX/._ignore", b"junk", 0o100644),
+            ("my-ai-platform/backend/package.json", b'{"name":"demo"}', 0o100644),
+            ("my-ai-platform/backend/dist/index.js", b"console.log('ok')", 0o100644),
+            ("my-ai-platform/infra/postgres/init.sql", b"CREATE TABLE t(id int);", 0o100644),
+            ("my-ai-platform/.env", b"GEMINI_API_KEY=CHANGE_ME\n", 0o100644),
+        ],
+    )
+    dest = tmp_path / "extracted"
+    result = site_apps.extract_validated_zip_local(pkg_zip, dest, strip_top_dir=True)
+    assert result["ok"] is True
+    assert result["stripped_prefix"] == "my-ai-platform"
+    assert result["files_extracted"] == 4
+    assert (dest / "backend" / "package.json").is_file()
+    assert (dest / "infra" / "postgres" / "init.sql").is_file()
+    assert result["hints"]["needs_deps_subdir"] == "backend"
+    assert result["hints"]["has_init_sql"] is True
+    assert result["hints"]["init_sql_path"] == "infra/postgres/init.sql"
+    assert result["hints"]["has_env_file"] is True
+    assert result["hints"]["env_has_placeholders"] is True
+
+
+def test_create_site_app_with_website_id_binds_atomically_and_blocks_cross_tenant(monkeypatch):
+    """Creating an app with website_id binds Nginx immediately and rejects another user's domain with 403."""
+    from app.api import site_apps as site_apps_api
+    from app.api import websites as websites_api
+    from app.models.entities import SiteApp, User, UserPackage, Website
+    from app.schemas.schemas import SiteAppCreate
+
+    db = _make_db()
+    pkg = UserPackage(name="docker-pro", website_limit=5, node_apps_limit=5, node_app_memory_mb=2048)
+    db.add(pkg)
+    db.commit()
+    db.refresh(pkg)
+
+    alice = User(
+        username="alice",
+        email="alice@example.com",
+        hashed_password="x",
+        role="end_user",
+        package_id=pkg.id,
+        website_limit=5,
+    )
+    bob = User(username="bob", email="bob@example.com", hashed_password="x", role="end_user", package_id=pkg.id)
+    db.add_all([alice, bob])
+    db.commit()
+    db.refresh(alice)
+    db.refresh(bob)
+
+    alice_site = Website(
+        domain="ai.alice.test",
+        owner_id=alice.id,
+        root_path="/home/alice/ai.alice.test",
+        document_root="public_html",
+        linux_user="alice",
+        php_version="8.3",
+        app_type="static",
+    )
+    bob_site = Website(
+        domain="ai.bob.test",
+        owner_id=bob.id,
+        root_path="/home/bob/ai.bob.test",
+        document_root="public_html",
+        linux_user="bob",
+        php_version="8.3",
+        app_type="static",
+    )
+    db.add_all([alice_site, bob_site])
+    db.commit()
+    db.refresh(alice_site)
+    db.refresh(bob_site)
+
+    rewrites = []
+    monkeypatch.setattr(websites_api, "_rewrite_website_vhost", lambda site, **kw: rewrites.append((site.domain, kw)))
+    monkeypatch.setattr(site_apps_api.site_apps, "ensure_directory", lambda _a: None)
+    monkeypatch.setattr(site_apps_api.site_apps, "allocate_port", lambda _db, _p=None: 21088)
+
+    # Cross-tenant website_id must fail with 403 before creating any app row
+    with pytest.raises(HTTPException) as exc_403:
+        site_apps_api.create_site_app(
+            SiteAppCreate(
+                name="stolen-bind",
+                kind="compose",
+                compose_source=SAMPLE_COMPOSE,
+                web_service="web",
+                container_port=8080,
+                env="POSTGRES_PASSWORD=StrongPass123!\nREDIS_PASSWORD=RedisPass123!",
+                website_id=bob_site.id,
+            ),
+            db=db,
+            current_user=alice,
+        )
+    assert exc_403.value.status_code == 403
+    assert db.query(SiteApp).filter(SiteApp.name == "stolen-bind").first() is None
+
+    # Same-owner website_id binds immediately
+    created = site_apps_api.create_site_app(
+        SiteAppCreate(
+            name="ai-oneclick",
+            kind="compose",
+            compose_source=SAMPLE_COMPOSE,
+            web_service="web",
+            container_port=8080,
+            env="POSTGRES_PASSWORD=StrongPass123!\nREDIS_PASSWORD=RedisPass123!",
+            website_id=alice_site.id,
+        ),
+        db=db,
+        current_user=alice,
+    )
+    assert "ai.alice.test" in created["websites"]
+    db.refresh(alice_site)
+    assert alice_site.app_type == "application"
+    assert alice_site.app_id == created["id"]
+    assert rewrites[-1] == ("ai.alice.test", {"app_type": "application", "app_port": 21088})
+
+
+def test_compose_deps_subdir_validation_and_helper_verbs(monkeypatch):
+    """install_compose_dependencies validates subdir strictly and spanel-helper exposes hardened verbs."""
+    from types import SimpleNamespace
+    from app.services import site_apps
+
+    assert site_apps.validate_deps_subdir(None) == "."
+    assert site_apps.validate_deps_subdir("./backend/") == "backend"
+    assert site_apps.validate_deps_subdir("apps/api") == "apps/api"
+
+    for bad in ("/etc", "../secret", "backend/../../root", "bad;rm -rf /", "a\x00b"):
+        with pytest.raises(ValueError):
+            site_apps.validate_deps_subdir(bad)
+
+    calls = []
+    monkeypatch.setattr(site_apps, "owner_linux_user", lambda _a: "alice")
+    monkeypatch.setattr(
+        site_apps.shell,
+        "privileged",
+        lambda verb, helper_args=None, **kw: (
+            calls.append((verb, helper_args)),
+            SimpleNamespace(returncode=0, stdout="added 42 packages", stderr=""),
+        )[1],
+    )
+    app = SimpleNamespace(kind="compose", name="ai-platform")
+    out = site_apps.install_compose_dependencies(app, subdir="backend", node_major="22")
+    assert out["ok"] is True
+    assert out["subdir"] == "backend"
+    assert calls[-1] == ("site-app-compose-deps", ["alice", "ai-platform", "backend", "22"])
+
+    helper_sh = (REPO_ROOT / "installer" / "files" / "spanel-helper.sh").read_text(encoding="utf-8")
+    assert "site-app-upload-zip)" in helper_sh
+    assert "site-app-compose-deps)" in helper_sh
+    assert "MAX_COMPRESSED = 200 * 1024 * 1024" in helper_sh
+    assert "MAX_UNCOMPRESSED = 1024 * 1024 * 1024" in helper_sh
+    assert "MAX_FILES = 25000" in helper_sh

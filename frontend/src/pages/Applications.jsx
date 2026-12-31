@@ -7,7 +7,9 @@ import {
   DockerBoundDomainsBadges,
   DockerExecDrawer,
   DockerGuidedStrip,
+  DockerInstallDepsPanel,
   DockerServicesStrip,
+  DockerUploadZipPanel,
 } from '../components/DockerToolsPanels.jsx';
 import { useAppContext } from '../contexts/AppContext.jsx';
 import { t } from '../i18n.js';
@@ -88,6 +90,15 @@ export function ApplicationsPage({ page, request, API, setPage, isReseller, file
   const [execForm, setExecForm] = useState({ service: '', command: '', stdin_rel_path: '' });
   const [execBusy, setExecBusy] = useState(false);
   const [execResult, setExecResult] = useState(null);
+  const [zipOpenAppId, setZipOpenAppId] = useState(null);
+  const [zipFile, setZipFile] = useState(null);
+  const [zipStripTopDir, setZipStripTopDir] = useState(true);
+  const [zipBusy, setZipBusy] = useState(false);
+  const [zipResultMap, setZipResultMap] = useState({});
+  const [depsOpenAppId, setDepsOpenAppId] = useState(null);
+  const [depsSubdir, setDepsSubdir] = useState('backend');
+  const [depsBusy, setDepsBusy] = useState(false);
+  const [depsResultMap, setDepsResultMap] = useState({});
   const composeFileInputRef = useRef(null);
   const envFileInputRef = useRef(null);
 
@@ -282,6 +293,68 @@ export function ApplicationsPage({ page, request, API, setPage, isReseller, file
     }
   }
 
+  async function uploadAppZip(app) {
+    if (!zipFile) return;
+    setZipBusy(true);
+    try {
+      const fd = new FormData();
+      fd.append('file', zipFile);
+      fd.append('strip_top_dir', zipStripTopDir ? 'true' : 'false');
+      const data = await request(
+        `/site-apps/${app.id}/upload-zip`,
+        { method: 'POST', body: fd },
+        t('Uploading and extracting .zip archive...'),
+      );
+      if (data) {
+        setZipResultMap(prev => ({ ...prev, [app.id]: data }));
+        setZipFile(null);
+        setNotice(
+          t('Extracted {count} file(s) into {dir}.', {
+            count: data.files_extracted ?? 0,
+            dir: app.directory,
+          }),
+        );
+        if (data.hints?.needs_deps_subdir) {
+          setDepsSubdir(data.hints.needs_deps_subdir);
+        }
+      }
+    } finally {
+      setZipBusy(false);
+    }
+  }
+
+  async function installComposeDeps(app, subdir = 'backend') {
+    setDepsOpenAppId(app.id);
+    setDepsSubdir(subdir);
+    setDepsBusy(true);
+    try {
+      const data = await request(
+        `/site-apps/${app.id}/install-deps`,
+        { method: 'POST', body: JSON.stringify({ subdir }) },
+        t('Installing production Node.js dependencies (npm ci)...'),
+      );
+      if (data) {
+        setDepsResultMap(prev => ({ ...prev, [app.id]: data }));
+        setNotice(t('Installed dependencies in {subdir} for {name}.', { subdir: data.subdir || subdir, name: app.name }));
+      }
+    } finally {
+      setDepsBusy(false);
+    }
+  }
+
+  function openInitSqlExec(app, sqlPath) {
+    setExecOpenAppId(app.id);
+    setExecResult(null);
+    setExecForm({
+      service: 'postgres',
+      command: 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB"',
+      stdin_rel_path: sqlPath || 'infra/postgres/init.sql',
+    });
+    if (app.kind === 'compose' && !appServicesMap[app.id]) {
+      loadAppServices(app);
+    }
+  }
+
   async function checkComposeFile() {
     const data = await validateCompose(siteAppDraft.compose_source, siteAppDraft.web_service, siteAppDraft.env, siteAppDraft.container_port);
     if (data) {
@@ -410,15 +483,22 @@ export function ApplicationsPage({ page, request, API, setPage, isReseller, file
       if (siteAppDraft.web_service) body.web_service = siteAppDraft.web_service;
       if (siteAppDraft.container_port) body.container_port = Number(siteAppDraft.container_port);
     }
+    if (siteAppDraft.website_id) {
+      body.website_id = Number(siteAppDraft.website_id);
+    }
     const data = await request('/site-apps', { method: 'POST', body: JSON.stringify(body) }, t('Creating application...'));
     if (data) {
       setNotice(`Application ${data.name} created. Upload your files to ${data.directory} and press Deploy.`);
       setSiteAppDraft({
         ...EMPTY_SITE_APP_DRAFT,
+        website_id: '',
         kind: isDockerView && siteRuntimes.docker?.installed ? 'compose' : EMPTY_SITE_APP_DRAFT.kind,
       });
       setComposePlan(null);
       await loadSiteApps();
+      if (body.website_id && refreshAll) {
+        await refreshAll({ skipUserReload: true });
+      }
     }
   }
 
@@ -564,6 +644,23 @@ export function ApplicationsPage({ page, request, API, setPage, isReseller, file
               onChange={e => setSiteAppDraft(prev => ({ ...prev, memory_limit_mb: e.target.value }))}
             />
           </label>
+          {(websites || []).length > 0 && (
+            <label>
+              <span>{t('Bind to domain (optional)')}</span>
+              <select
+                value={siteAppDraft.website_id || ''}
+                disabled={!!loading}
+                onChange={e => setSiteAppDraft(prev => ({ ...prev, website_id: e.target.value }))}
+              >
+                <option value="">{t('Do not bind yet')}</option>
+                {(websites || []).map(site => (
+                  <option key={site.id} value={String(site.id)}>
+                    {site.domain} ({site.app_type})
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
           {siteAppDraft.kind === 'node' && <>
             <label><span>{t('Start with')}</span>
               <select value={siteAppDraft.start_kind} disabled={!!loading} onChange={e => setSiteAppDraft(prev => ({ ...prev, start_kind: e.target.value }))}>
@@ -791,7 +888,25 @@ export function ApplicationsPage({ page, request, API, setPage, isReseller, file
               </div>
               <div className="site-app-buttons">
                 <button className="mini secondary-light" disabled={!!loading} onClick={() => openSiteAppEdit(app)}><Pencil size={13}/> {app.kind === 'compose' ? 'Compose' : 'Environment'}</button>
+                <button
+                  type="button"
+                  className={`mini ${zipOpenAppId === app.id ? '' : 'secondary-light'}`}
+                  disabled={!!loading || zipBusy}
+                  onClick={() => { setZipOpenAppId(prev => (prev === app.id ? null : app.id)); setZipFile(null); }}
+                  title={t('Upload and extract a .zip source package directly into this app directory')}
+                >
+                  <Upload size={13}/> {t('Upload .zip')}
+                </button>
                 {(app.kind === 'compose' || app.kind === 'docker') && <>
+                  <button
+                    type="button"
+                    className={`mini ${depsOpenAppId === app.id ? '' : 'secondary-light'}`}
+                    disabled={!!loading || depsBusy}
+                    onClick={() => setDepsOpenAppId(prev => (prev === app.id ? null : app.id))}
+                    title={t('Install production Node.js dependencies (npm ci --omit=dev) inside app directory')}
+                  >
+                    <PackageOpen size={13}/> {t('Install Deps')}
+                  </button>
                   <button type="button" className="mini secondary-light" disabled={!!loading || servicesLoadingId === app.id} onClick={() => loadAppServices(app)} title={t('Check container service states')}><Boxes size={13}/> {t('Services')}</button>
                   <button type="button" className={`mini ${execOpenAppId === app.id ? '' : 'secondary-light'}`} disabled={!!loading} onClick={() => toggleExecDrawer(app)} title={t('Run a one-shot command inside a container (e.g. psql init.sql or migrations)')}><TerminalIcon size={13}/> {t('Run Command')}</button>
                 </>}
@@ -813,6 +928,33 @@ export function ApplicationsPage({ page, request, API, setPage, isReseller, file
                 <button className="mini danger" disabled={!!loading} onClick={() => deleteSiteApp(app)}><Trash2 size={13}/>{t('Delete')}</button>
               </div>
             </div>
+            {zipOpenAppId === app.id && (
+              <DockerUploadZipPanel
+                app={app}
+                busy={zipBusy || depsBusy || !!loading}
+                stripTopDir={zipStripTopDir}
+                setStripTopDir={setZipStripTopDir}
+                selectedFile={zipFile}
+                onPickFile={setZipFile}
+                onUpload={() => uploadAppZip(app)}
+                result={zipResultMap[app.id] || null}
+                onQuickInstallDeps={sub => installComposeDeps(app, sub)}
+                onQuickRunInitSql={sqlPath => openInitSqlExec(app, sqlPath)}
+                onQuickDeploy={() => deploySiteApp(app)}
+                onClose={() => setZipOpenAppId(null)}
+              />
+            )}
+            {depsOpenAppId === app.id && (
+              <DockerInstallDepsPanel
+                app={app}
+                subdir={depsSubdir}
+                setSubdir={setDepsSubdir}
+                busy={depsBusy || !!loading}
+                result={depsResultMap[app.id] || null}
+                onInstall={sub => installComposeDeps(app, sub)}
+                onClose={() => setDepsOpenAppId(null)}
+              />
+            )}
             {execOpenAppId === app.id && (
               <DockerExecDrawer
                 app={app}
