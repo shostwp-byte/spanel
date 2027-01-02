@@ -4,6 +4,34 @@ Mọi thay đổi, bản vá bảo mật, tối ưu hiệu năng và tính năng
 
 ---
 
+## [v1.6.2] — 2027-01-02
+
+Bản vá bảo mật, độ ổn định và trải nghiệm 3 tầng (**Admin · Reseller · End User**) khắc phục triệt để 100% các phát hiện **P0**, **P1** và các lỗi **P2** liên quan từ đợt kiểm toán toàn diện `v1.6.1` ([PR #115](https://github.com/shostwp-byte/spanel/pull/115), [PR #116](https://github.com/shostwp-byte/spanel/pull/116), [PR #117](https://github.com/shostwp-byte/spanel/pull/117), [PR #118](https://github.com/shostwp-byte/spanel/pull/118)):
+
+### 🛡️ Bảo mật & Cô lập Đặc quyền (`PR #115`, `PR #116`)
+- **Chặn leo thang `root` qua Docker Compose (`spanel-helper.sh`, `compose.py`):**
+  - Viết lại `ensure_compose_bind_dirs` (`ensure_compose_bind_dir_safe` + `verify_compose_bind_mounts`) dùng Python `O_RDONLY | O_DIRECTORY | O_NOFOLLOW` duyệt từng phân đoạn từ `/home/<user>/apps/<app>` và `os.fchown`/`os.fchmod` trên fd mở; gắn `ExecStartPre` gọi `site-app-verify-binds` trước mỗi lần `docker compose up`.
+  - Bắt buộc ép `entry["user"] = f"{uid}:{gid}"` cho mọi service có bind-mount; với service không bind-mount chỉ chấp nhận `uid[:gid]` nguyên dương (`uid > 0`, `gid > 0`), chặn tuyệt đối `root:root`, `root:0`, `00`, `:0`, `1000:0`.
+- **Chống TOCTOU, Zip-Bomb & cô lập `wp-site` (`spanel-helper.sh`):** Chuyển `site-file-write`, `site-file-install`, `harden_site_dir_path` và bước khôi phục archive trong `site-archive-extract` sang `O_NOFOLLOW | O_CREAT | O_EXCL` + tên tạm ngẫu nhiên; đếm byte thực theo chunk chống Zip-Bomb; bọc `wp-site` trong `run_in_tenant_home_jail`; bảo toàn `stdin` qua `fd 3` cho `site-app-upload-zip`.
+- **Khóa chặt RBAC 3 tầng & Migration (`migration.py`, `da_import.py`, `packages.py`, `pg_redis.py`, `resellers.py`):**
+  - Giới hạn toàn bộ `/api/migration/*` chỉ cho `Role.admin`, cấm xóa tài khoản `admin`/`reseller` trong `_delete_existing_user`, bỏ lưu mật khẩu rõ và bỏ fallback `/tmp/spanel-migration-jobs.json`.
+  - Áp đủ kiểm tra giới hạn pool & Cgroups v2 cho Reseller trong `POST /api/packages/import`; kiểm tra cờ `package.redis_access` & giới hạn RAM socket Redis; chặn non-admin chiếm `panel_domain` chính trong white-label.
+- **2FA Impersonation, Passkey Step-Up, SSRF & Terminal WebSocket (`users.py`, `auth.py`, `deps.py`, `net_safety.py`, `terminal.py`):**
+  - Bắt buộc TOTP step-up trên `POST /api/users/{id}/impersonate`, lưu `imp_by`/`imp_tv` vào SSO token và yêu cầu đồng thời `imp` + `imp_by` tại `deps.py`; bổ sung step-up auth + tăng `token_version` khi xóa Passkey (`Security.jsx`).
+  - Triển khai `services/net_safety.py` chặn SSRF (loopback, RFC1918, metadata, IPv4-mapped IPv6, redirect 302) cho S3/FTP/SFTP targets, remote package fetch và migration URL (thay `wget`).
+  - Fail-closed `_origin_allowed()` và kiểm tra định kỳ `exp` + `website.owner_id` cho cả PTY và line-mode trong `terminal.py`.
+
+### ⚙️ Ổn định Backend, Event-Loop, Quota, Nginx & Backup (`PR #117`)
+- **Giải phóng Event-Loop FastAPI (`api/mcp.py`, `services/mcp.py`, `api/site_apps.py`):** Đưa `mcp.handle_payload` và `git_auto_deploy` sang `run_in_threadpool`, giới hạn MCP batch ≤ 10 mục, bổ sung `enforce_rate_limit` và từ chối Git webhook khi chủ tài khoản bị khóa.
+- **Sửa lỗi chức năng cốt lõi (`storage_quota.py`, `nodejs_manager.py`, `custombuild.py`, `site_apps.py`):** Sửa `cached_storage_used_bytes()` dùng đồng nhất `time.monotonic()`; sửa typo `"applications"` → `addons.APPLICATION` cho Node.js Git webhook; sửa CustomBuild `docker_status()`/`installed_node_majors()` và kiểu trả về `str`; truyền xuyên suốt `enforce_registry=not is_admin` cho container Private Registry của Admin.
+- **An toàn Nginx, Backup & Quota (`nginx.py`, `backup.py`, `core/database.py`, `databases.py`, `wordpress_manager.py`):** Bọc ghi/reload Nginx bằng `RLock` + `ContextVar` + ghi tệp atomic; giải mã backup mã hóa vào `TemporaryDirectory` (`0700`) dọn sạch trong `finally:` (không ghi đè bản mã hóa gốc); gỡ `UPDATE users` tự ghi đè tùy chỉnh per-user lúc startup; cộng gộp MySQL + PostgreSQL vào `database_limit`; bổ sung kiểm tra disk quota cho WordPress install/staging.
+
+### 🎨 Nâng cấp UX/UI 3 Tầng (`PR #118`)
+- **Xả cache Cross-Tenant khi Impersonate (`tenantSessionCache.js`, `App.jsx`, `NodejsManager.jsx`, `WordPressManager.jsx`):** Xóa sạch cache Node.js, WordPress và state `databases`/`websites`/`siteApps` khi đăng xuất, Impersonate hoặc đổi tài khoản.
+- **Sửa specificity hover, Dark Mode & luồng tương tác (`brand.css`, `ui.css`, `ui-kit.css`, `theme.css`, `ServerTls.jsx`, `Ssl.jsx`, `Backups.jsx`, `BruteForceMonitor.jsx`, `NameServers.jsx`, `SideHealthPanel.jsx`, `PgRedisSection.jsx`, `Websites.jsx`, `TaskDrawer.jsx`, `Applications.jsx`):** Hạ specificity `:where(button):hover:not(:disabled)`, hoàn thiện token Dark Mode & `ServerTls.jsx` (bỏ 3 nút stub/giả), sửa trùng lặp layout `Ssl.jsx` trong `SiteWorkspace`, sửa polling `Backups.jsx`, đối số `BruteForceMonitor.jsx`, toast Passkey & `PgRedisSection`, bỏ nút chết `NameServers.jsx` và poll 5s vô hạn trên `Websites.jsx`.
+
+---
+
 ## [v1.6.1] — 2027-01-01
 
 Bản vá sửa lỗi **Tối ưu hóa cơ sở dữ liệu WordPress (`optimize_db`)** báo `PHP Warning: is_readable(): open_basedir restriction in effect. File(/home)` ([PR #113](https://github.com/shostwp-byte/spanel/pull/113)):
