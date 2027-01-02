@@ -355,8 +355,8 @@ jobs:
           grep -q "Path traversal" <<<"$ZIP_ERR"
           test ! -e /home/spaneltest/apps/escape.txt
           sudo SUDO_USER=root bash "$GITHUB_WORKSPACE/installer/files/spanel-helper.sh" site-app-upload-zip spaneltest probe 1 < /tmp/good-app.zip
-          test -f /home/spaneltest/apps/probe/backend/package.json
-          test "$(stat -c '%U:%G' /home/spaneltest/apps/probe/backend/package.json)" = "spaneltest:spanel-sites"
+          sudo test -f /home/spaneltest/apps/probe/backend/package.json
+          test "$(sudo stat -c '%U:%G' /home/spaneltest/apps/probe/backend/package.json)" = "spaneltest:spanel-sites"
           sudo rm -rf /tmp/spanel-ci-root-target /tmp/bad-slip.zip /tmp/good-app.zip /var/lib/spanel/apps/spaneltest-probe.compose.yml
 
   mariadb-integration:
