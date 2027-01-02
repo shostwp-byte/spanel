@@ -293,6 +293,69 @@ jobs:
           envs=(/var/lib/spanel/nodejs/spanel-nodejs-spaneltest-*.env)
           test "${#units[@]}" -eq 0
           test "${#envs[@]}" -eq 0
+      - name: Exercise Compose bind-mount symlink guard, site-app-upload-zip, and site-file-write O_NOFOLLOW
+        run: |
+          set -euo pipefail
+          getent group spanel-sites >/dev/null || sudo groupadd --system spanel-sites
+          sudo install -d -o root -g root -m 0755 /var/lib/spanel/apps /tmp/spanel-ci-root-target/sub
+          sudo install -d -o spaneltest -g spanel-sites -m 0750 /home/spaneltest/apps /home/spaneltest/apps/probe
+
+          # SEC-P0-01 / SEC-P0-02: Intermediate symlink inside $app_dir must be rejected and NEVER chowned
+          sudo -u spaneltest ln -sfn /tmp/spanel-ci-root-target /home/spaneltest/apps/probe/escape
+          cat <<'YAML' | sudo tee /var/lib/spanel/apps/spanel-spaneltest-probe.compose.yml >/dev/null
+          services:
+            web:
+              image: nginxinc/nginx-unprivileged:1.27-alpine
+              volumes:
+                - ./escape/sub:/mnt
+          YAML
+          if sudo SUDO_USER=root bash "$GITHUB_WORKSPACE/installer/files/spanel-helper.sh" site-app-verify-binds spaneltest probe; then
+            echo "FAIL: site-app-verify-binds accepted intermediate symlink" >&2
+            exit 1
+          fi
+          test "$(stat -c '%U' /tmp/spanel-ci-root-target/sub)" = "root"
+
+          # Positive control: clean bind mount passes site-app-verify-binds
+          sudo rm -f /home/spaneltest/apps/probe/escape
+          sudo install -d -o spaneltest -g spanel-sites -m 0750 /home/spaneltest/apps/probe/data
+          cat <<'YAML' | sudo tee /var/lib/spanel/apps/spanel-spaneltest-probe.compose.yml >/dev/null
+          services:
+            web:
+              image: nginxinc/nginx-unprivileged:1.27-alpine
+              volumes:
+                - ./data:/mnt
+          YAML
+          sudo SUDO_USER=root bash "$GITHUB_WORKSPACE/installer/files/spanel-helper.sh" site-app-verify-binds spaneltest probe
+
+          # SEC-P1-01: site-file-write rejects symlink target and symlink parent, accepts regular file
+          SITE_ROOT="/home/spaneltest/example.com"
+          sudo -u spaneltest ln -sfn /tmp/spanel-ci-root-target /home/spaneltest/example.com/public_html/linkdir
+          if printf 'evil' | sudo SUDO_USER=root bash "$GITHUB_WORKSPACE/installer/files/spanel-helper.sh" site-file-write spaneltest "$SITE_ROOT" "public_html/linkdir/pwn.txt" 0644; then
+            echo "FAIL: site-file-write wrote through symlink parent" >&2
+            exit 1
+          fi
+          test ! -e /tmp/spanel-ci-root-target/pwn.txt
+          printf 'hello-safe' | sudo SUDO_USER=root bash "$GITHUB_WORKSPACE/installer/files/spanel-helper.sh" site-file-write spaneltest "$SITE_ROOT" "public_html/safe.txt" 0644
+          test "$(cat /home/spaneltest/example.com/public_html/safe.txt)" = "hello-safe"
+          test "$(stat -c '%U:%G' /home/spaneltest/example.com/public_html/safe.txt)" = "spaneltest:spanel-sites"
+
+          # CI-P1-01: site-app-upload-zip rejects zip-slip and extracts valid archive cleanly
+          python3 - <<'PY'
+          import zipfile
+          with zipfile.ZipFile("/tmp/bad-slip.zip", "w") as zf:
+              zf.writestr("../escape.txt", "pwn")
+          with zipfile.ZipFile("/tmp/good-app.zip", "w") as zf:
+              zf.writestr("wrapper/backend/package.json", '{"name":"ok"}')
+          PY
+          if sudo SUDO_USER=root bash "$GITHUB_WORKSPACE/installer/files/spanel-helper.sh" site-app-upload-zip spaneltest probe 1 < /tmp/bad-slip.zip; then
+            echo "FAIL: site-app-upload-zip accepted zip-slip archive" >&2
+            exit 1
+          fi
+          test ! -e /home/spaneltest/apps/escape.txt
+          sudo SUDO_USER=root bash "$GITHUB_WORKSPACE/installer/files/spanel-helper.sh" site-app-upload-zip spaneltest probe 1 < /tmp/good-app.zip
+          test -f /home/spaneltest/apps/probe/backend/package.json
+          test "$(stat -c '%U:%G' /home/spaneltest/apps/probe/backend/package.json)" = "spaneltest:spanel-sites"
+          sudo rm -rf /tmp/spanel-ci-root-target /tmp/bad-slip.zip /tmp/good-app.zip /var/lib/spanel/apps/spanel-spaneltest-probe.compose.yml
 
   mariadb-integration:
     name: MariaDB live integration (V1 & V5)

@@ -1903,10 +1903,12 @@ is_compose_file_mount() {
 
 scaffold_compose_file_safe() {
   local app_dir="$1" rel_path="$2" user="$3" kind="$4" has_backend="$5"
-  python3 - "$app_dir" "$rel_path" "$user" "$SPANEL_SITES_GROUP" "$kind" "$has_backend" <<'PY'
-import grp, os, pwd, sys
+  local app_name
+  app_name="$(basename "$app_dir")"
+  python3 - "$HOME_ROOT" "$app_name" "$rel_path" "$user" "$SPANEL_SITES_GROUP" "$kind" "$has_backend" <<'PY'
+import grp, os, pwd, stat, sys
 
-app_dir, rel_path, username, groupname, kind, has_backend = sys.argv[1:7]
+home_root, app_name, rel_path, username, groupname, kind, has_backend = sys.argv[1:8]
 pw = pwd.getpwnam(username)
 try:
     gid = grp.getgrnam(groupname).gr_gid
@@ -1918,15 +1920,28 @@ if not parts or any(p in (".", "..") for p in parts):
     sys.exit(0)
 
 dir_flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
-dfd = os.open(app_dir, dir_flags)
+dfd = os.open(home_root, dir_flags)
 try:
+    for base_seg in (username, "apps", app_name):
+        ndfd = os.open(base_seg, dir_flags, dir_fd=dfd)
+        os.close(dfd)
+        dfd = ndfd
     for seg in parts[:-1]:
         try:
+            st_pre = os.lstat(seg, dir_fd=dfd)
+            if stat.S_ISLNK(st_pre.st_mode):
+                sys.stderr.write(f"refusing symlink in compose bind path: {rel_path}\n")
+                sys.exit(1)
+        except FileNotFoundError:
             os.mkdir(seg, 0o750, dir_fd=dfd)
-        except FileExistsError:
-            pass
         ndfd = os.open(seg, dir_flags, dir_fd=dfd)
+        st = os.fstat(ndfd)
+        if not stat.S_ISDIR(st.st_mode) or st.st_uid not in (0, pw.pw_uid):
+            os.close(ndfd)
+            sys.stderr.write(f"unsafe directory owner in compose bind path: {rel_path}\n")
+            sys.exit(1)
         os.fchown(ndfd, pw.pw_uid, gid)
+        os.fchmod(ndfd, 0o750)
         os.close(dfd)
         dfd = ndfd
 
@@ -1935,7 +1950,9 @@ try:
     # where a file bind mount (like nginx.conf) belongs.
     try:
         st = os.lstat(leaf, dir_fd=dfd)
-        import stat
+        if stat.S_ISLNK(st.st_mode):
+            sys.stderr.write(f"refusing symlink at compose file mount: {rel_path}\n")
+            sys.exit(1)
         if stat.S_ISDIR(st.st_mode):
             try:
                 os.rmdir(leaf, dir_fd=dfd)
@@ -1943,7 +1960,7 @@ try:
                 # Non-empty directory: do not touch user data.
                 sys.exit(0)
         else:
-            # Already a file or symlink: leave untouched.
+            # Already a regular file: leave untouched.
             sys.exit(0)
     except FileNotFoundError:
         pass
@@ -2030,11 +2047,131 @@ finally:
 PY
 }
 
+ensure_compose_bind_dir_safe() {
+  local user="$1" app_name="$2" rel_path="$3"
+  python3 - "$HOME_ROOT" "$user" "$app_name" "$rel_path" "$SPANEL_SITES_GROUP" <<'PY'
+import grp, os, pwd, stat, sys
+
+home_root, username, app_name, rel_path, groupname = sys.argv[1:6]
+pw = pwd.getpwnam(username)
+try:
+    gid = grp.getgrnam(groupname).gr_gid
+except KeyError:
+    gid = pw.pw_gid
+
+parts = [p for p in rel_path.strip("/").split("/") if p]
+if any(p in (".", "..") for p in parts):
+    sys.stderr.write(f"unsafe compose bind path: {rel_path}\n")
+    sys.exit(1)
+
+dir_flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+dfd = os.open(home_root, dir_flags)
+try:
+    for base_seg in (username, "apps", app_name):
+        ndfd = os.open(base_seg, dir_flags, dir_fd=dfd)
+        os.close(dfd)
+        dfd = ndfd
+    for seg in parts:
+        created = False
+        try:
+            st_pre = os.lstat(seg, dir_fd=dfd)
+            if stat.S_ISLNK(st_pre.st_mode):
+                sys.stderr.write(f"refusing symlink in compose bind mount: {rel_path}\n")
+                sys.exit(1)
+            if not stat.S_ISDIR(st_pre.st_mode):
+                # Existing regular file at bind source: leave untouched.
+                sys.exit(0)
+        except FileNotFoundError:
+            os.mkdir(seg, 0o750, dir_fd=dfd)
+            created = True
+        ndfd = os.open(seg, dir_flags, dir_fd=dfd)
+        st = os.fstat(ndfd)
+        if not stat.S_ISDIR(st.st_mode) or st.st_uid not in (0, pw.pw_uid):
+            os.close(ndfd)
+            sys.stderr.write(f"unsafe owner on compose bind directory: {rel_path}\n")
+            sys.exit(1)
+        if created or st.st_uid == 0:
+            os.fchown(ndfd, pw.pw_uid, gid)
+            os.fchmod(ndfd, 0o750)
+        os.close(dfd)
+        dfd = ndfd
+finally:
+    os.close(dfd)
+PY
+}
+
+verify_compose_bind_mounts() {
+  local compose_file="$1" user="$2" app_name="$3"
+  python3 - "$HOME_ROOT" "$compose_file" "$user" "$app_name" <<'PY'
+import os, pwd, stat, sys
+
+home_root, compose_file, username, app_name = sys.argv[1:5]
+pw = pwd.getpwnam(username)
+dir_flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+
+sources = []
+with open(compose_file, "r", encoding="utf-8") as fh:
+    for raw in fh:
+        line = raw.lstrip()
+        if not line.startswith("- ./") and not line.startswith("- .:/"):
+            continue
+        if ":/" not in line:
+            continue
+        src = line[2:].split(":", 1)[0].strip()
+        if src == ".":
+            sources.append("")
+            continue
+        if src.startswith("./"):
+            src = src[2:]
+        if src.startswith("/") or ".." in src.split("/"):
+            sys.stderr.write(f"forbidden compose bind source: {src}\n")
+            sys.exit(1)
+        sources.append(src)
+
+base_fd = os.open(home_root, dir_flags)
+try:
+    for base_seg in (username, "apps", app_name):
+        nfd = os.open(base_seg, dir_flags, dir_fd=base_fd)
+        os.close(base_fd)
+        base_fd = nfd
+    st_app = os.fstat(base_fd)
+    if st_app.st_uid not in (0, pw.pw_uid):
+        sys.stderr.write("app directory has unexpected owner\n")
+        sys.exit(1)
+
+    for src in sources:
+        parts = [p for p in src.strip("/").split("/") if p]
+        if not parts:
+            continue
+        cur_fd = os.dup(base_fd)
+        try:
+            for idx, seg in enumerate(parts):
+                try:
+                    st = os.lstat(seg, dir_fd=cur_fd)
+                except FileNotFoundError:
+                    break
+                if stat.S_ISLNK(st.st_mode):
+                    sys.stderr.write(f"refusing symlink in compose bind mount: ./{src}\n")
+                    sys.exit(1)
+                if idx < len(parts) - 1:
+                    if not stat.S_ISDIR(st.st_mode):
+                        sys.stderr.write(f"non-directory parent in compose bind mount: ./{src}\n")
+                        sys.exit(1)
+                    nfd = os.open(seg, dir_flags, dir_fd=cur_fd)
+                    os.close(cur_fd)
+                    cur_fd = nfd
+        finally:
+            os.close(cur_fd)
+finally:
+    os.close(base_fd)
+PY
+}
+
 ensure_compose_bind_dirs() {
-  local compose_file="$1" user="$2" app_dir="$3" line source rest dest target src_base dst_base has_backend="0"
-  # The file was generated by the panel, so the shape is known: every bind mount
-  # is a list entry "- ./path:/inside[:ro]". Sources were already checked for `..`
-  # and for absolute paths before they got here; check again rather than trust that.
+  local compose_file="$1" user="$2" app_dir="$3" line source rest dest src_base dst_base has_backend="0" app_name
+  app_name="$(basename "$app_dir")"
+  # Fail closed if any existing bind source traverses a symlink inside $app_dir.
+  verify_compose_bind_mounts "$compose_file" "$user" "$app_name"
   if grep -Eq '^[[:space:]]{2}backend:[[:space:]]*$' "$compose_file" 2>/dev/null; then
     has_backend="1"
   fi
@@ -2046,8 +2183,6 @@ ensure_compose_bind_dirs() {
     source="${source%%:*}"
     dest="${rest%%:*}"
     [[ -n "$source" && "$source" != *".."* && "$source" != /* ]] || continue
-    target="${app_dir}/${source}"
-    [[ ! -L "$target" ]] || continue
     src_base="$(basename "$source")"
     dst_base="$(basename "$dest")"
 
@@ -2060,15 +2195,8 @@ ensure_compose_bind_dirs() {
       continue
     fi
 
-    if [[ ! -e "$target" ]]; then
-      install -d -m 0750 "$target"
-      harden_site_dir "$target" "$user"
-    elif [[ -d "$target" && "$(stat -c %U "$target")" == "root" ]]; then
-      # Docker got there first on an earlier deploy and made it root-owned, so
-      # the container could not write into its own mount. Take it back.
-      harden_site_dir "$target" "$user"
-    fi
-    if [[ "$source" == "public_html" && -d "$target" && ! -L "$target" && ! -e "${target}/index.html" ]]; then
+    ensure_compose_bind_dir_safe "$user" "$app_name" "$source"
+    if [[ "$source" == "public_html" ]]; then
       scaffold_compose_file_safe "$app_dir" "public_html/index.html" "$user" "index_html" "$has_backend"
     fi
   done < "$compose_file"
@@ -2080,6 +2208,7 @@ write_compose_app_unit() {
   identifier="$(basename "$unit_path" .service)"
   # Runs as root because it drives the Docker socket. Every container inside the
   # generated file is capped, capability-stripped and published on loopback only.
+  # ExecStartPre verifies no relative bind mount traverses a symlink before up.
   cat >"$unit_path" <<UNIT
 [Unit]
 Description=SPanel compose application ${app_label} (${user})
@@ -2090,6 +2219,7 @@ Requires=docker.service
 Type=exec
 WorkingDirectory=${app_dir}
 ExecStartPre=-/usr/bin/docker compose -f ${compose_file} --project-directory ${app_dir} -p ${project} down --remove-orphans
+ExecStartPre=/usr/bin/env SUDO_USER=root /usr/local/sbin/spanel-helper site-app-verify-binds ${user} ${app_label}
 ExecStart=/usr/bin/docker compose -f ${compose_file} --project-directory ${app_dir} -p ${project} up --remove-orphans
 ExecStop=/usr/bin/docker compose -f ${compose_file} --project-directory ${app_dir} -p ${project} down
 Restart=always
@@ -3912,26 +4042,59 @@ harden_site_file() {
 }
 
 harden_site_dir_path() {
-  local root="$1" target="$2" user="$3" relative current part
+  local root="$1" target="$2" user="$3"
   ensure_sites_group
   require_linux_user "$user"
-  root=$(readlink -m "$root") || deny "cannot resolve $root"
-  target=$(readlink -m "$target") || deny "cannot resolve $target"
-  case "$target" in
-    "$root"|"$root"/*) ;;
-    *) deny "directory path outside site root: $target" ;;
-  esac
-  [[ -d "$target" ]] || deny "site directory does not exist: $target"
-  harden_site_dir_if_foreign "$root" "$user"
-  [[ "$target" == "$root" ]] && return 0
-  relative="${target#${root}/}"
-  current="$root"
-  IFS='/' read -r -a root_parts <<< "$relative"
-  for part in "${root_parts[@]}"; do
-    current="$current/$part"
-    [[ -d "$current" ]] || deny "site directory does not exist: $current"
-    harden_site_dir_if_foreign "$current" "$user"
-  done
+  python3 - "$HOME_ROOT" "$root" "$target" "$user" "$SPANEL_SITES_GROUP" "$SITE_DIR_MODE" <<'PY'
+import grp, os, pwd, stat, sys
+
+home_root, root_raw, target_raw, username, groupname, mode_oct = sys.argv[1:7]
+pw = pwd.getpwnam(username)
+gid = grp.getgrnam(groupname).gr_gid
+mode_val = int(mode_oct, 8)
+dir_flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+
+home_abs = os.path.normpath(os.path.join(home_root, username))
+root_abs = os.path.normpath(root_raw)
+target_abs = os.path.normpath(target_raw)
+
+if root_abs != home_abs and not root_abs.startswith(home_abs + "/"):
+    sys.stderr.write(f"site root outside user home: {root_abs}\n")
+    sys.exit(1)
+if target_abs != root_abs and not target_abs.startswith(root_abs + "/"):
+    sys.stderr.write(f"directory path outside site root: {target_abs}\n")
+    sys.exit(1)
+
+rel_from_home = [p for p in os.path.relpath(target_abs, home_abs).split("/") if p not in ("", ".")]
+root_depth = len([p for p in os.path.relpath(root_abs, home_abs).split("/") if p not in ("", ".")])
+
+dfd = os.open(home_root, dir_flags)
+try:
+    nfd = os.open(username, dir_flags, dir_fd=dfd)
+    os.close(dfd)
+    dfd = nfd
+    for idx, seg in enumerate(rel_from_home, start=1):
+        if seg == "..":
+            sys.stderr.write("unsafe traversal segment\n")
+            sys.exit(1)
+        st_l = os.lstat(seg, dir_fd=dfd)
+        if stat.S_ISLNK(st_l.st_mode) or not stat.S_ISDIR(st_l.st_mode):
+            sys.stderr.write(f"refusing symlink or non-directory: {seg}\n")
+            sys.exit(1)
+        nfd = os.open(seg, dir_flags, dir_fd=dfd)
+        os.close(dfd)
+        dfd = nfd
+        if idx >= root_depth:
+            st = os.fstat(dfd)
+            if st.st_uid not in (0, pw.pw_uid):
+                sys.stderr.write(f"foreign owner on directory: {seg}\n")
+                sys.exit(1)
+            if st.st_uid != pw.pw_uid or st.st_gid != gid:
+                os.fchown(dfd, pw.pw_uid, gid)
+                os.fchmod(dfd, mode_val)
+finally:
+    os.close(dfd)
+PY
 }
 
 # A folder that already belongs to the site keeps its mode - saving a file
@@ -5692,34 +5855,103 @@ PY
     user="$1"; root_arg="$2"; rel_arg="$3"; mode_arg="${4:-0644}"
     require_linux_user "$user"
     [[ "$mode_arg" == "0644" || "$mode_arg" == "0640" ]] || deny "invalid file mode: $mode_arg"
+    ensure_sites_group
     root_target=$(require_managed_path "$root_arg" "$user")
     case "$rel_arg" in
       ""|"/"|/*|*$'\n'*|".."|"../"*|*"/.."|*"/../"*) deny "unsafe relative path: $rel_arg" ;;
     esac
-    target=$(require_safe_path "$root_target" "$root_target/$rel_arg")
-    [[ -d "$target" ]] && deny "cannot write a directory: $target"
-    [[ -L "$target" ]] && deny "refusing to write through a symlink: $target"
-    parent=$(dirname -- "$target")
-    runuser -u "$user" -- mkdir -p -- "$parent"
-    harden_site_dir_path "$root_target" "$parent" "$user"
-    existing_mode=""
-    if [[ -e "$target" ]]; then
-      existing_mode=$(stat -c '%a' -- "$target")
-    fi
-    base=$(basename -- "$target")
-    tmp="$parent/.${base}.spanel-write-$$"
-    rm -f -- "$tmp"
-    cat >"$tmp"
-    chown "$user:$SPANEL_SITES_GROUP" "$tmp"
-    if [[ -n "$existing_mode" && "$mode_arg" == "0644" ]]; then
-      # Saving a file keeps the mode it had: a 755 script stays executable, a
-      # 600 secret stays private. An explicit 0640 (wp-config.php) still wins.
-      chmod "$existing_mode" "$tmp"
-      chmod u-s,g-s,-t "$tmp"
-    else
-      chmod "$mode_arg" "$tmp"
-    fi
-    mv -f -- "$tmp" "$target"
+    python3 - "$HOME_ROOT" "$user" "$SPANEL_SITES_GROUP" "$root_target" "$rel_arg" "$mode_arg" "$SITE_DIR_MODE" <<'PY'
+import grp, os, pwd, secrets, stat, sys
+
+home_root, username, groupname, root_target, rel_arg, mode_arg, dir_mode_oct = sys.argv[1:8]
+pw = pwd.getpwnam(username)
+gid = grp.getgrnam(groupname).gr_gid
+dir_mode = int(dir_mode_oct, 8)
+req_mode = int(mode_arg, 8)
+dir_flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+
+home_abs = os.path.normpath(os.path.join(home_root, username))
+root_abs = os.path.normpath(root_target)
+if root_abs != home_abs and not root_abs.startswith(home_abs + "/"):
+    sys.stderr.write("site root outside user home\n")
+    sys.exit(1)
+
+root_parts = [p for p in os.path.relpath(root_abs, home_abs).split("/") if p not in ("", ".")]
+rel_parts = [p for p in rel_arg.split("/") if p not in ("", ".")]
+if not rel_parts or any(p == ".." for p in rel_parts):
+    sys.stderr.write("unsafe relative path\n")
+    sys.exit(1)
+
+dfd = os.open(home_root, dir_flags)
+try:
+    nfd = os.open(username, dir_flags, dir_fd=dfd)
+    os.close(dfd)
+    dfd = nfd
+    for seg in root_parts:
+        nfd = os.open(seg, dir_flags, dir_fd=dfd)
+        os.close(dfd)
+        dfd = nfd
+    for seg in rel_parts[:-1]:
+        created = False
+        try:
+            st_pre = os.lstat(seg, dir_fd=dfd)
+            if stat.S_ISLNK(st_pre.st_mode) or not stat.S_ISDIR(st_pre.st_mode):
+                sys.stderr.write(f"refusing symlink or non-directory parent: {seg}\n")
+                sys.exit(1)
+        except FileNotFoundError:
+            os.mkdir(seg, dir_mode, dir_fd=dfd)
+            created = True
+        nfd = os.open(seg, dir_flags, dir_fd=dfd)
+        st = os.fstat(nfd)
+        if st.st_uid not in (0, pw.pw_uid):
+            os.close(nfd)
+            sys.stderr.write(f"foreign directory owner: {seg}\n")
+            sys.exit(1)
+        if created or st.st_uid != pw.pw_uid or st.st_gid != gid:
+            os.fchown(nfd, pw.pw_uid, gid)
+            os.fchmod(nfd, dir_mode)
+        os.close(dfd)
+        dfd = nfd
+
+    leaf = rel_parts[-1]
+    existing_mode = None
+    try:
+        st_leaf = os.lstat(leaf, dir_fd=dfd)
+        if stat.S_ISLNK(st_leaf.st_mode):
+            sys.stderr.write(f"refusing to write through a symlink: {leaf}\n")
+            sys.exit(1)
+        if stat.S_ISDIR(st_leaf.st_mode):
+            sys.stderr.write(f"cannot write a directory: {leaf}\n")
+            sys.exit(1)
+        existing_mode = stat.S_IMODE(st_leaf.st_mode) & 0o777
+    except FileNotFoundError:
+        pass
+
+    final_mode = existing_mode if (existing_mode is not None and mode_arg == "0644") else req_mode
+    tmp_name = f".{leaf}.spanel-write-{secrets.token_hex(8)}"
+    fd = os.open(tmp_name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=dfd)
+    try:
+        stdin_buf = sys.stdin.buffer
+        while True:
+            chunk = stdin_buf.read(256 * 1024)
+            if not chunk:
+                break
+            os.write(fd, chunk)
+        os.fchown(fd, pw.pw_uid, gid)
+        os.fchmod(fd, final_mode)
+    except Exception:
+        os.close(fd)
+        try:
+            os.unlink(tmp_name, dir_fd=dfd)
+        except OSError:
+            pass
+        raise
+    else:
+        os.close(fd)
+    os.replace(tmp_name, leaf, src_dir_fd=dfd, dst_dir_fd=dfd)
+finally:
+    os.close(dfd)
+PY
     ;;
 
   site-file-delete)
@@ -5790,42 +6022,118 @@ PY
     [[ $# -eq 4 ]] || deny "usage: site-file-install <site-user> <site-root> <relative-path> <staged-path>"
     user="$1"; root_arg="$2"; rel_arg="$3"; staged_arg="$4"
     require_linux_user "$user"
+    ensure_sites_group
     root_target=$(require_managed_path "$root_arg" "$user")
     case "$rel_arg" in
       ""|"/"|/*|*$'\n'*|".."|"../"*|*"/.."|*"/../"*) deny "unsafe relative path: $rel_arg" ;;
     esac
-    target=$(require_safe_path "$root_target" "$root_target/$rel_arg")
-    [[ ! -L "$target" ]] || deny "refusing to write through a symlink: $target"
     [[ "$staged_arg" == /tmp/spanel-upload-* ]] || deny "invalid staged upload path"
     [[ ! -L "$staged_arg" ]] || deny "staged upload cannot be a symlink"
     staged=$(readlink -e -- "$staged_arg") || deny "staged upload not found"
     [[ "$staged" == /tmp/spanel-upload-* && -f "$staged" ]] || deny "invalid staged upload"
     [[ "$(stat -c '%U' -- "$staged")" == "spanel" ]] || deny "staged upload must be owned by spanel"
-    parent=$(dirname -- "$target")
-    runuser -u "$user" -- mkdir -p -- "$parent"
-    harden_site_dir_path "$root_target" "$parent" "$user"
-    base=$(basename -- "$target")
-    tmp="$parent/.${base}.spanel-install-$$"
-    rm -f -- "$tmp"
-    # Move, do not copy. The staging area and the site tree are on the same
-    # filesystem, so this is a rename - the bytes never move. `install` copied
-    # them, which meant a 100 MB upload wrote 100 MB here on top of the 100 MB
-    # already written to staging, for no gain. If the two ever do land on
-    # different filesystems, mv falls back to a copy and this is merely as slow
-    # as it used to be.
-    mv -f -- "$staged" "$tmp"
-    chown "$user":"$SPANEL_SITES_GROUP" -- "$tmp"
-    chmod 0644 -- "$tmp"
-    mv -f -- "$tmp" "$target"
-    # What site-path-fix would have done, without a second sudo and a second
-    # helper start-up. Those cost about a fifth of a second each on a busy VPS,
-    # which is most of the time a small upload takes.
+    target=$(require_safe_path "$root_target" "$root_target/$rel_arg")
+    python3 - "$HOME_ROOT" "$user" "$SPANEL_SITES_GROUP" "$root_target" "$rel_arg" "$staged" "$SITE_DIR_MODE" <<'PY'
+import grp, os, pwd, secrets, stat, sys
+
+home_root, username, groupname, root_target, rel_arg, staged_path, dir_mode_oct = sys.argv[1:8]
+pw = pwd.getpwnam(username)
+spanel_pw = pwd.getpwnam("spanel")
+gid = grp.getgrnam(groupname).gr_gid
+dir_mode = int(dir_mode_oct, 8)
+dir_flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+
+home_abs = os.path.normpath(os.path.join(home_root, username))
+root_abs = os.path.normpath(root_target)
+if root_abs != home_abs and not root_abs.startswith(home_abs + "/"):
+    sys.stderr.write("site root outside user home\n")
+    sys.exit(1)
+
+root_parts = [p for p in os.path.relpath(root_abs, home_abs).split("/") if p not in ("", ".")]
+rel_parts = [p for p in rel_arg.split("/") if p not in ("", ".")]
+if not rel_parts or any(p == ".." for p in rel_parts):
+    sys.stderr.write("unsafe relative path\n")
+    sys.exit(1)
+
+src_fd = os.open(staged_path, os.O_RDONLY | os.O_NOFOLLOW)
+try:
+    st_src = os.fstat(src_fd)
+    if not stat.S_ISREG(st_src.st_mode) or st_src.st_uid != spanel_pw.pw_uid:
+        sys.stderr.write("invalid staged upload file or owner\n")
+        sys.exit(1)
+    dfd = os.open(home_root, dir_flags)
+    try:
+        nfd = os.open(username, dir_flags, dir_fd=dfd)
+        os.close(dfd)
+        dfd = nfd
+        for seg in root_parts:
+            nfd = os.open(seg, dir_flags, dir_fd=dfd)
+            os.close(dfd)
+            dfd = nfd
+        for seg in rel_parts[:-1]:
+            created = False
+            try:
+                st_pre = os.lstat(seg, dir_fd=dfd)
+                if stat.S_ISLNK(st_pre.st_mode) or not stat.S_ISDIR(st_pre.st_mode):
+                    sys.stderr.write(f"refusing symlink or non-directory parent: {seg}\n")
+                    sys.exit(1)
+            except FileNotFoundError:
+                os.mkdir(seg, dir_mode, dir_fd=dfd)
+                created = True
+            nfd = os.open(seg, dir_flags, dir_fd=dfd)
+            st = os.fstat(nfd)
+            if st.st_uid not in (0, pw.pw_uid):
+                os.close(nfd)
+                sys.stderr.write(f"foreign directory owner: {seg}\n")
+                sys.exit(1)
+            if created or st.st_uid != pw.pw_uid or st.st_gid != gid:
+                os.fchown(nfd, pw.pw_uid, gid)
+                os.fchmod(nfd, dir_mode)
+            os.close(dfd)
+            dfd = nfd
+
+        leaf = rel_parts[-1]
+        try:
+            st_leaf = os.lstat(leaf, dir_fd=dfd)
+            if stat.S_ISLNK(st_leaf.st_mode):
+                sys.stderr.write(f"refusing to write through a symlink: {leaf}\n")
+                sys.exit(1)
+            if stat.S_ISDIR(st_leaf.st_mode):
+                sys.stderr.write(f"cannot overwrite directory: {leaf}\n")
+                sys.exit(1)
+        except FileNotFoundError:
+            pass
+
+        tmp_name = f".{leaf}.spanel-install-{secrets.token_hex(8)}"
+        dst_fd = os.open(tmp_name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=dfd)
+        try:
+            while True:
+                buf = os.read(src_fd, 1024 * 1024)
+                if not buf:
+                    break
+                os.write(dst_fd, buf)
+            os.fchown(dst_fd, pw.pw_uid, gid)
+            os.fchmod(dst_fd, 0o644)
+        except Exception:
+            os.close(dst_fd)
+            try:
+                os.unlink(tmp_name, dir_fd=dfd)
+            except OSError:
+                pass
+            raise
+        else:
+            os.close(dst_fd)
+        os.replace(tmp_name, leaf, src_dir_fd=dfd, dst_dir_fd=dfd)
+    finally:
+        os.close(dfd)
+finally:
+    os.close(src_fd)
+try:
+    os.unlink(staged_path)
+except OSError:
+    pass
+PY
     fix_site_tree "$target" "$user"
-    # And what fastcgi-cache-clear would have done, for the same reason.
-    #
-    # Worth knowing: this empties the cache for every site on the machine, not
-    # just the one that received the file. That is how it has always behaved;
-    # folding it in here does not make it worse, but it is not free either.
     install -d -o www-data -g www-data -m 0755 /var/cache/nginx/spanel-fastcgi
     find /var/cache/nginx/spanel-fastcgi -mindepth 1 -delete
     ;;
@@ -5977,7 +6285,32 @@ def validate_zip():
                 raise ValueError("archive is too large")
 
 
+def _copy_bounded(src, target, written_box):
+    if os.path.islink(target):
+        raise ValueError("refusing to overwrite a symlink")
+    fd = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o644)
+    try:
+        while True:
+            chunk = src.read(256 * 1024)
+            if not chunk:
+                break
+            written_box[0] += len(chunk)
+            if max_bytes and written_box[0] > max_bytes:
+                raise ValueError("archive exceeds maximum decompressed size")
+            os.write(fd, chunk)
+    except Exception:
+        os.close(fd)
+        try:
+            os.unlink(target)
+        except OSError:
+            pass
+        raise
+    else:
+        os.close(fd)
+
+
 def extract_zip():
+    written_box = [0]
     with zipfile.ZipFile(archive_path) as archive:
         infos = archive.infolist()
         implied_dirs = zip_implied_dirs(infos)
@@ -5992,8 +6325,8 @@ def extract_zip():
                 continue
             os.makedirs(os.path.dirname(target), exist_ok=True)
             try:
-                with archive.open(info) as src, open(target, "wb") as dst:
-                    shutil.copyfileobj(src, dst, length=1024 * 1024)
+                with archive.open(info) as src:
+                    _copy_bounded(src, target, written_box)
             except RuntimeError as exc:
                 raise ValueError("archive entry cannot be extracted") from exc
 
@@ -6023,6 +6356,7 @@ def validate_tar():
 
 
 def extract_tar():
+    written_box = [0]
     with tarfile.open(archive_path, "r:gz") as archive:
         for member in archive:
             target, resolved = safe_target(member.name)
@@ -6035,8 +6369,8 @@ def extract_tar():
             if source is None:
                 raise ValueError("archive entry cannot be extracted")
             os.makedirs(os.path.dirname(target), exist_ok=True)
-            with source, open(target, "wb") as dst:
-                shutil.copyfileobj(source, dst, length=1024 * 1024)
+            with source:
+                _copy_bounded(source, target, written_box)
 
 
 if archive_kind == "zip":
@@ -6046,11 +6380,63 @@ else:
     validate_tar()
     extract_tar()
 PY
-    # The archive may contain an entry with its own filename. Restore the
-    # original source archive after extraction so it cannot overwrite itself.
-    install -o "$user" -g "$SPANEL_SITES_GROUP" -m 0644 -- "$tmp_archive" "$archive_target"
-    # The destination is usually a folder that already holds the site; the
-    # extracted entries are new (644/755), the rest keeps its modes.
+    # Restore original source archive safely with O_NOFOLLOW + dir_fd so a
+    # tenant-planted symlink race cannot redirect root file creation.
+    python3 - "$HOME_ROOT" "$user" "$SPANEL_SITES_GROUP" "$root_target" "$archive_rel" "$tmp_archive" <<'PY'
+import grp, os, pwd, secrets, stat, sys
+
+home_root, username, groupname, root_target, archive_rel, tmp_archive = sys.argv[1:7]
+pw = pwd.getpwnam(username)
+gid = grp.getgrnam(groupname).gr_gid
+dir_flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+home_abs = os.path.normpath(os.path.join(home_root, username))
+root_abs = os.path.normpath(root_target)
+root_parts = [p for p in os.path.relpath(root_abs, home_abs).split("/") if p not in ("", ".")]
+rel_parts = [p for p in archive_rel.split("/") if p not in ("", ".")]
+if not rel_parts or any(p == ".." for p in rel_parts):
+    sys.exit(1)
+
+src_fd = os.open(tmp_archive, os.O_RDONLY | os.O_NOFOLLOW)
+try:
+    dfd = os.open(home_root, dir_flags)
+    try:
+        for seg in [username] + root_parts + rel_parts[:-1]:
+            nfd = os.open(seg, dir_flags, dir_fd=dfd)
+            os.close(dfd)
+            dfd = nfd
+        leaf = rel_parts[-1]
+        try:
+            st_leaf = os.lstat(leaf, dir_fd=dfd)
+            if stat.S_ISLNK(st_leaf.st_mode) or stat.S_ISDIR(st_leaf.st_mode):
+                sys.stderr.write("refusing symlink or directory at archive restore target\n")
+                sys.exit(1)
+        except FileNotFoundError:
+            pass
+        tmp_name = f".{leaf}.spanel-restore-{secrets.token_hex(8)}"
+        dst_fd = os.open(tmp_name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=dfd)
+        try:
+            while True:
+                buf = os.read(src_fd, 1024 * 1024)
+                if not buf:
+                    break
+                os.write(dst_fd, buf)
+            os.fchown(dst_fd, pw.pw_uid, gid)
+            os.fchmod(dst_fd, 0o644)
+        except Exception:
+            os.close(dst_fd)
+            try:
+                os.unlink(tmp_name, dir_fd=dfd)
+            except OSError:
+                pass
+            raise
+        else:
+            os.close(dst_fd)
+        os.replace(tmp_name, leaf, src_dir_fd=dfd, dst_dir_fd=dfd)
+    finally:
+        os.close(dfd)
+finally:
+    os.close(src_fd)
+PY
     own_site_tree "$destination_target" "$user"
     rm -f -- "$tmp_archive"
     trap - EXIT
@@ -6485,8 +6871,10 @@ EOF
     # of open_basedir warnings to stderr, which the panel shows the customer.
     # terminal-exec has always done this (cd "$target"); wp-site never did,
     # and it did not matter until the confinement above made the cwd visible.
-    cd "$HOME_ROOT/$user" 2>/dev/null || deny "no home for $user"
-    exec runuser -u "$user" -- env HOME="$HOME_ROOT/$user" \
+    # Run WP-CLI inside the tenant mount-namespace jail + user-<uid>.slice cgroup
+    # so tenant wp-config.php / plugins cannot traverse other tenants under /home.
+    run_in_tenant_home_jail "$user" "$HOME_ROOT/$user" 300 \
+      env HOME="$HOME_ROOT/$user" \
       WP_CLI_PHP_ARGS="-d pcre.jit=0 -d display_errors=0 -d log_errors=0 -d open_basedir=$wp_site_basedir" \
       "$wp_php" -d pcre.jit=0 -d display_errors=0 -d log_errors=0 -d open_basedir="$wp_site_basedir" /usr/local/bin/wp "$@"
     ;;
@@ -6867,6 +7255,16 @@ EOF
     ;;
 
   # ---- managed application runtimes (node / python / docker) -----------
+  site-app-verify-binds)
+    [[ $# -eq 2 ]] || deny "usage: site-app-verify-binds <owner-user> <app-name>"
+    user="$1"; app_name="$2"
+    require_linux_user "$user"
+    require_app_name "$app_name"
+    compose_file="$(app_compose_file "$user" "$app_name")"
+    [[ -f "$compose_file" ]] || deny "compose file not found for $app_name"
+    verify_compose_bind_mounts "$compose_file" "$user" "$app_name"
+    ;;
+
   site-app-write)
     [[ $# -ge 3 ]] || deny "usage: site-app-write <owner-user> <name> <node|python|docker|compose> [--flags]"
     user="$1"; app_name="$2"; app_runtime="$3"; shift 3
