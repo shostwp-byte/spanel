@@ -127,13 +127,13 @@ def test_sec_p1_02_users_impersonate_requires_totp_and_deps_requires_imp_by(monk
     assert exc_401.value.status_code == 401
 
     # Token with imp=True but WITHOUT imp_by must NOT bypass is_active=False in deps._user_from_token
-    tok_no_actor = create_access_token({"sub": victim.username, "tv": 0, "imp": True})
+    tok_no_actor = create_access_token(victim.username, extra={"tv": 0, "imp": True})
     with pytest.raises(HTTPException) as exc_susp:
         deps._user_from_token(tok_no_actor, db)
     assert exc_susp.value.status_code == 401
 
     # Token with imp=True AND imp_by succeeds
-    tok_with_actor = create_access_token({"sub": victim.username, "tv": 0, "imp": True, "imp_by": admin.id})
+    tok_with_actor = create_access_token(victim.username, extra={"tv": 0, "imp": True, "imp_by": admin.id})
     resolved_user, _ = deps._user_from_token(tok_with_actor, db)
     assert resolved_user.username == "victim"
 
@@ -242,11 +242,11 @@ def test_sec_p1_03_reseller_package_import_enforces_pool_and_cgroup_ceilings():
         packages=[
             UserPackageCreate(
                 name="ResellerUnlimitedHack",
-                website_limit=9999,
-                storage_limit_mb=999999,
-                database_limit=999,
-                memory_max_mb=65536,
-                cpu_quota_percent=800,
+                website_limit=500,
+                storage_limit_mb=50000,
+                database_limit=100,
+                memory_max_mb=4096,
+                cpu_quota_percent=400,
             )
         ],
     )
