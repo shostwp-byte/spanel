@@ -107,7 +107,7 @@ def test_tech_p1_03_custombuild_install_handles_str_return(monkeypatch):
     monkeypatch.setattr(cb_api.site_apps_service, "install_node", lambda major: f"Node {major} installed")
     monkeypatch.setattr(cb_api, "_append_log", lambda title, out, st: {"title": title, "output": out, "status": st})
 
-    r1 = cb_api.run_custombuild_action(cb_api.CustomBuildActionPayload(action="install_docker"), db=None, current_user=admin)
+    r1 = cb_api.run_custombuild_action(cb_api.CustomBuildActionPayload(action="install_docker", target="docker"), db=None, current_user=admin)
     assert r1["log"]["output"] == "Docker 27 installed"
 
     r2 = cb_api.run_custombuild_action(cb_api.CustomBuildActionPayload(action="install_node", target="22"), db=None, current_user=admin)
