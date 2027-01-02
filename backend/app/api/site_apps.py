@@ -331,16 +331,9 @@ def create_site_app(payload: SiteAppCreate, db: Session = Depends(get_db), curre
     db.refresh(app)
 
     if bind_website is not None:
-        from app.api.websites import _rewrite_website_vhost
-
-        prev_type, prev_app_id = bind_website.app_type, bind_website.app_id
-        bind_website.app_type = "application"
-        bind_website.app_id = app.id
         try:
-            _rewrite_website_vhost(bind_website, app_type="application", app_port=app.port)
-        except (RuntimeError, ValueError) as exc:
-            bind_website.app_type = prev_type
-            bind_website.app_id = prev_app_id
+            _bind_website_to_site_app(db, bind_website, app)
+        except (RuntimeError, ValueError, OSError) as exc:
             db.delete(app)
             db.commit()
             raise HTTPException(
@@ -706,6 +699,55 @@ def site_app_services(app_id: int, db: Session = Depends(get_db), current_user: 
     return {"kind": app.kind, "services": []}
 
 
+_RESTORABLE_APP_TYPES = {"wordpress", "php", "static"}
+
+
+def _bind_website_to_site_app(db: Session, website, app: SiteApp) -> None:
+    """Bind *website* to *app* using the unified website mode transition helper,
+    recording the website's prior non-application mode so unbinding can restore it.
+    """
+    from app.api.websites import switch_website_app_type
+
+    saved_prev_type = website.prev_app_type
+    saved_prev_rewrite = website.prev_nginx_rewrite_mode
+    cur_type = (website.app_type or "").strip().lower()
+    if cur_type in _RESTORABLE_APP_TYPES:
+        website.prev_app_type = cur_type
+        website.prev_nginx_rewrite_mode = website.nginx_rewrite_mode or (
+            "front_controller" if cur_type == "wordpress" else "none"
+        )
+    try:
+        switch_website_app_type(db, website, "application", next_app=app, rewrite_mode="none")
+    except Exception:
+        website.prev_app_type = saved_prev_type
+        website.prev_nginx_rewrite_mode = saved_prev_rewrite
+        raise
+
+
+def _infer_restored_website_mode(website) -> tuple[str, str]:
+    """Return (app_type, nginx_rewrite_mode) to restore when detaching a website from an app."""
+    saved_type = (getattr(website, "prev_app_type", None) or "").strip().lower()
+    saved_rewrite = (getattr(website, "prev_nginx_rewrite_mode", None) or "").strip().lower()
+    if saved_type in _RESTORABLE_APP_TYPES:
+        default_rw = "front_controller" if saved_type == "wordpress" else "none"
+        eff_rw = saved_rewrite if saved_rewrite in {"none", "front_controller", "laravel", "custom"} else default_rw
+        return saved_type, eff_rw
+
+    # Legacy fallback for sites bound before prev_app_type was persisted: inspect docroot
+    root_path = (getattr(website, "root_path", None) or "").strip()
+    doc_rel = (getattr(website, "document_root", None) or "public_html").strip().strip("/")
+    if root_path:
+        docroot = Path(root_path) / doc_rel if doc_rel else Path(root_path)
+        try:
+            if (docroot / "wp-config.php").is_file():
+                return "wordpress", "front_controller"
+            if (docroot / "index.php").is_file():
+                return "php", "none"
+        except OSError:
+            pass
+    return "static", "none"
+
+
 @router.post("/{app_id}/bind-domain")
 def bind_domain_to_site_app(
     app_id: int,
@@ -714,7 +756,6 @@ def bind_domain_to_site_app(
     current_user: User = Depends(get_current_user),
 ):
     """Point an owned website directly at this application and rewrite its Nginx reverse proxy."""
-    from app.api.websites import _rewrite_website_vhost
     from app.models.entities import Website
 
     ensure_role(current_user.role, Role.end_user)
@@ -727,14 +768,9 @@ def bind_domain_to_site_app(
     if website.owner_id != current_user.id:
         ensure_role(current_user.role, Role.admin)
 
-    prev_type, prev_app_id = website.app_type, website.app_id
-    website.app_type = "application"
-    website.app_id = app.id
     try:
-        _rewrite_website_vhost(website, app_type="application", app_port=app.port)
-    except (RuntimeError, ValueError) as exc:
-        website.app_type = prev_type
-        website.app_id = prev_app_id
+        _bind_website_to_site_app(db, website, app)
+    except (RuntimeError, ValueError, OSError) as exc:
         db.rollback()
         raise HTTPException(status_code=400, detail=f"Cannot configure Nginx proxy for {website.domain}: {exc}") from exc
 
@@ -744,7 +780,7 @@ def bind_domain_to_site_app(
     if app.kind == "compose" and ("spanel_URL" in (app.compose_source or "") or "spanel_DOMAIN" in (app.compose_source or "")):
         _reapply_runtime(db, app)
     log_action(db, current_user.id, "bind_site_app_domain", app.name, website.domain)
-    return {"bound": website.domain, "app": _app_out(app)}
+    return {"bound": website.domain, "previous_app_type": website.prev_app_type, "app": _app_out(app)}
 
 
 @router.delete("/{app_id}/bind-domain/{website_id}")
@@ -754,8 +790,8 @@ def unbind_domain_from_site_app(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    """Detach a website from this application and switch it back to static mode."""
-    from app.api.websites import _rewrite_website_vhost
+    """Detach a website from this application and restore its previous mode (wordpress/php/static)."""
+    from app.api.websites import switch_website_app_type
     from app.models.entities import Website
 
     ensure_role(current_user.role, Role.end_user)
@@ -766,21 +802,29 @@ def unbind_domain_from_site_app(
     if website.owner_id != current_user.id:
         ensure_role(current_user.role, Role.admin)
 
-    prev_type, prev_app_id = website.app_type, website.app_id
-    website.app_type = "static"
-    website.app_id = None
+    restored_type, restored_rewrite = _infer_restored_website_mode(website)
+    saved_prev_type = website.prev_app_type
+    saved_prev_rewrite = website.prev_nginx_rewrite_mode
     try:
-        _rewrite_website_vhost(website, app_type="static", app_port=None)
-    except (RuntimeError, ValueError) as exc:
-        website.app_type = prev_type
-        website.app_id = prev_app_id
+        switch_website_app_type(
+            db,
+            website,
+            restored_type,
+            next_app=None,
+            rewrite_mode=restored_rewrite,
+        )
+        website.prev_app_type = None
+        website.prev_nginx_rewrite_mode = None
+    except (RuntimeError, ValueError, OSError) as exc:
+        website.prev_app_type = saved_prev_type
+        website.prev_nginx_rewrite_mode = saved_prev_rewrite
         db.rollback()
         raise HTTPException(status_code=400, detail=f"Cannot rewrite Nginx config for {website.domain}: {exc}") from exc
 
     db.commit()
     db.refresh(app)
-    log_action(db, current_user.id, "unbind_site_app_domain", app.name, website.domain)
-    return {"unbound": website.domain, "app": _app_out(app)}
+    log_action(db, current_user.id, "unbind_site_app_domain", app.name, f"{website.domain} -> {restored_type}")
+    return {"unbound": website.domain, "restored_app_type": restored_type, "app": _app_out(app)}
 
 
 @router.post("/{app_id}/upload-zip")

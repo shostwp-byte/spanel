@@ -46,17 +46,29 @@ _TOOLKIT_STATE_LOCK = threading.RLock()
 
 WP_REDIS_BLOCK_BEGIN = "/* BEGIN SPANEL REDIS OBJECT CACHE */"
 WP_REDIS_BLOCK_END = "/* END SPANEL REDIS OBJECT CACHE */"
+_PHP_STRING_LITERAL_RE = r"(?:'((?:\\.|[^'\\])*)'|\"((?:\\.|[^\"\\])*)\")"
+_PHP_DEFINE_VALUE_RE = r"(?:'(?:\\.|[^'\\])*'|\"(?:\\.|[^\"\\])*\"|[^);'\"])+"
 _WP_REDIS_BLOCK_RE = re.compile(
     re.escape(WP_REDIS_BLOCK_BEGIN) + r".*?" + re.escape(WP_REDIS_BLOCK_END) + r"[ \t]*\r?\n?",
     re.DOTALL,
 )
 _WP_REDIS_DEFINE_RE = re.compile(
-    r"^[ \t]*define\s*\(\s*['\"](?:WP_REDIS_[A-Z0-9_]+|WP_CACHE_KEY_SALT|WP_CACHE)['\"]\s*,.*?\)\s*;\s*\r?\n?",
-    re.MULTILINE | re.DOTALL,
+    r"^[ \t]*define\s*\(\s*['\"](?:WP_REDIS_[A-Z0-9_]+|WP_CACHE_KEY_SALT)['\"]\s*,\s*"
+    + _PHP_DEFINE_VALUE_RE
+    + r"\s*\)\s*;\s*\r?\n?",
+    re.MULTILINE,
+)
+_WP_CACHE_DEFINE_RE = re.compile(
+    r"^[ \t]*define\s*\(\s*['\"]WP_CACHE['\"]\s*,\s*"
+    + _PHP_DEFINE_VALUE_RE
+    + r"\s*\)\s*;\s*\r?\n?",
+    re.MULTILINE,
 )
 _WP_CACHE_KEY_SALT_DEFINE_RE = re.compile(
-    r"^[ \t]*define\s*\(\s*['\"]WP_CACHE_KEY_SALT['\"]\s*,.*?\)\s*;",
-    re.MULTILINE | re.DOTALL,
+    r"^[ \t]*define\s*\(\s*['\"]WP_CACHE_KEY_SALT['\"]\s*,\s*"
+    + _PHP_DEFINE_VALUE_RE
+    + r"\s*\)\s*;",
+    re.MULTILINE,
 )
 
 
@@ -94,10 +106,16 @@ def strip_wp_redis_block(wp_config_text: str) -> str:
     return _WP_REDIS_BLOCK_RE.sub("", wp_config_text or "")
 
 
-def strip_all_wp_redis_config(wp_config_text: str) -> str:
-    """Remove SPanel Redis block and any standalone WP_REDIS_* / WP_CACHE_KEY_SALT / WP_CACHE defines."""
+def strip_all_wp_redis_config(wp_config_text: str, *, strip_wp_cache: bool = True) -> str:
+    """Remove SPanel Redis block and standalone WP_REDIS_* / WP_CACHE_KEY_SALT defines.
+
+    When *strip_wp_cache* is True (default for clone/staging), also removes
+    standalone WP_CACHE defines so cloned installs do not start with stale cache flags.
+    """
     cleaned = strip_wp_redis_block(wp_config_text or "")
     cleaned = _WP_REDIS_DEFINE_RE.sub("", cleaned)
+    if strip_wp_cache:
+        cleaned = _WP_CACHE_DEFINE_RE.sub("", cleaned)
     return cleaned
 
 
@@ -521,7 +539,11 @@ def resolve_owned_wp_database(
 
 
 def _extract_wp_config_db_creds(wp_config_text: str) -> Dict[str, str]:
-    """Extract DB_NAME, DB_USER, DB_PASSWORD, and $table_prefix from wp-config.php."""
+    """Extract DB_NAME, DB_USER, DB_PASSWORD, and $table_prefix from wp-config.php.
+
+    Uses PHP string-literal matching so passwords containing single or double
+    quotes (e.g. 'Live"Prod!2026' or 'Live\\'Prod!2026') are parsed cleanly.
+    """
     text_val = wp_config_text or ""
     out: Dict[str, str] = {"db_name": "", "db_user": "", "db_password": "", "table_prefix": ""}
     for key, const_name in (
@@ -530,11 +552,14 @@ def _extract_wp_config_db_creds(wp_config_text: str) -> Dict[str, str]:
         ("db_password", "DB_PASSWORD"),
     ):
         m = re.search(
-            rf"define\s*\(\s*['\"]{const_name}['\"]\s*,\s*['\"]([^'\"]*)['\"]\s*\)",
+            rf"define\s*\(\s*['\"]{const_name}['\"]\s*,\s*{_PHP_STRING_LITERAL_RE}\s*\)",
             text_val,
         )
         if m:
-            out[key] = m.group(1)
+            if m.group(1) is not None:
+                out[key] = m.group(1).replace("\\'", "'").replace("\\\\", "\\")
+            elif m.group(2) is not None:
+                out[key] = m.group(2).replace('\\"', '"').replace("\\\\", "\\")
     pm = re.search(r"\$table_prefix\s*=\s*['\"]([A-Za-z0-9_]{2,24})['\"]\s*;", text_val)
     if pm:
         out["table_prefix"] = pm.group(1)
@@ -1958,22 +1983,50 @@ def execute_live_clone_or_sync(
         _cleanup_on_failure()
         raise
 
-    target_cfg = strip_all_wp_redis_config(
-        src_cfg_text
-        or wordpress._render_wp_config(
-            clone_db_name, clone_db_user, clone_db_pass, table_prefix=src_prefix
+    if act == "sync" and existing_target_cfg.strip():
+        # R28 A2 + P3-2: Push-to-Live starts from the destination (live) wp-config.php
+        # so manual WP_REDIS_* constants, WP_CACHE (used by page-cache drop-ins such
+        # as advanced-cache.php), custom production constants, and quoted DB_PASSWORD
+        # lines are never stripped or overwritten.
+        target_cfg = existing_target_cfg
+        if sync_database and src_prefix:
+            target_cfg = _set_wp_table_prefix(target_cfg, src_prefix)
+        live_db_name = existing_target_db_creds.get("db_name") or ""
+        live_db_user = existing_target_db_creds.get("db_user") or ""
+        if clone_db_name and clone_db_name != live_db_name:
+            target_cfg = set_wp_config_constant_fn(target_cfg, "DB_NAME", f"'{clone_db_name}'")
+        if clone_db_user and clone_db_user != live_db_user:
+            target_cfg = set_wp_config_constant_fn(target_cfg, "DB_USER", f"'{clone_db_user}'")
+        if (
+            not preserve_existing_target_db
+            and clone_db_pass
+            and (
+                clone_db_name != live_db_name
+                or clone_db_user != live_db_user
+                or not existing_target_db_creds.get("db_password")
+            )
+        ):
+            escaped_pw = clone_db_pass.replace("\\", "\\\\").replace("'", "\\'")
+            target_cfg = set_wp_config_constant_fn(target_cfg, "DB_PASSWORD", f"'{escaped_pw}'")
+    else:
+        target_cfg = strip_all_wp_redis_config(
+            src_cfg_text
+            or wordpress._render_wp_config(
+                clone_db_name, clone_db_user, clone_db_pass, table_prefix=src_prefix
+            )
         )
-    )
-    if act == "sync":
-        if existing_target_redis_block:
-            target_cfg = apply_wp_redis_block(target_cfg, existing_target_redis_block)
-        elif existing_target_cache_salt_line:
-            target_cfg = apply_wp_redis_block(target_cfg, existing_target_cache_salt_line)
-        if not sync_database and existing_target_db_creds.get("table_prefix"):
-            target_cfg = _set_wp_table_prefix(target_cfg, existing_target_db_creds["table_prefix"])
-    target_cfg = set_wp_config_constant_fn(target_cfg, "DB_NAME", f"'{clone_db_name}'")
-    target_cfg = set_wp_config_constant_fn(target_cfg, "DB_USER", f"'{clone_db_user}'")
-    target_cfg = set_wp_config_constant_fn(target_cfg, "DB_PASSWORD", f"'{clone_db_pass}'")
+        if act == "sync":
+            if existing_target_redis_block:
+                target_cfg = apply_wp_redis_block(target_cfg, existing_target_redis_block)
+            elif existing_target_cache_salt_line:
+                target_cfg = apply_wp_redis_block(target_cfg, existing_target_cache_salt_line)
+            if not sync_database and existing_target_db_creds.get("table_prefix"):
+                target_cfg = _set_wp_table_prefix(target_cfg, existing_target_db_creds["table_prefix"])
+        target_cfg = set_wp_config_constant_fn(target_cfg, "DB_NAME", f"'{clone_db_name}'")
+        target_cfg = set_wp_config_constant_fn(target_cfg, "DB_USER", f"'{clone_db_user}'")
+        escaped_pw = (clone_db_pass or "").replace("\\", "\\\\").replace("'", "\\'")
+        if clone_db_pass or not preserve_existing_target_db:
+            target_cfg = set_wp_config_constant_fn(target_cfg, "DB_PASSWORD", f"'{escaped_pw}'")
     write_wp_file_text(target_linux_user, target_site_root, target_wp_dir, "wp-config.php", target_cfg, "0640")
 
     # Isolate Redis object-cache drop-in:

@@ -353,3 +353,301 @@ def test_wp_optimize_db_skips_native_when_db_name_mismatches_and_runs_hooks_on_m
     finally:
         db.close()
         test_engine.dispose()
+
+
+# ---------------------------------------------------------------------------
+# R28 A2 + P3-2 + P3-3: Push-to-Live preserves manual Redis / WP_CACHE / quoted DB_PASSWORD
+# ---------------------------------------------------------------------------
+
+
+def test_r28_a2_push_to_live_preserves_manual_redis_wp_cache_and_quoted_db_password(tmp_path, monkeypatch):
+    from app.services import wordpress_live
+
+    # P3-3: define() values containing ');' inside quotes must be stripped cleanly with no trailing syntax fragment
+    tricky_cfg = (
+        "<?php\n"
+        "define('WP_REDIS_PASSWORD', 'ab);cd');\n"
+        "define('WP_CACHE_KEY_SALT', \"xy);zw\");\n"
+        "define('WP_DEBUG', false);\n"
+    )
+    cleaned = wordpress_live.strip_all_wp_redis_config(tricky_cfg)
+    assert "cd');" not in cleaned
+    assert "zw\");" not in cleaned
+    assert "WP_REDIS_PASSWORD" not in cleaned
+    assert "WP_CACHE_KEY_SALT" not in cleaned
+    assert "define('WP_DEBUG', false);" in cleaned
+
+    # P3-2: _extract_wp_config_db_creds parses single-quoted passwords containing double quotes & escaped quotes
+    parsed_q = wordpress_live._extract_wp_config_db_creds(
+        "<?php\ndefine('DB_NAME', 'live_db');\ndefine('DB_USER', 'live_u');\ndefine('DB_PASSWORD', 'Live\"Prod!2026');\n$table_prefix = 'wp_';\n"
+    )
+    assert parsed_q["db_password"] == 'Live"Prod!2026'
+    parsed_sq = wordpress_live._extract_wp_config_db_creds(
+        "<?php\ndefine('DB_PASSWORD', 'Live\\'Prod!2026');\n"
+    )
+    assert parsed_sq["db_password"] == "Live'Prod!2026"
+
+    # Full Push-to-Live scenarios (A2-1 manual Redis, A2-2 WP_CACHE + advanced-cache.php, P3-2 quoted DB_PASSWORD)
+    test_engine = create_engine("sqlite:///:memory:", connect_args={"check_same_thread": False})
+    Base.metadata.create_all(bind=test_engine)
+    db = sessionmaker(bind=test_engine)()
+    try:
+        owner = User(username="alice", email="alice@example.com", hashed_password="x", role="end_user")
+        db.add(owner)
+        db.commit()
+        db.refresh(owner)
+
+        stg_root = tmp_path / "staging"
+        stg_wp = stg_root / "public_html"
+        live_root = tmp_path / "live"
+        live_wp = live_root / "public_html"
+        (stg_wp / "wp-content").mkdir(parents=True)
+        (live_wp / "wp-content").mkdir(parents=True)
+
+        stg_site = Website(
+            domain="stg.alice.test",
+            owner_id=owner.id,
+            root_path=str(stg_root),
+            document_root="public_html",
+            linux_user="alice",
+            php_version="8.3",
+            app_type="wordpress",
+        )
+        live_site = Website(
+            domain="live.alice.test",
+            owner_id=owner.id,
+            root_path=str(live_root),
+            document_root="public_html",
+            linux_user="alice",
+            php_version="8.3",
+            app_type="wordpress",
+        )
+        db.add_all([stg_site, live_site])
+        db.commit()
+        db.refresh(stg_site)
+        db.refresh(live_site)
+
+        stg_cfg = (
+            "<?php\n"
+            "define('DB_NAME', 'stg_db');\n"
+            "define('DB_USER', 'stg_u');\n"
+            "define('DB_PASSWORD', 'stgpass');\n"
+            "$table_prefix = 'wp_';\n"
+            "/* That's all, stop editing! */\n"
+        )
+        (stg_wp / "wp-config.php").write_text(stg_cfg, encoding="utf-8")
+
+        def _read_wp(wp_dir, rel, **_kw):
+            p = Path(wp_dir) / rel
+            return p.read_text(encoding="utf-8") if p.is_file() else ""
+
+        def _write_wp(_u, _sr, wp_dir, rel, text, _mode="0640"):
+            p = Path(wp_dir) / rel
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_text(text, encoding="utf-8")
+
+        def _exists_wp(wp_dir, rel, **_kw):
+            return (Path(wp_dir) / rel).exists()
+
+        def _del_wp(_u, _sr, wp_dir, rel):
+            p = Path(wp_dir) / rel
+            if p.exists():
+                p.unlink()
+
+        monkeypatch.setattr(wordpress_live, "read_wp_file_text", _read_wp)
+        monkeypatch.setattr(wordpress_live, "write_wp_file_text", _write_wp)
+        monkeypatch.setattr(wordpress_live, "wp_path_exists", _exists_wp)
+        monkeypatch.setattr(wordpress_live, "delete_wp_path", _del_wp)
+        monkeypatch.setattr(wordpress_live.site_users, "ensure_site_runtime", lambda *a, **kw: "alice")
+        monkeypatch.setattr(wordpress_live, "update_wp_db_option_direct", lambda *a, **kw: None)
+        monkeypatch.setattr(
+            wordpress_live,
+            "run_wp_cli",
+            lambda *a, **kw: CommandResult(command="wp", returncode=0, stdout="", stderr=""),
+        )
+
+        # Scenario 1 (A2-1 + P3-2): Manual Redis defines (no SPanel marker block) + quoted DB_PASSWORD
+        live_manual_cfg = (
+            "<?php\n"
+            "define('DB_NAME', 'live_db');\n"
+            "define('DB_USER', 'live_u');\n"
+            "define('DB_PASSWORD', 'Live\"Prod!2026');\n"
+            "define('WP_REDIS_HOST', '10.0.0.50');\n"
+            "define('WP_REDIS_PASSWORD', 'secret-redis');\n"
+            "define('WP_REDIS_PREFIX', 'manual_live:');\n"
+            "define('WP_CACHE', true);\n"
+            "$table_prefix = 'wp_live_';\n"
+            "/* That's all, stop editing! */\n"
+        )
+        (live_wp / "wp-config.php").write_text(live_manual_cfg, encoding="utf-8")
+        (live_wp / "wp-content" / "object-cache.php").write_text("<?php // manual redis", encoding="utf-8")
+
+        state = {"instances": {str(stg_site.id): {"installed": True, "subpath": "", "site_title": "Stg"}}}
+        wordpress_live.execute_live_clone_or_sync(
+            db=db,
+            site=stg_site,
+            target_site=live_site,
+            inst=state["instances"][str(stg_site.id)],
+            state=state,
+            act="sync",
+            linux_user="alice",
+            site_root=stg_root,
+            wp_dir=stg_wp,
+            php_ver="8.3",
+            target_linux_user="alice",
+            target_site_root=live_root,
+            target_wp_dir=live_wp,
+            target_subpath="",
+            sync_files=False,
+            sync_database=False,
+            src_cfg_text=stg_cfg,
+            src_db_name="stg_db",
+            src_prefix="wp_",
+            set_wp_config_constant_fn=wordpress_manager._set_wp_config_constant,
+        )
+        after_manual = (live_wp / "wp-config.php").read_text(encoding="utf-8")
+        assert "define('WP_REDIS_HOST', '10.0.0.50');" in after_manual
+        assert "define('WP_REDIS_PASSWORD', 'secret-redis');" in after_manual
+        assert "define('WP_REDIS_PREFIX', 'manual_live:');" in after_manual
+        assert "define('WP_CACHE', true);" in after_manual
+        assert "define('DB_PASSWORD', 'Live\"Prod!2026');" in after_manual
+        assert "$table_prefix = 'wp_live_';" in after_manual
+        assert (live_wp / "wp-content" / "object-cache.php").is_file()
+
+        # Scenario 2 (A2-2): Page cache plugin (WP_CACHE=true + advanced-cache.php, no object-cache.php)
+        (live_wp / "wp-content" / "object-cache.php").unlink()
+        (live_wp / "wp-content" / "advanced-cache.php").write_text("<?php // wp rocket", encoding="utf-8")
+        live_pagecache_cfg = (
+            "<?php\n"
+            "define('DB_NAME', 'live_db');\n"
+            "define('DB_USER', 'live_u');\n"
+            "define('DB_PASSWORD', 'livepass');\n"
+            "define('WP_CACHE', true);\n"
+            "$table_prefix = 'wp_';\n"
+            "/* That's all, stop editing! */\n"
+        )
+        (live_wp / "wp-config.php").write_text(live_pagecache_cfg, encoding="utf-8")
+
+        wordpress_live.execute_live_clone_or_sync(
+            db=db,
+            site=stg_site,
+            target_site=live_site,
+            inst=state["instances"][str(stg_site.id)],
+            state=state,
+            act="sync",
+            linux_user="alice",
+            site_root=stg_root,
+            wp_dir=stg_wp,
+            php_ver="8.3",
+            target_linux_user="alice",
+            target_site_root=live_root,
+            target_wp_dir=live_wp,
+            target_subpath="",
+            sync_files=False,
+            sync_database=False,
+            src_cfg_text=stg_cfg,
+            src_db_name="stg_db",
+            src_prefix="wp_",
+            set_wp_config_constant_fn=wordpress_manager._set_wp_config_constant,
+        )
+        after_pc = (live_wp / "wp-config.php").read_text(encoding="utf-8")
+        assert "define('WP_CACHE', true);" in after_pc
+        assert (live_wp / "wp-content" / "advanced-cache.php").is_file()
+    finally:
+        db.close()
+        test_engine.dispose()
+
+
+# ---------------------------------------------------------------------------
+# R28 A3: Bind/unbind WordPress site preserves & restores previous app_type + rewrite + WAF
+# ---------------------------------------------------------------------------
+
+
+def test_r28_a3_bind_and_unbind_wordpress_restores_mode_rewrite_and_waf(monkeypatch):
+    from app.api import site_apps as site_apps_api
+    from app.api import websites as websites_api
+    from app.models.entities import SiteApp
+    from app.schemas.schemas import SiteAppBindDomainRequest
+
+    test_engine = create_engine("sqlite:///:memory:", connect_args={"check_same_thread": False})
+    Base.metadata.create_all(bind=test_engine)
+    db = sessionmaker(bind=test_engine)()
+    try:
+        alice = User(username="alice", email="alice@example.com", hashed_password="x", role="end_user")
+        db.add(alice)
+        db.commit()
+        db.refresh(alice)
+
+        wp_site = Website(
+            domain="shop.alice.test",
+            owner_id=alice.id,
+            root_path="/home/alice/shop.alice.test",
+            document_root="public_html",
+            linux_user="alice",
+            php_version="8.3",
+            app_type="wordpress",
+            nginx_rewrite_mode="front_controller",
+        )
+        app1 = SiteApp(owner_id=alice.id, name="app1", kind="docker", port=21071, status="running")
+        app2 = SiteApp(owner_id=alice.id, name="app2", kind="docker", port=21072, status="running")
+        db.add_all([wp_site, app1, app2])
+        db.commit()
+        db.refresh(wp_site)
+        db.refresh(app1)
+        db.refresh(app2)
+
+        waf_syncs = []
+        runtime_ensures = []
+        rewrites = []
+        monkeypatch.setattr(
+            websites_api.waf,
+            "sync_website_rules",
+            lambda site: (waf_syncs.append((site.domain, site.app_type)), CommandResult("waf", 0, "", ""))[1],
+        )
+        monkeypatch.setattr(
+            websites_api.site_users,
+            "ensure_site_runtime",
+            lambda domain, root, php, user: runtime_ensures.append((domain, php)),
+        )
+        monkeypatch.setattr(
+            websites_api,
+            "_rewrite_website_vhost",
+            lambda site, **kw: rewrites.append((site.domain, site.app_type, site.nginx_rewrite_mode, kw)),
+        )
+
+        # 1. Bind WordPress site to app1 -> becomes application/none and records prev_app_type=wordpress
+        bound1 = site_apps_api.bind_domain_to_site_app(
+            app1.id, SiteAppBindDomainRequest(website_id=wp_site.id), db=db, current_user=alice
+        )
+        db.refresh(wp_site)
+        assert bound1["previous_app_type"] == "wordpress"
+        assert wp_site.app_type == "application"
+        assert wp_site.nginx_rewrite_mode == "none"
+        assert wp_site.prev_app_type == "wordpress"
+        assert wp_site.prev_nginx_rewrite_mode == "front_controller"
+        assert waf_syncs[-1] == ("shop.alice.test", "application")
+
+        # 2. Re-bind to app2 -> must NOT clobber prev_app_type with 'application'
+        site_apps_api.bind_domain_to_site_app(
+            app2.id, SiteAppBindDomainRequest(website_id=wp_site.id), db=db, current_user=alice
+        )
+        db.refresh(wp_site)
+        assert wp_site.app_id == app2.id
+        assert wp_site.prev_app_type == "wordpress"
+        assert wp_site.prev_nginx_rewrite_mode == "front_controller"
+
+        # 3. Unbind -> restores wordpress + front_controller + ensures PHP runtime + syncs WAF
+        unbound = site_apps_api.unbind_domain_from_site_app(
+            app2.id, wp_site.id, db=db, current_user=alice
+        )
+        db.refresh(wp_site)
+        assert unbound["restored_app_type"] == "wordpress"
+        assert wp_site.app_type == "wordpress"
+        assert wp_site.nginx_rewrite_mode == "front_controller"
+        assert wp_site.app_id is None
+        assert wp_site.prev_app_type is None
+        assert waf_syncs[-1] == ("shop.alice.test", "wordpress")
+        assert runtime_ensures[-1] == ("shop.alice.test", "8.3")
+    finally:
+        db.close()
+        test_engine.dispose()
