@@ -430,6 +430,9 @@ def handle_message(ctx: Context, message: Any) -> Optional[dict]:
     return _error(request_id, METHOD_NOT_FOUND, f"Unknown method: {method}")
 
 
+MAX_BATCH_SIZE = 10
+
+
 def handle_payload(ctx: Context, payload: Any) -> Optional[Any]:
     """A whole request body: one message or a batch.
 
@@ -439,6 +442,8 @@ def handle_payload(ctx: Context, payload: Any) -> Optional[Any]:
     if isinstance(payload, list):
         if not payload:
             return _error(None, INVALID_REQUEST, "Empty batch")
+        if len(payload) > MAX_BATCH_SIZE:
+            return _error(None, INVALID_REQUEST, f"Batch exceeds maximum size of {MAX_BATCH_SIZE}")
         answers = [a for a in (handle_message(ctx, m) for m in payload) if a is not None]
         return answers or None
     return handle_message(ctx, payload)

@@ -451,8 +451,8 @@ def update_site_app(app_id: int, payload: SiteAppUpdate, db: Session = Depends(g
             variables = site_apps.compose_variables(app)
             variables.setdefault("spanel_URL", "https://<domain>")
             variables.setdefault("spanel_DOMAIN", "<domain>")
-            plan = compose_service.analyse(source or "", wanted or "", variables=variables,
-                                           web_port=payload.container_port)
+            plan = compose_service.analyse(source or "", wanted or "", enforce_registry=not is_admin,
+                                           variables=variables, web_port=payload.container_port)
             if not plan.ok:
                 db.rollback()
                 raise HTTPException(
@@ -911,9 +911,16 @@ async def git_webhook_auto_deploy(
     db: Session = Depends(get_db),
 ):
     """Unauthenticated HMAC-verified webhook endpoint for GitHub / GitLab push auto-deploy."""
+    from app.core.rate_limit import enforce_rate_limit
+    from starlette.concurrency import run_in_threadpool
+
+    enforce_rate_limit(request, "site_app_webhook", max_requests=20, window_seconds=60, key_suffix=str(app_id))
     app = db.query(SiteApp).filter(SiteApp.id == app_id).first()
     if not app:
         raise HTTPException(status_code=403, detail="Invalid or expired webhook token")
+    app_owner = db.query(User).filter(User.id == app.owner_id).first()
+    if app_owner is None or not app_owner.is_active:
+        raise HTTPException(status_code=403, detail="Owner account is suspended")
     if not site_apps.verify_webhook_token(app, token):
         if site_apps.is_legacy_webhook_token(app, token):
             raise HTTPException(
@@ -960,7 +967,7 @@ async def git_webhook_auto_deploy(
         }
 
     try:
-        result = site_apps.git_auto_deploy(app)
+        result = await run_in_threadpool(site_apps.git_auto_deploy, app)
     except (RuntimeError, ValueError) as exc:
         _record_status(db, app, "error", str(exc))
         raise HTTPException(status_code=400, detail=str(exc)) from exc

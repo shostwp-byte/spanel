@@ -1,9 +1,12 @@
 import hashlib
 import json
 import math
+import os
 import re
 import tempfile
+import threading
 from contextlib import contextmanager
+from contextvars import ContextVar
 from pathlib import Path
 from typing import Optional
 
@@ -1594,7 +1597,7 @@ def update_bot_block(domain: str, bots) -> str:
     existing = target.read_text(encoding="utf-8")
     new_content = _replace_bot_block(existing, bots)
     _write_backup(target, existing)
-    target.write_text(new_content, encoding="utf-8")
+    _atomic_write_text(target, new_content)
     _test_and_reload(target, existing)
     return str(target)
 
@@ -1671,6 +1674,29 @@ def _replace_fastcgi_cache_blocks(content: str, enabled: bool = True) -> str:
     )
 
 
+_NGINX_WRITE_LOCK = threading.RLock()
+_DEFERRED_WRITES_VAR: ContextVar[Optional[list]] = ContextVar("_nginx_deferred_writes", default=None)
+
+
+def _atomic_write_text(target: Path, content: str) -> None:
+    """Write an Nginx config file atomically via a same-directory temp file + os.replace."""
+    target.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(prefix=f".{target.name}.", suffix=".tmp", dir=str(target.parent))
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(content)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.chmod(tmp_name, 0o644)
+        os.replace(tmp_name, target)
+    except Exception:
+        try:
+            os.unlink(tmp_name)
+        except OSError:
+            pass
+        raise
+
+
 def _undo_write(
     target: Path,
     old_content: Optional[str],
@@ -1678,53 +1704,43 @@ def _undo_write(
     custom_snapshot: Optional[tuple[bool, str]],
 ) -> None:
     if old_content is not None:
-        target.write_text(old_content, encoding="utf-8")
+        _atomic_write_text(target, old_content)
     else:
         target.unlink(missing_ok=True)
     if custom_domain is not None and custom_snapshot is not None:
         _restore_custom_include(custom_domain, custom_snapshot)
 
 
-# Set by deferred_reload(). None means every write tests and reloads on its own.
-_DEFERRED_WRITES: Optional[list] = None
-
-
 @contextmanager
 def deferred_reload():
     """Write many vhosts, then test and reload once at the end.
 
-    One test and reload per vhost is right for a single edit from the panel.
-    For a bulk pass it is not: nginx re-parses the entire configuration each
-    time, ModSecurity rules included, so the updater rewriting every site on a
-    box with CRS enabled and 22 sites meant 22 full parses of 18,503 rules.
-    That is what ran a swapless 8 GB server out of memory partway through an
-    update and took nginx down with it.
-
-    Safety is unchanged in shape: nothing is left half-applied. If the single
-    test at the end fails - or the body raises - every file written inside the
-    block is put back as it was before nginx is asked to reload.
+    Uses a per-context ContextVar and a process-wide RLock so concurrent
+    requests never clobber each other's deferred writes or race nginx -t.
     """
-    global _DEFERRED_WRITES
-    if _DEFERRED_WRITES is not None:
+    if _DEFERRED_WRITES_VAR.get() is not None:
         yield  # already inside one; the outermost block owns the reload
         return
-    _DEFERRED_WRITES = []
-    try:
-        yield
-    except BaseException:
-        pending, _DEFERRED_WRITES = _DEFERRED_WRITES, None
-        for write in reversed(pending):
-            _undo_write(*write)
-        raise
-    pending, _DEFERRED_WRITES = _DEFERRED_WRITES, None
-    if not pending:
-        return
-    test = shell.privileged("nginx-test", check=False, fallback=["nginx", "-t"])
-    if test.returncode != 0:
-        for write in reversed(pending):
-            _undo_write(*write)
-        raise RuntimeError((test.stderr or test.stdout or "nginx -t failed").strip())
-    shell.privileged("nginx-reload", fallback=["bash", "-lc", "nginx -t && systemctl reload nginx"])
+    with _NGINX_WRITE_LOCK:
+        token = _DEFERRED_WRITES_VAR.set([])
+        try:
+            yield
+        except BaseException:
+            pending = _DEFERRED_WRITES_VAR.get() or []
+            _DEFERRED_WRITES_VAR.reset(token)
+            for write in reversed(pending):
+                _undo_write(*write)
+            raise
+        pending = _DEFERRED_WRITES_VAR.get() or []
+        _DEFERRED_WRITES_VAR.reset(token)
+        if not pending:
+            return
+        test = shell.privileged("nginx-test", check=False, fallback=["nginx", "-t"])
+        if test.returncode != 0:
+            for write in reversed(pending):
+                _undo_write(*write)
+            raise RuntimeError((test.stderr or test.stdout or "nginx -t failed").strip())
+        shell.privileged("nginx-reload", fallback=["bash", "-lc", "nginx -t && systemctl reload nginx"])
 
 
 def _test_and_reload(
@@ -1733,14 +1749,16 @@ def _test_and_reload(
     custom_domain: Optional[str] = None,
     custom_snapshot: Optional[tuple[bool, str]] = None,
 ) -> None:
-    if _DEFERRED_WRITES is not None:
-        _DEFERRED_WRITES.append((target, old_content, custom_domain, custom_snapshot))
+    deferred = _DEFERRED_WRITES_VAR.get()
+    if deferred is not None:
+        deferred.append((target, old_content, custom_domain, custom_snapshot))
         return
-    test = shell.privileged("nginx-test", check=False, fallback=["nginx", "-t"])
-    if test.returncode != 0:
-        _undo_write(target, old_content, custom_domain, custom_snapshot)
-        raise RuntimeError((test.stderr or test.stdout or "nginx -t failed").strip())
-    shell.privileged("nginx-reload", fallback=["bash", "-lc", "nginx -t && systemctl reload nginx"])
+    with _NGINX_WRITE_LOCK:
+        test = shell.privileged("nginx-test", check=False, fallback=["nginx", "-t"])
+        if test.returncode != 0:
+            _undo_write(target, old_content, custom_domain, custom_snapshot)
+            raise RuntimeError((test.stderr or test.stdout or "nginx -t failed").strip())
+        shell.privileged("nginx-reload", fallback=["bash", "-lc", "nginx -t && systemctl reload nginx"])
 
 
 def render_vhost(
@@ -2005,7 +2023,7 @@ def rewrite_vhost(
     else:
         content = _append_redirect_vhosts(content, domain, redirects, ssl_cert_path, ssl_key_path, ssl_ca_path)
     old_content = target.read_text(encoding="utf-8") if target.exists() else None
-    target.write_text(content, encoding="utf-8")
+    _atomic_write_text(target, content)
     _test_and_reload(target, old_content, domain, custom_snapshot)
     return str(target)
 
@@ -2060,7 +2078,7 @@ def update_custom_block(
     custom_snapshot = _custom_include_snapshot(domain)
     _write_custom_include(domain, safe_custom)
     if positioned != existing:
-        target.write_text(positioned, encoding="utf-8")
+        _atomic_write_text(target, positioned)
     _test_and_reload(target, existing, domain, custom_snapshot)
     return custom_include_path(domain)
 
@@ -2084,7 +2102,7 @@ def set_php_version(
             return str(target)
         raise ValueError("Cannot find a PHP FastCGI socket in the Nginx config")
     _write_backup(target, existing)
-    target.write_text(new_content, encoding="utf-8")
+    _atomic_write_text(target, new_content)
     _test_and_reload(target, existing)
     return str(target)
 
@@ -2205,7 +2223,7 @@ def update_full_config(domain: str, content: str) -> str:
         raise FileNotFoundError(str(target))
     existing = target.read_text(encoding="utf-8")
     _write_backup(target, existing)
-    target.write_text(safe_content, encoding="utf-8")
+    _atomic_write_text(target, safe_content)
     _test_and_reload(target, existing)
     return str(target)
 
@@ -2219,7 +2237,7 @@ def update_waf_block(domain: str, enabled: bool) -> str:
     existing = target.read_text(encoding="utf-8")
     new_content = _replace_waf_block(existing, enabled, domain)
     _write_backup(target, existing)
-    target.write_text(new_content, encoding="utf-8")
+    _atomic_write_text(target, new_content)
     _test_and_reload(target, existing)
     return str(target)
 
@@ -2234,7 +2252,7 @@ def update_http_flood_block(domain: str, enabled: bool, config: dict | str | Non
     existing = target.read_text(encoding="utf-8")
     new_content = _replace_http_flood_block(existing, enabled, domain, safe_config)
     _write_backup(target, existing)
-    target.write_text(new_content, encoding="utf-8")
+    _atomic_write_text(target, new_content)
     _test_and_reload(target, existing)
     return str(target)
 
@@ -2253,7 +2271,7 @@ def ensure_wordpress_fastcgi_cache(domain: str) -> str:
     if new_content == existing:
         return str(target)
     _write_backup(target, existing)
-    target.write_text(new_content, encoding="utf-8")
+    _atomic_write_text(target, new_content)
     _test_and_reload(target, existing)
     return str(target)
 
@@ -2430,7 +2448,7 @@ def update_site_performance_stack(
 
     if updated != existing:
         _write_backup(target, existing)
-        target.write_text(updated, encoding="utf-8")
+        _atomic_write_text(target, updated)
         _test_and_reload(target, existing)
     return get_site_performance_stack(safe_domain, ssl_enabled=ssl_enabled)
 

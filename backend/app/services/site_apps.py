@@ -492,11 +492,24 @@ def compose_variables(app: SiteApp) -> dict[str, str]:
     return values
 
 
-def compose_plan(app: SiteApp):
+def _should_enforce_registry(app: SiteApp, enforce_registry: Optional[bool] = None) -> bool:
+    if enforce_registry is not None:
+        return bool(enforce_registry)
+    owner = getattr(app, "owner", None)
+    if owner is not None:
+        from app.core.permissions import is_admin_role
+
+        if is_admin_role(getattr(owner, "role", None)):
+            return False
+    return True
+
+
+def compose_plan(app: SiteApp, *, enforce_registry: Optional[bool] = None):
     """Re-read the customer's compose file into the panel's own model."""
     from app.services import compose  # local import keeps the module cycle open
 
     return compose.analyse(app.compose_source or "", app.web_service or "",
+                           enforce_registry=_should_enforce_registry(app, enforce_registry),
                            variables=compose_variables(app),
                            web_port=app.container_port or None)
 
@@ -519,7 +532,7 @@ def compose_project(app: SiteApp) -> str:
     return f"spanel-{owner_linux_user(app)}-{validate_name(app.name)}"
 
 
-def render_compose(app: SiteApp) -> str:
+def render_compose(app: SiteApp, *, enforce_registry: Optional[bool] = None) -> str:
     """Build the compose file the server runs, from the imported one.
 
     Regenerated on every deploy rather than stored, so a port move or a new
@@ -527,7 +540,7 @@ def render_compose(app: SiteApp) -> str:
     """
     from app.services import compose  # local import keeps the module cycle open
 
-    plan = compose_plan(app)
+    plan = compose_plan(app, enforce_registry=enforce_registry)
     if not plan.ok:
         raise ValueError("; ".join(issue.message for issue in plan.issues) or "Compose file is not usable")
     uid, gid = owner_ids(app)
@@ -571,9 +584,10 @@ def fetch_images(app: SiteApp) -> str:
     return ""
 
 
-def write_runtime(app: SiteApp) -> str:
+def write_runtime(app: SiteApp, *, enforce_registry: Optional[bool] = None) -> str:
     """Generate and reload the systemd unit for an app."""
     linux_user = owner_linux_user(app)
+    enforce = _should_enforce_registry(app, enforce_registry)
     helper_args = [
         linux_user,
         validate_name(app.name),
@@ -597,12 +611,12 @@ def write_runtime(app: SiteApp) -> str:
         ]
     elif app.kind == "docker":
         helper_args += [
-            f"--image={validate_image(app.image)}",
+            f"--image={validate_image(app.image, enforce_registry=enforce)}",
             f"--container-port={validate_container_port(app.container_port)}",
         ]
     # A compose app carries its environment inside the generated file, so that
     # is what goes on stdin instead of an environment file.
-    payload = render_compose(app) if app.kind == "compose" else validate_env(app.env) + "\n"
+    payload = render_compose(app, enforce_registry=enforce) if app.kind == "compose" else validate_env(app.env) + "\n"
     result = shell.privileged(
         "site-app-write",
         helper_args=helper_args,
@@ -1290,7 +1304,7 @@ def pull_image(app: SiteApp) -> str:
         raise ValueError("Only container applications pull an image")
     result = shell.privileged(
         "site-app-pull",
-        helper_args=[validate_image(app.image)],
+        helper_args=[validate_image(app.image, enforce_registry=_should_enforce_registry(app))],
         check=False,
         timeout=960,
         fallback=["bash", "-lc", "echo dry-run-pull"],

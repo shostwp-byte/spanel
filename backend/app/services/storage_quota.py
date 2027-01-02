@@ -244,7 +244,7 @@ def cached_storage_used_bytes(user_id: int) -> int | None:
     if not entry:
         return None
     when, value = entry
-    return value if time.time() - when < USER_USAGE_TTL_SECONDS else None
+    return value if time.monotonic() - when < USER_USAGE_TTL_SECONDS else None
 
 
 def storage_usage_summary(db: Session, user: User, *, use_cache: bool = False) -> dict:

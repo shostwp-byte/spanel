@@ -82,7 +82,20 @@ def enforce_user_database_limit(db: Session, owner: User | None, *, creating_cou
             detail="Database creation is disabled for your hosting package (limit: 0).",
         )
     if db_limit > 0:
-        current_count = db.query(DatabaseAccount).filter(DatabaseAccount.owner_id == owner.id).count()
+        from app.services import pg_redis
+
+        mysql_count = db.query(DatabaseAccount).filter(DatabaseAccount.owner_id == owner.id).count()
+        try:
+            pg_count = len(
+                pg_redis.list_postgres_databases(
+                    owner.id,
+                    is_admin=False,
+                    owner_username=getattr(owner, "username", None),
+                )
+            )
+        except Exception:
+            pg_count = 0
+        current_count = mysql_count + pg_count
         if current_count + max(1, creating_count) > db_limit:
             raise HTTPException(
                 status_code=403,
