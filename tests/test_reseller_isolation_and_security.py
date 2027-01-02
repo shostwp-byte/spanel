@@ -126,15 +126,15 @@ def test_sec_p1_02_users_impersonate_requires_totp_and_deps_requires_imp_by(monk
         users_api.impersonate_user(victim.id, fake_req, otp="", db=db, current_user=admin)
     assert exc_401.value.status_code == 401
 
-    # Token with imp=True but WITHOUT imp_by must NOT bypass is_active=False in deps._decode_session_token
+    # Token with imp=True but WITHOUT imp_by must NOT bypass is_active=False in deps._user_from_token
     tok_no_actor = create_access_token({"sub": victim.username, "tv": 0, "imp": True})
     with pytest.raises(HTTPException) as exc_susp:
-        deps._decode_session_token(tok_no_actor, db)
+        deps._user_from_token(tok_no_actor, db)
     assert exc_susp.value.status_code == 401
 
     # Token with imp=True AND imp_by succeeds
     tok_with_actor = create_access_token({"sub": victim.username, "tv": 0, "imp": True, "imp_by": admin.id})
-    resolved_user, _ = deps._decode_session_token(tok_with_actor, db)
+    resolved_user, _ = deps._user_from_token(tok_with_actor, db)
     assert resolved_user.username == "victim"
 
 
@@ -233,12 +233,14 @@ def test_sec_p1_03_reseller_package_import_enforces_pool_and_cgroup_ceilings():
     db.commit()
     db.refresh(reseller)
 
+    from app.schemas.schemas import UserPackageCreate
+
     req = SimpleNamespace(client=SimpleNamespace(host="127.0.0.1"), headers={})
-    payload = packages_api.PackageBatchImportRequest(
+    payload = packages_api.PackageBatchImportIn(
         source_panel="directadmin",
         conflict_mode="overwrite",
         packages=[
-            packages_api.ImportedPackageItem(
+            UserPackageCreate(
                 name="ResellerUnlimitedHack",
                 website_limit=9999,
                 storage_limit_mb=999999,
@@ -280,7 +282,7 @@ def test_sec_p2_01_terminal_origin_allowed_fails_closed(monkeypatch):
     """Terminal WebSocket _origin_allowed must fail closed when ALLOWED_ORIGINS / PANEL_URL are empty."""
     from app.api import terminal as terminal_api
 
-    monkeypatch.setattr(terminal_api.settings, "cors_origins", [])
+    monkeypatch.setattr(terminal_api.settings, "allowed_origins", "")
     monkeypatch.setattr(terminal_api.settings, "panel_url", "")
 
     ws_evil = SimpleNamespace(
