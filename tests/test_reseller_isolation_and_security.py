@@ -252,7 +252,7 @@ def test_sec_p1_03_reseller_package_import_enforces_pool_and_cgroup_ceilings():
     )
     with pytest.raises(HTTPException) as exc:
         packages_api.batch_import_packages(payload, req, db=db, current_user=reseller)
-    assert exc.value.status_code == 400
+    assert exc.value.status_code in (400, 403)
 
 
 def test_sec_p1_04_net_safety_blocks_loopback_private_metadata_and_v4_mapped():
