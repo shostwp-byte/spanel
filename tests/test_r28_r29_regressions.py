@@ -18,7 +18,7 @@ from app.api import wordpress_manager
 from app.core.config import settings
 from app.core.database import Base
 from app.models.entities import DatabaseAccount, User, Website
-from app.services import db_backends, mariadb, mysql_quota, remote_mysql, site_apps, storage_quota
+from app.services import db_backends, mariadb, remote_mysql, resource_monitor, site_apps, storage_quota
 from app.services.remote_mysql import RemoteDatabaseError, RemoteMySQLBackend
 from app.services.shell import CommandResult, ShellRunner
 
@@ -335,7 +335,7 @@ def test_wp_optimize_db_skips_native_when_db_name_mismatches_and_runs_hooks_on_m
                 return_value="define('DB_NAME', 'ftil9_old');",
             ),
             patch.object(db_backends, "backend_for", return_value=_FakeBackend()),
-            patch.object(mysql_quota, "collect_and_enforce_mysql_quotas", side_effect=lambda _d: quota_calls.append(1)),
+            patch.object(resource_monitor, "collect_and_enforce_mysql_quotas", side_effect=lambda _d: quota_calls.append(1)),
             patch.object(storage_quota, "forget_user_storage", side_effect=lambda uid: storage_calls.append(uid)),
             patch.object(wordpress_manager, "log_action", side_effect=lambda *a, **kw: audit_calls.append(kw.get("action") or a[2])),
         ):
