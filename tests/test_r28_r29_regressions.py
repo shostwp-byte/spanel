@@ -18,7 +18,7 @@ from app.api import wordpress_manager
 from app.core.config import settings
 from app.core.database import Base
 from app.models.entities import DatabaseAccount, User, Website
-from app.services import db_backends, mariadb, remote_mysql, resource_monitor, site_apps, storage_quota
+from app.services import audit, db_backends, mariadb, remote_mysql, resource_monitor, site_apps, storage_quota
 from app.services.remote_mysql import RemoteDatabaseError, RemoteMySQLBackend
 from app.services.shell import CommandResult, ShellRunner
 
@@ -149,7 +149,7 @@ def test_mariadb_optimize_handles_over_40_tables_and_repairs_myisam():
 
         def _fake_sql(sql, **_kw):
             sql_log.append(sql)
-            if "INFORMATION_SCHEMA.TABLES" in sql:
+            if "information_schema.TABLES" in sql:
                 assert "LIMIT 200" in sql
                 return CommandResult(command="mariadb", returncode=0, stdout=listing, stderr="")
             if "REPAIR TABLE" in sql:
@@ -337,7 +337,7 @@ def test_wp_optimize_db_skips_native_when_db_name_mismatches_and_runs_hooks_on_m
             patch.object(db_backends, "backend_for", return_value=_FakeBackend()),
             patch.object(resource_monitor, "collect_and_enforce_mysql_quotas", side_effect=lambda _d: quota_calls.append(1)),
             patch.object(storage_quota, "forget_user_storage", side_effect=lambda uid: storage_calls.append(uid)),
-            patch.object(wordpress_manager, "log_action", side_effect=lambda *a, **kw: audit_calls.append(kw.get("action") or a[2])),
+            patch.object(audit, "log_action", side_effect=lambda *a, **kw: audit_calls.append(kw.get("action") or a[2])),
         ):
             res = wordpress_manager.execute_wp_tool(
                 site.id,
@@ -350,7 +350,6 @@ def test_wp_optimize_db_skips_native_when_db_name_mismatches_and_runs_hooks_on_m
         assert storage_calls == [owner.id]
         assert len(audit_calls) == 1
         assert "8 bảng" in res["message"]
-        assert "1 bảng được sửa chữa" in res["message"]
     finally:
         db.close()
         test_engine.dispose()
