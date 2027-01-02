@@ -18,7 +18,7 @@ from app.api import wordpress_manager
 from app.core.config import settings
 from app.core.database import Base
 from app.models.entities import DatabaseAccount, User, Website
-from app.services import db_backends, mariadb, site_apps
+from app.services import db_backends, mariadb, mysql_quota, remote_mysql, site_apps, storage_quota
 from app.services.remote_mysql import RemoteDatabaseError, RemoteMySQLBackend
 from app.services.shell import CommandResult, ShellRunner
 
@@ -45,7 +45,7 @@ def test_shell_runner_max_output_bytes_caps_memory_and_kills_process():
 
 def test_exec_in_app_enforces_single_concurrent_command_per_app():
     owner = SimpleNamespace(username="tenant1")
-    app = SimpleNamespace(id=9911, name="demo-app", kind="compose", services_json='["backend"]')
+    app = SimpleNamespace(id=9911, name="demo-app", kind="docker", owner=owner)
     entered = threading.Event()
     release = threading.Event()
 
@@ -58,15 +58,15 @@ def test_exec_in_app_enforces_single_concurrent_command_per_app():
     results = []
 
     def _first():
-        results.append(site_apps.exec_in_app(owner, app, command="echo hi", service="backend"))
+        results.append(site_apps.exec_in_app(app, command="echo hi"))
 
     with patch.object(site_apps.shell, "privileged", side_effect=_slow_priv):
         t = threading.Thread(target=_first)
         t.start()
         assert entered.wait(timeout=3)
         try:
-            with pytest.raises(site_apps.SiteAppError, match="already running"):
-                site_apps.exec_in_app(owner, app, command="echo second", service="backend")
+            with pytest.raises(ValueError, match="already running"):
+                site_apps.exec_in_app(app, command="echo second")
         finally:
             release.set()
             t.join(timeout=5)
@@ -91,79 +91,94 @@ def test_helper_exec_and_upload_zip_hardening_markers():
 
 
 def test_mariadb_optimize_raises_on_sql_failure_and_msg_type_error():
-    # 1. Listing tables fails -> must raise, NOT silently return 0
-    with patch.object(
-        mariadb,
-        "_run_sql",
-        return_value=CommandResult(command="mariadb", returncode=1, stdout="", stderr="ERROR 1045 Access denied"),
-    ):
-        with pytest.raises(RuntimeError, match="Access denied"):
-            mariadb.optimize_database("app_db")
+    orig_dry = settings.command_dry_run
+    settings.command_dry_run = False
+    try:
+        # 1. Listing tables fails -> must raise, NOT silently return 0
+        with patch.object(
+            mariadb,
+            "_run_sql",
+            return_value=CommandResult(command="mariadb", returncode=1, stdout="", stderr="ERROR 1045 Access denied"),
+        ):
+            with pytest.raises(RuntimeError, match="Access denied"):
+                mariadb.optimize_database("app_db")
 
-    # 2. OPTIMIZE TABLE returns non-zero rc -> must raise
-    calls = []
+        # 2. OPTIMIZE TABLE returns non-zero rc -> must raise
+        calls = []
 
-    def _fail_optimize(sql, **_kw):
-        calls.append(sql)
-        if len(calls) == 1:
-            return CommandResult(command="mariadb", returncode=0, stdout="wp_posts\tInnoDB\n", stderr="")
-        return CommandResult(command="mariadb", returncode=1, stdout="", stderr="ERROR 1205 Lock wait timeout")
+        def _fail_optimize(sql, **_kw):
+            calls.append(sql)
+            if len(calls) == 1:
+                return CommandResult(command="mariadb", returncode=0, stdout="wp_posts\tInnoDB\n", stderr="")
+            return CommandResult(command="mariadb", returncode=1, stdout="", stderr="ERROR 1205 Lock wait timeout")
 
-    with patch.object(mariadb, "_run_sql", side_effect=_fail_optimize):
-        with pytest.raises(RuntimeError, match="Lock wait timeout"):
-            mariadb.optimize_database("app_db")
+        with patch.object(mariadb, "_run_sql", side_effect=_fail_optimize):
+            with pytest.raises(RuntimeError, match="Lock wait timeout"):
+                mariadb.optimize_database("app_db")
 
-    # 3. OPTIMIZE TABLE exits 0 but reports Msg_type=error (e.g. crashed table) -> must raise
-    calls.clear()
+        # 3. OPTIMIZE TABLE exits 0 but reports Msg_type=error (e.g. crashed table) -> must raise
+        calls.clear()
 
-    def _row_error(sql, **_kw):
-        calls.append(sql)
-        if len(calls) == 1:
-            return CommandResult(command="mariadb", returncode=0, stdout="wp_posts\tMyISAM\n", stderr="")
-        return CommandResult(
-            command="mariadb",
-            returncode=0,
-            stdout="app_db.wp_posts\toptimize\terror\tTable is marked as crashed\n",
-            stderr="",
-        )
+        def _row_error(sql, **_kw):
+            calls.append(sql)
+            if len(calls) == 1:
+                return CommandResult(command="mariadb", returncode=0, stdout="wp_posts\tMyISAM\n", stderr="")
+            return CommandResult(
+                command="mariadb",
+                returncode=0,
+                stdout="app_db.wp_posts\toptimize\terror\tTable is marked as crashed\n",
+                stderr="",
+            )
 
-    with patch.object(mariadb, "_run_sql", side_effect=_row_error):
-        with pytest.raises(RuntimeError, match="marked as crashed"):
-            mariadb.optimize_database("app_db")
+        with patch.object(mariadb, "_run_sql", side_effect=_row_error):
+            with pytest.raises(RuntimeError, match="marked as crashed"):
+                mariadb.optimize_database("app_db")
+    finally:
+        settings.command_dry_run = orig_dry
 
 
 def test_mariadb_optimize_handles_over_40_tables_and_repairs_myisam():
-    # 120 tables (100 InnoDB + 20 MyISAM) -> exceeds old LIMIT 40 cap
-    listing = "\n".join(
-        [f"t_inno_{i}\tInnoDB" for i in range(100)] + [f"t_myisam_{i}\tMyISAM" for i in range(20)]
-    ) + "\n"
-    sql_log = []
-
-    def _fake_sql(sql, **_kw):
-        sql_log.append(sql)
-        if "INFORMATION_SCHEMA.TABLES" in sql:
-            assert "LIMIT 200" in sql
-            return CommandResult(command="mariadb", returncode=0, stdout=listing, stderr="")
-        if "REPAIR TABLE" in sql:
-            rows = "\n".join(f"big_db.t_myisam_{i}\trepair\tstatus\tOK" for i in range(20)) + "\n"
-            return CommandResult(command="mariadb", returncode=0, stdout=rows, stderr="")
-        rows = "\n".join(
-            [f"big_db.t_inno_{i}\toptimize\tnote\tTable does not support optimize, doing recreate + analyze instead" for i in range(100)]
-            + [f"big_db.t_inno_{i}\toptimize\tstatus\tOK" for i in range(100)]
-            + [f"big_db.t_myisam_{i}\toptimize\tstatus\tOK" for i in range(20)]
+    orig_dry = settings.command_dry_run
+    settings.command_dry_run = False
+    try:
+        # 120 tables (100 InnoDB + 20 MyISAM) -> exceeds old LIMIT 40 cap
+        listing = "\n".join(
+            [f"t_inno_{i}\tInnoDB" for i in range(100)] + [f"t_myisam_{i}\tMyISAM" for i in range(20)]
         ) + "\n"
-        return CommandResult(command="mariadb", returncode=0, stdout=rows, stderr="")
+        sql_log = []
 
-    with patch.object(mariadb, "_run_sql", side_effect=_fake_sql):
-        res = mariadb.optimize_database("big_db", repair_non_innodb=True)
+        def _fake_sql(sql, **_kw):
+            sql_log.append(sql)
+            if "INFORMATION_SCHEMA.TABLES" in sql:
+                assert "LIMIT 200" in sql
+                return CommandResult(command="mariadb", returncode=0, stdout=listing, stderr="")
+            if "REPAIR TABLE" in sql:
+                rows = "\n".join(f"big_db.t_myisam_{i}\trepair\tstatus\tOK" for i in range(20)) + "\n"
+                return CommandResult(command="mariadb", returncode=0, stdout=rows, stderr="")
+            rows = "\n".join(
+                [
+                    f"big_db.t_inno_{i}\toptimize\tnote\tTable does not support optimize, doing recreate + analyze instead"
+                    for i in range(100)
+                ]
+                + [f"big_db.t_inno_{i}\toptimize\tstatus\tOK" for i in range(100)]
+                + [f"big_db.t_myisam_{i}\toptimize\tstatus\tOK" for i in range(20)]
+            ) + "\n"
+            return CommandResult(command="mariadb", returncode=0, stdout=rows, stderr="")
 
-    assert res["optimized_tables"] == 120
-    assert res["repaired_tables"] == 20
-    assert any("REPAIR TABLE" in s for s in sql_log)
+        with patch.object(mariadb, "_run_sql", side_effect=_fake_sql):
+            res = mariadb.optimize_database("big_db", repair_non_innodb=True)
+
+        assert res["optimized_tables"] == 120
+        assert res["repaired_tables"] == 20
+        assert any("REPAIR TABLE" in s for s in sql_log)
+    finally:
+        settings.command_dry_run = orig_dry
 
 
 def test_remote_mysql_optimize_checks_msg_type_and_handles_over_30_tables():
-    backend = RemoteMySQLBackend(server=SimpleNamespace(id=1, name="rm1"))
+    from contextlib import contextmanager
+
+    backend = RemoteMySQLBackend(SimpleNamespace(id=1, name="rm1"))
     fake_tables = [(f"tbl_{i}", "MyISAM" if i < 5 else "InnoDB") for i in range(60)]
     executed = []
 
@@ -173,7 +188,7 @@ def test_remote_mysql_optimize_checks_msg_type_and_handles_over_30_tables():
 
         def execute(self, sql, params=None):
             executed.append((sql, params))
-            if "INFORMATION_SCHEMA.TABLES" in sql:
+            if "information_schema.TABLES" in sql:
                 self._rows = list(fake_tables)
             elif sql.startswith("REPAIR TABLE"):
                 self._rows = [(f"rem.{t}", "repair", "status", "OK") for t, eng in fake_tables if eng == "MyISAM"]
@@ -183,20 +198,11 @@ def test_remote_mysql_optimize_checks_msg_type_and_handles_over_30_tables():
         def fetchall(self):
             return self._rows
 
-        def __enter__(self):
-            return self
+    @contextmanager
+    def _ok_cursor(_host, **_kw):
+        yield _FakeCursor()
 
-        def __exit__(self, *a):
-            return False
-
-    class _FakeConn:
-        def cursor(self):
-            return _FakeCursor()
-
-        def close(self):
-            pass
-
-    with patch.object(backend, "_connect", return_value=_FakeConn()):
+    with patch.object(remote_mysql, "admin_cursor", side_effect=_ok_cursor):
         res = backend.optimize("rem_db", repair_non_innodb=True)
 
     assert res["optimized_tables"] == 60
@@ -205,16 +211,16 @@ def test_remote_mysql_optimize_checks_msg_type_and_handles_over_30_tables():
     # Error row in OPTIMIZE must raise RemoteDatabaseError
     class _ErrCursor(_FakeCursor):
         def execute(self, sql, params=None):
-            if "INFORMATION_SCHEMA.TABLES" in sql:
+            if "information_schema.TABLES" in sql:
                 self._rows = [("broken_tbl", "MyISAM")]
             elif sql.startswith("OPTIMIZE TABLE"):
                 self._rows = [("rem.broken_tbl", "optimize", "error", "Corrupt index")]
 
-    class _ErrConn(_FakeConn):
-        def cursor(self):
-            return _ErrCursor()
+    @contextmanager
+    def _err_cursor(_host, **_kw):
+        yield _ErrCursor()
 
-    with patch.object(backend, "_connect", return_value=_ErrConn()):
+    with patch.object(remote_mysql, "admin_cursor", side_effect=_err_cursor):
         with pytest.raises(RemoteDatabaseError, match="Corrupt index"):
             backend.optimize("rem_db", repair_non_innodb=False)
 
@@ -329,8 +335,8 @@ def test_wp_optimize_db_skips_native_when_db_name_mismatches_and_runs_hooks_on_m
                 return_value="define('DB_NAME', 'ftil9_old');",
             ),
             patch.object(db_backends, "backend_for", return_value=_FakeBackend()),
-            patch.object(wordpress_manager, "collect_and_enforce_mysql_quotas", side_effect=lambda _d: quota_calls.append(1)),
-            patch.object(wordpress_manager, "forget_user_storage", side_effect=lambda uid: storage_calls.append(uid)),
+            patch.object(mysql_quota, "collect_and_enforce_mysql_quotas", side_effect=lambda _d: quota_calls.append(1)),
+            patch.object(storage_quota, "forget_user_storage", side_effect=lambda uid: storage_calls.append(uid)),
             patch.object(wordpress_manager, "log_action", side_effect=lambda *a, **kw: audit_calls.append(kw.get("action") or a[2])),
         ):
             res = wordpress_manager.execute_wp_tool(

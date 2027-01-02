@@ -572,9 +572,9 @@ class RemoteMySQLBackend:
             )
             raw_rows = cur.fetchall() or []
             tables = [
-                (str(name), str(engine or "InnoDB"))
-                for name, engine in raw_rows
-                if name and mariadb.IDENTIFIER_CHARS.issuperset(str(name).lower())
+                (str(row[0]), str((row[-1] if len(row) >= 2 else "InnoDB") or "InnoDB"))
+                for row in raw_rows
+                if row and row[0] and mariadb.IDENTIFIER_CHARS.issuperset(str(row[0]))
             ]
             repaired_count = 0
             ok_count = 0
