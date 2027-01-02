@@ -1155,6 +1155,20 @@ def validate_exec_stdin_rel_path(rel_path: Optional[str]) -> str:
     return clean
 
 
+_EXEC_LOCKS_GUARD = None
+_ACTIVE_EXEC_APPS: set[int] = set()
+EXEC_MAX_OUTPUT_BYTES = 1024 * 1024  # 1 MB hard streaming cap (Round 28 A1)
+
+
+def _exec_lock_guard():
+    global _EXEC_LOCKS_GUARD
+    if _EXEC_LOCKS_GUARD is None:
+        import threading
+
+        _EXEC_LOCKS_GUARD = threading.Lock()
+    return _EXEC_LOCKS_GUARD
+
+
 def exec_in_app(
     app: SiteApp,
     *,
@@ -1181,13 +1195,26 @@ def exec_in_app(
             raise ValueError(f"Service '{target_service}' is not declared in this Compose stack.")
 
     safe_stdin_rel = validate_exec_stdin_rel_path(stdin_rel_path)
-    result = shell.privileged(
-        "site-app-exec",
-        helper_args=[owner_linux_user(app), validate_name(app.name), target_service, safe_stdin_rel, cmd],
-        check=False,
-        timeout=135,
-        fallback=["bash", "-lc", f"echo dry-run-exec:{target_service}"],
-    )
+    app_key = int(getattr(app, "id", 0) or 0)
+    guard = _exec_lock_guard()
+    with guard:
+        if app_key and app_key in _ACTIVE_EXEC_APPS:
+            raise ValueError("Another command is already running in this application. Please wait for it to finish.")
+        if app_key:
+            _ACTIVE_EXEC_APPS.add(app_key)
+    try:
+        result = shell.privileged(
+            "site-app-exec",
+            helper_args=[owner_linux_user(app), validate_name(app.name), target_service, safe_stdin_rel, cmd],
+            check=False,
+            timeout=135,
+            max_output_bytes=EXEC_MAX_OUTPUT_BYTES,
+            fallback=["bash", "-lc", f"echo dry-run-exec:{target_service}"],
+        )
+    finally:
+        if app_key:
+            with guard:
+                _ACTIVE_EXEC_APPS.discard(app_key)
     output = "\n".join(part for part in (result.stdout, result.stderr) if part).strip()
     return {
         "returncode": int(result.returncode),

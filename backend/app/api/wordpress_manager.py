@@ -628,16 +628,15 @@ def _require_wp_cli_ok(res: Any, action_label: str) -> None:
     if not settings.command_dry_run and getattr(res, "returncode", 0) != 0:
         raw_err = (getattr(res, "stderr", "") or getattr(res, "stdout", "") or f"{action_label} failed").strip()
         lines = [line.strip() for line in raw_err.splitlines() if line.strip()]
-        # WP-CLI probes parent dirs (e.g. /home) for wp-cli.yml under strict open_basedir,
-        # which can emit PHP Warning lines before the actual WP-CLI Error line. Prefer real
-        # errors over PHP Warning/Notice/Deprecated noise so users see the root cause.
-        error_lines = [line for line in lines if line.startswith("Error:")]
-        non_warning_lines = [
+        # Strip only PHP runtime warning/notice/deprecated lines (e.g. open_basedir
+        # probes for /home/wp-cli.yml) while preserving WP-CLI Warning: and Error:
+        # lines plus PHP Fatal/Parse errors so users always see the actual root cause.
+        clean_lines = [
             line
             for line in lines
-            if not line.startswith(("PHP Warning:", "PHP Notice:", "PHP Deprecated:", "Warning:"))
+            if not line.startswith(("PHP Warning:", "PHP Notice:", "PHP Deprecated:"))
         ]
-        chosen = " | ".join(error_lines) or " | ".join(non_warning_lines) or raw_err
+        chosen = " | ".join(clean_lines) or raw_err
         raise HTTPException(
             status_code=400,
             detail=f"{action_label} thất bại: {chosen[:240]}",
@@ -2937,15 +2936,35 @@ def execute_wp_tool(
     if act == "optimize_db":
         cfg_text = _read_wp_file_text(wp_dir, "wp-config.php", linux_user=linux_user, site_root=site_root)
         cfg = _parse_wp_config_details(cfg_text)
+        cfg_db_name = (cfg.get("db_name") or "").strip()
         db_acc = wordpress_live.resolve_owned_wp_database(
-            db, site, cfg.get("db_name") or inst.get("db_name")
+            db, site, cfg_db_name or inst.get("db_name")
         )
-        if db_acc is not None and db_acc.db_name:
+        # B1: Only take the direct backend fast-path when the resolved DB matches
+        # DB_NAME declared in wp-config.php (or wp-config.php has no DB_NAME).
+        # Otherwise fall back to WP-CLI so external/custom DBs are targeted accurately.
+        db_matches_config = (
+            db_acc is not None
+            and bool(db_acc.db_name)
+            and (not cfg_db_name or db_acc.db_name == cfg_db_name)
+        )
+        if db_matches_config:
             try:
-                from app.services import db_backends
+                from app.services import db_backends, resource_monitor, storage_quota
+                from app.services.audit import log_action
 
-                opt_res = db_backends.backend_for(db_acc).optimize(db_acc.db_name)
+                backend = db_backends.backend_for(db_acc)
+                try:
+                    opt_res = backend.optimize(db_acc.db_name, repair_non_innodb=True)
+                except TypeError:
+                    opt_res = backend.optimize(db_acc.db_name)
                 count = int((opt_res or {}).get("optimized_tables") or 0)
+                try:
+                    resource_monitor.collect_and_enforce_mysql_quotas(db)
+                    storage_quota.forget_user_storage(db_acc.owner_id)
+                    log_action(db, current_user.id, "optimize_database", db_acc.db_name)
+                except Exception:
+                    pass
                 return {
                     "message": (
                         f"Đã tối ưu hóa (Optimize) {count} bảng cơ sở dữ liệu "

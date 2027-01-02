@@ -6873,10 +6873,12 @@ EOF
     # and it did not matter until the confinement above made the cwd visible.
     # Run WP-CLI inside the tenant mount-namespace jail + user-<uid>.slice cgroup
     # so tenant wp-config.php / plugins cannot traverse other tenants under /home.
+    # Keep log_errors=1 (P3-3) so PHP Fatal/Parse errors are still reported on stderr
+    # while _require_wp_cli_ok strips noisy PHP Warning/Notice/Deprecated lines.
     run_in_tenant_home_jail "$user" "$HOME_ROOT/$user" 300 \
       env HOME="$HOME_ROOT/$user" \
-      WP_CLI_PHP_ARGS="-d pcre.jit=0 -d display_errors=0 -d log_errors=0 -d open_basedir=$wp_site_basedir" \
-      "$wp_php" -d pcre.jit=0 -d display_errors=0 -d log_errors=0 -d open_basedir="$wp_site_basedir" /usr/local/bin/wp "$@"
+      WP_CLI_PHP_ARGS="-d pcre.jit=0 -d display_errors=0 -d log_errors=1 -d open_basedir=$wp_site_basedir" \
+      "$wp_php" -d pcre.jit=0 -d display_errors=0 -d log_errors=1 -d open_basedir="$wp_site_basedir" /usr/local/bin/wp "$@"
     ;;
 
   # ---- crontab managed via root-owned /etc/cron.d/spanel-user-<user> ---
@@ -7694,11 +7696,14 @@ EOF
     project="$(app_container_name "$user" "$app_name")"
     compose_file="$(app_compose_file "$user" "$app_name")"
 
+    # Wrap inner command with container-side timeout when available so timing out
+    # also stops the inner process instead of leaving it running after docker exits.
+    _inner_sh='if command -v timeout >/dev/null 2>&1; then exec timeout -k 5 120 sh -c "$1"; else exec sh -c "$1"; fi'
     if [[ "$exec_service" == "__single__" ]]; then
-      _docker_cmd=(timeout 120 docker exec -i "$project" sh -c "$exec_cmd")
+      _docker_cmd=(timeout --kill-after=5 120 docker exec -i "$project" sh -c "$_inner_sh" _ "$exec_cmd")
     else
       [[ -f "$compose_file" ]] || deny "no compose file for ${app_name}; deploy it once first"
-      _docker_cmd=(timeout 120 docker compose -f "$compose_file" --project-directory "$app_dir" -p "$project" exec -T "$exec_service" sh -c "$exec_cmd")
+      _docker_cmd=(timeout --kill-after=5 120 docker compose -f "$compose_file" --project-directory "$app_dir" -p "$project" exec -T "$exec_service" sh -c "$_inner_sh" _ "$exec_cmd")
     fi
 
     if [[ "$exec_stdin_rel" != "-" ]]; then
@@ -7708,7 +7713,7 @@ EOF
       # Open tenant file strictly via O_NOFOLLOW walk inside $app_dir, verify regular file & owner,
       # and stream fd into docker exec stdin without ever following symlinks as root.
       python3 - "$app_dir" "$exec_stdin_rel" "$_target_uid" "${_docker_cmd[@]}" <<'PY'
-import os, stat, subprocess, sys
+import fcntl, os, stat, subprocess, sys
 
 app_dir, rel_path, expected_uid = sys.argv[1], sys.argv[2], int(sys.argv[3])
 docker_argv = sys.argv[4:]
@@ -7721,7 +7726,7 @@ try:
     cur_fd = dir_fd
     for idx, part in enumerate(parts):
         is_last = idx == len(parts) - 1
-        flags = os.O_RDONLY | os.O_NOFOLLOW | (0 if is_last else os.O_DIRECTORY)
+        flags = os.O_RDONLY | os.O_NOFOLLOW | (os.O_NONBLOCK if is_last else os.O_DIRECTORY)
         next_fd = os.open(part, flags, dir_fd=cur_fd)
         if cur_fd != dir_fd:
             os.close(cur_fd)
@@ -7733,6 +7738,8 @@ try:
         raise SystemExit("stdin file must be owned by the application user")
     if st.st_size > 25 * 1024 * 1024:
         raise SystemExit("stdin file exceeds 25 MB limit")
+    cur_flags = fcntl.fcntl(cur_fd, fcntl.F_GETFL)
+    fcntl.fcntl(cur_fd, fcntl.F_SETFL, cur_flags & ~os.O_NONBLOCK)
     proc = subprocess.run(docker_argv, stdin=cur_fd, check=False)
     sys.exit(proc.returncode)
 finally:
@@ -7765,6 +7772,7 @@ import json
 import os
 import posixpath
 import pwd
+import secrets
 import stat
 import sys
 import tempfile
@@ -7911,7 +7919,7 @@ try:
                 dir_fd, opened = ensure_dir_fd(root_fd, rel_parts[:-1])
                 try:
                     leaf = rel_parts[-1]
-                    # Never follow a pre-existing symlink
+                    # Never follow a pre-existing symlink or open special files (FIFO/device/socket)
                     try:
                         lst = os.lstat(leaf, dir_fd=dir_fd)
                         if stat.S_ISLNK(lst.st_mode):
@@ -7921,6 +7929,8 @@ try:
                                 os.rmdir(leaf, dir_fd=dir_fd)
                             except OSError:
                                 fail(f"Cannot overwrite non-empty directory with file: {'/'.join(rel_parts)}")
+                        elif not stat.S_ISREG(lst.st_mode):
+                            fail(f"Refusing to overwrite non-regular file in application directory: {'/'.join(rel_parts)}")
                     except FileNotFoundError:
                         pass
 
@@ -7929,12 +7939,14 @@ try:
                     is_exec_sh = leaf.endswith(".sh") and bool(mode & 0o111)
                     file_mode = 0o600 if is_env else (0o755 if is_exec_sh else 0o644)
 
+                    tmp_leaf = f".spanel-zip-{secrets.token_hex(8)}.tmp"
                     out_fd = os.open(
-                        leaf,
-                        os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW,
+                        tmp_leaf,
+                        os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
                         file_mode,
                         dir_fd=dir_fd,
                     )
+                    replaced = False
                     try:
                         written = 0
                         with zf.open(info, "r") as src:
@@ -7949,14 +7961,27 @@ try:
                                 os.write(out_fd, buf)
                         os.fchown(out_fd, pw.pw_uid, sites_gid)
                         os.fchmod(out_fd, file_mode)
+                        os.close(out_fd)
+                        out_fd = -1
+                        os.replace(tmp_leaf, leaf, src_dir_fd=dir_fd, dst_dir_fd=dir_fd)
+                        replaced = True
                         files_extracted += 1
                     finally:
-                        os.close(out_fd)
+                        if out_fd >= 0:
+                            try:
+                                os.close(out_fd)
+                            except OSError:
+                                pass
+                        if not replaced:
+                            try:
+                                os.unlink(tmp_leaf, dir_fd=dir_fd)
+                            except OSError:
+                                pass
                 finally:
                     for fd in reversed(opened):
                         os.close(fd)
 
-        # Post-extract smart hints (strictly O_NOFOLLOW)
+        # Post-extract smart hints (strictly O_NOFOLLOW + O_NONBLOCK to avoid FIFO hangs)
         def has_rel(rel_p, want_dir=False):
             segs = [s for s in rel_p.split("/") if s]
             cur = root_fd
@@ -7964,7 +7989,9 @@ try:
             try:
                 for i, seg in enumerate(segs):
                     last = i == len(segs) - 1
-                    flags = os.O_RDONLY | os.O_NOFOLLOW | (os.O_DIRECTORY if (not last or want_dir) else 0)
+                    flags = os.O_RDONLY | os.O_NOFOLLOW | (
+                        os.O_DIRECTORY if (not last or want_dir) else os.O_NONBLOCK
+                    )
                     nxt = os.open(seg, flags, dir_fd=cur)
                     fds.append(nxt)
                     cur = nxt
