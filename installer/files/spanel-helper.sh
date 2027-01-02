@@ -7758,6 +7758,7 @@ PY
     require_app_name "$app_name"
     is_in "$strip_top" 0 1 || deny "invalid strip-top-dir flag: ${strip_top}"
     app_dir="$(ensure_app_directory "$user" "$app_name")"
+    exec 3<&0
     exec python3 - "$app_dir" "$user" "$SPANEL_SITES_GROUP" "$strip_top" <<'PY'
 import grp
 import json
@@ -7793,19 +7794,20 @@ try:
     if rst.st_uid != pw.pw_uid:
         fail("Application directory is not owned by the expected user.")
 
-    # Stream stdin into an unlinked private temporary file enforcing compressed size cap
+    # Stream caller stdin (preserved on fd 3 because heredoc uses fd 0) into a
+    # private unlinked temp file enforcing compressed size cap.
     tmp = tempfile.TemporaryFile()
     try:
         total_in = 0
-        stdin_buf = sys.stdin.buffer
-        while True:
-            chunk = stdin_buf.read(1024 * 1024)
-            if not chunk:
-                break
-            total_in += len(chunk)
-            if total_in > MAX_COMPRESSED:
-                fail("Zip archive exceeds 200 MB compressed size limit.")
-            tmp.write(chunk)
+        with os.fdopen(3, "rb") as stdin_buf:
+            while True:
+                chunk = stdin_buf.read(1024 * 1024)
+                if not chunk:
+                    break
+                total_in += len(chunk)
+                if total_in > MAX_COMPRESSED:
+                    fail("Zip archive exceeds 200 MB compressed size limit.")
+                tmp.write(chunk)
         if total_in == 0:
             fail("Uploaded zip archive is empty.")
         tmp.seek(0)

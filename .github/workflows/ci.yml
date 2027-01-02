@@ -348,10 +348,11 @@ jobs:
           with zipfile.ZipFile("/tmp/good-app.zip", "w") as zf:
               zf.writestr("wrapper/backend/package.json", '{"name":"ok"}')
           PY
-          if sudo SUDO_USER=root bash "$GITHUB_WORKSPACE/installer/files/spanel-helper.sh" site-app-upload-zip spaneltest probe 1 < /tmp/bad-slip.zip; then
+          if ZIP_ERR="$(sudo SUDO_USER=root bash "$GITHUB_WORKSPACE/installer/files/spanel-helper.sh" site-app-upload-zip spaneltest probe 1 < /tmp/bad-slip.zip 2>&1)"; then
             echo "FAIL: site-app-upload-zip accepted zip-slip archive" >&2
             exit 1
           fi
+          grep -q "Path traversal" <<<"$ZIP_ERR"
           test ! -e /home/spaneltest/apps/escape.txt
           sudo SUDO_USER=root bash "$GITHUB_WORKSPACE/installer/files/spanel-helper.sh" site-app-upload-zip spaneltest probe 1 < /tmp/good-app.zip
           test -f /home/spaneltest/apps/probe/backend/package.json
