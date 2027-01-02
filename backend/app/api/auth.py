@@ -659,12 +659,37 @@ def sso_login(token: str, request: Request, db: Session = Depends(get_db)):
     user = db.query(User).filter(User.username == username).first()
     if user is None:
         raise HTTPException(status_code=404, detail="Invalid or expired token")
-    if not user.is_active:
+
+    extra_claims: dict = {}
+    imp_by = data.get("imp_by")
+    if imp_by is not None:
+        actor = db.query(User).filter(User.id == imp_by).first()
+        if (
+            actor is None
+            or not actor.is_active
+            or int(actor.token_version or 0) != int(data.get("imp_tv", -1))
+            or normalize_role(actor.role) not in {Role.admin, Role.reseller}
+        ):
+            raise HTTPException(status_code=404, detail="Invalid or expired token")
+        extra_claims = {
+            "imp": True,
+            "imp_by": actor.id,
+            "imp_user": actor.username,
+            "imp_tv": int(actor.token_version or 0),
+        }
+    elif not user.is_active:
         return RedirectResponse(url="/?error=account_suspended", status_code=302)
 
     response = RedirectResponse(url="/", status_code=302)
-    _issue_login_session(response, request, user, extra_claims={"imp": True})
-    log_action(db, None, "auth.sso", user.username, detail="provisioning", request=request)
+    _issue_login_session(response, request, user, extra_claims=extra_claims or None)
+    log_action(
+        db,
+        extra_claims.get("imp_by"),
+        "auth.sso",
+        user.username,
+        detail="impersonate" if extra_claims else "provisioning",
+        request=request,
+    )
     return response
 
 
@@ -1129,9 +1154,15 @@ def passkey_register_verify(
 def passkey_delete(
     credential_id: int,
     request: Request,
+    response: Response,
+    payload: Optional[TwoFactorDisableRequest] = None,
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
+    current_password = payload.current_password if payload else None
+    code = payload.code if payload else None
+    require_sensitive_action_step_up(current_user, current_password, code)
+
     credential = (
         db.query(WebauthnCredential)
         .filter(
@@ -1144,6 +1175,16 @@ def passkey_delete(
         raise HTTPException(status_code=404, detail="Passkey not found")
     name, rp_id = credential.name, credential.rp_id
     db.delete(credential)
+    current_user.token_version = (current_user.token_version or 0) + 1
     db.commit()
+    db.refresh(current_user)
+    _issue_login_session(response, request, current_user)
     log_action(db, current_user.id, "remove_passkey", f"{name} ({rp_id})", request=request)
+    from app.services import notifications
+
+    notifications.notify_in_background(
+        "security_change",
+        {"kind": "passkey_removed", "username": current_user.username, "when": notifications.now_text()},
+        user_ids=[current_user.id],
+    )
     return {"message": "Passkey removed"}

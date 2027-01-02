@@ -174,6 +174,20 @@ def update_whitelabel(payload: WhiteLabelConfigSchema, db: Session = Depends(get
     support_url = _validate_whitelabel_url(payload.support_url, "support_url", is_logo=False)
 
     if panel_domain is not None:
+        if current_user.role != Role.admin:
+            from urllib.parse import urlparse
+            from app.core.config import settings
+
+            reserved_hosts = set()
+            if getattr(settings, "panel_domain", ""):
+                reserved_hosts.add(settings.panel_domain.strip().lower().split(":")[0])
+            if getattr(settings, "panel_url", ""):
+                url_host = (urlparse(settings.panel_url).hostname or "").strip().lower()
+                if url_host:
+                    reserved_hosts.add(url_host)
+            if panel_domain in reserved_hosts:
+                raise HTTPException(status_code=403, detail="Cannot claim the primary panel domain for white-label branding")
+
         duplicate = (
             db.query(WhiteLabelConfig)
             .filter(

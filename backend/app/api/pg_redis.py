@@ -120,6 +120,20 @@ def delete_postgres_db(
     return {"status": "deleted", "db_name": db_name}
 
 
+def _ensure_redis_entitlement(db: Session, current_user: User) -> Optional[object]:
+    """Enforce package.redis_access for non-admin callers and return their package if present."""
+    if is_admin_role(current_user.role):
+        return getattr(current_user, "package", None)
+    pkg = getattr(current_user, "package", None)
+    if pkg is None and db is not None and getattr(current_user, "package_id", None):
+        from app.models.entities import UserPackage
+
+        pkg = db.query(UserPackage).filter(UserPackage.id == current_user.package_id).first()
+    if pkg is not None and not bool(getattr(pkg, "redis_access", False)):
+        raise HTTPException(status_code=403, detail="Redis access is not enabled for this package")
+    return pkg
+
+
 @router.post("/redis/acl")
 def provision_redis_acl(
     payload: PasswordRotatePayload,
@@ -127,6 +141,7 @@ def provision_redis_acl(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
+    _ensure_redis_entitlement(db, current_user)
     try:
         res = pg_redis.provision_user_redis_acl(
             owner_id=current_user.id,
@@ -164,13 +179,25 @@ def enable_redis_socket(
 ):
     from app.services import site_users
 
+    pkg = _ensure_redis_entitlement(db, current_user)
+    requested_mb = int(payload.memory_mb)
+    if not is_admin_role(current_user.role):
+        mem_cap_source = int(
+            getattr(pkg, "memory_max_mb", 0) or getattr(current_user, "memory_max_mb", 0) or 0
+        )
+        max_allowed_mb = max(64, min(512, mem_cap_source // 2)) if mem_cap_source > 0 else 512
+        if requested_mb > max_allowed_mb:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Requested Redis memory ({requested_mb} MB) exceeds package limit ({max_allowed_mb} MB)",
+            )
     try:
         linux_user = site_users.linux_user_for_panel_username(current_user.username)
         res = pg_redis.provision_user_redis_socket(
             owner_id=current_user.id,
             linux_user=linux_user,
             owner_username=current_user.username,
-            memory_mb=payload.memory_mb,
+            memory_mb=requested_mb,
         )
     except (ValueError, RuntimeError) as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc

@@ -198,4 +198,7 @@ PART21 = {
     "Copy Secret": "Sao chép Secret",
     "Service": "Dịch vụ",
     "Environment": "Biến môi trường",
+    # v1.6.2: Security passkey step-up prompts
+    "Enter your current password to delete this passkey:": "Nhập mật khẩu hiện tại để xóa passkey này:",
+    "Enter the 6-digit code from your authenticator:": "Nhập mã 6 chữ số từ ứng dụng xác thực:",
 }

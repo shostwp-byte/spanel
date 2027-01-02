@@ -42,7 +42,6 @@ router = APIRouter(prefix="/migration", tags=["migration"])
 MIGRATIONS_BASE = Path("/var/backups/spanel/migrations")
 FALLBACK_MIGRATIONS_BASE = Path(tempfile.gettempdir()) / "spanel-migrations"
 JOBS_STATE_FILE = Path("/var/lib/spanel/migration-jobs.json")
-FALLBACK_JOBS_STATE_FILE = Path(tempfile.gettempdir()) / "spanel-migration-jobs.json"
 MAX_STORED_JOBS = 25
 
 
@@ -108,37 +107,46 @@ def _now_iso() -> str:
 
 def _load_persisted_jobs() -> None:
     global _jobs
-    for candidate in (JOBS_STATE_FILE, FALLBACK_JOBS_STATE_FILE):
-        if candidate.is_file():
-            try:
-                data = json.loads(candidate.read_text(encoding="utf-8", errors="ignore"))
-                if isinstance(data, dict):
-                    _jobs = data
-                    return
-            except Exception:
-                pass
+    if JOBS_STATE_FILE.is_file():
+        try:
+            data = json.loads(JOBS_STATE_FILE.read_text(encoding="utf-8", errors="ignore"))
+            if isinstance(data, dict):
+                _jobs = data
+        except Exception:
+            pass
 
 
 def _save_persisted_jobs() -> None:
     with _jobs_lock:
-        # Keep only the most recent MAX_STORED_JOBS
+        # Keep only the most recent MAX_STORED_JOBS and never persist plaintext credentials to disk.
         sorted_items = sorted(
             _jobs.items(),
             key=lambda kv: kv[1].get("created_at") or "",
             reverse=True,
         )[:MAX_STORED_JOBS]
         _jobs.clear()
+        sanitized: dict[str, dict] = {}
         for k, v in sorted_items:
             _jobs[k] = v
-        payload = json.dumps(_jobs, ensure_ascii=False, indent=2)
+            copy_v = dict(v)
+            copy_v["credentials"] = []
+            sanitized[k] = copy_v
+        payload = json.dumps(sanitized, ensure_ascii=False, indent=2)
 
-    for candidate in (JOBS_STATE_FILE, FALLBACK_JOBS_STATE_FILE):
+    try:
+        JOBS_STATE_FILE.parent.mkdir(parents=True, exist_ok=True)
+        tmp_path = JOBS_STATE_FILE.with_name(f".{JOBS_STATE_FILE.name}.tmp.{os.getpid()}")
+        flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC
+        if hasattr(os, "O_NOFOLLOW"):
+            flags |= os.O_NOFOLLOW
+        fd = os.open(str(tmp_path), flags, 0o600)
         try:
-            candidate.parent.mkdir(parents=True, exist_ok=True)
-            candidate.write_text(payload, encoding="utf-8")
-            return
-        except OSError:
-            continue
+            os.write(fd, payload.encode("utf-8"))
+        finally:
+            os.close(fd)
+        os.replace(tmp_path, JOBS_STATE_FILE)
+    except OSError:
+        pass
 
 
 _load_persisted_jobs()
@@ -180,29 +188,12 @@ def detect_archive_panel_type(filename: str) -> str:
 
 
 def _validate_public_host(hostname: str) -> str:
-    host = (hostname or "").strip().lower()
-    if not host or host in {"localhost", "localhost.localdomain", "127.0.0.1", "::1", "0.0.0.0"}:
-        raise HTTPException(status_code=400, detail="Loopback or empty host is not allowed")
+    from app.services import net_safety
+
     try:
-        ip_list = [ipaddress.ip_address(host)]
-    except ValueError:
-        try:
-            addr_info = socket.getaddrinfo(host, None)
-            ip_list = [ipaddress.ip_address(item[4][0].split("%")[0]) for item in addr_info]
-        except socket.gaierror as exc:
-            raise HTTPException(status_code=400, detail=f"Could not resolve hostname: {host}") from exc
-    for ip_obj in ip_list:
-        if (
-            ip_obj.is_loopback
-            or ip_obj.is_link_local
-            or ip_obj.is_multicast
-            or ip_obj.is_unspecified
-        ):
-            raise HTTPException(
-                status_code=400,
-                detail="Loopback or link-local IP addresses are not allowed",
-            )
-    return host
+        return net_safety.validate_public_host(hostname)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 def _validate_source_url(raw_url: Optional[str]) -> str:
@@ -327,7 +318,7 @@ def _download_via_sftp(
 @router.get("/backups")
 def list_migration_backups(current_user: User = Depends(get_current_user)):
     """List all backup archives available on the server for migration."""
-    ensure_role(current_user.role, Role.reseller)
+    ensure_role(current_user.role, Role.admin)
     from app.services import da_import
 
     items = da_import.list_da_backups()
@@ -346,7 +337,7 @@ async def upload_migration_backup(
     current_user: User = Depends(get_current_user),
 ):
     """Upload a cPanel, DirectAdmin, or Plesk backup archive to the server."""
-    ensure_role(current_user.role, Role.reseller)
+    ensure_role(current_user.role, Role.admin)
     from app.services import da_import
 
     da_import.ensure_backup_dir()
@@ -385,7 +376,7 @@ def delete_migration_backup(
     current_user: User = Depends(get_current_user),
 ):
     """Delete an uploaded backup archive from the migration directory."""
-    ensure_role(current_user.role, Role.reseller)
+    ensure_role(current_user.role, Role.admin)
     from app.services import da_import
 
     archive_path = body.get("archive_path", "")
@@ -409,7 +400,7 @@ def scan_migration_backup(
     current_user: User = Depends(get_current_user),
 ):
     """Scan a backup archive (cPanel, DirectAdmin, or Plesk) and preview all users, domains, DBs, and emails."""
-    ensure_role(current_user.role, Role.reseller)
+    ensure_role(current_user.role, Role.admin)
     from app.services import cpanel_import, da_import, plesk_import
 
     try:
@@ -632,7 +623,7 @@ def list_remote_panel_accounts(
     current_user: User = Depends(get_current_user),
 ):
     """Connect to a remote DirectAdmin, cPanel/WHM, or Plesk server and list its hosting accounts."""
-    ensure_role(current_user.role, Role.reseller)
+    ensure_role(current_user.role, Role.admin)
     panel = (payload.panel_type or "").strip().lower()
     if panel == "directadmin":
         accounts = _fetch_remote_da_accounts(payload)
@@ -656,7 +647,7 @@ def trigger_remote_panel_backup(
     current_user: User = Depends(get_current_user),
 ):
     """Trigger remote backup generation on DirectAdmin or cPanel/WHM for selected accounts."""
-    ensure_role(current_user.role, Role.reseller)
+    ensure_role(current_user.role, Role.admin)
     panel = (payload.panel_type or "").strip().lower()
     if not payload.accounts:
         raise HTTPException(status_code=400, detail="Hãy chọn ít nhất 1 tài khoản để tạo backup từ xa.")
@@ -770,7 +761,7 @@ def start_migration(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    ensure_role(current_user.role, Role.reseller)
+    ensure_role(current_user.role, Role.admin)
     from app.services import da_import
 
     panel_type = (payload.panel_type or "").strip().lower()
@@ -862,7 +853,9 @@ def start_migration(
                     progress="Đang tải file backup qua HTTP/HTTPS...",
                     percent=15,
                 )
-                subprocess.run(["wget", "-q", "-O", str(dest_archive), "--", validated_url], check=True, timeout=3600)
+                from app.services import net_safety
+
+                net_safety.download_public_url_to_file(validated_url, dest_archive)
                 if not dest_archive.exists() or dest_archive.stat().st_size == 0:
                     raise RuntimeError("File tải về từ URL bị rỗng hoặc không tồn tại.")
                 _append_job_log(
@@ -1046,7 +1039,7 @@ def start_migration(
 @router.get("/jobs")
 def list_migration_jobs(current_user: User = Depends(get_current_user)):
     """Return recent migration jobs for the current user (persisted across page reloads)."""
-    ensure_role(current_user.role, Role.reseller)
+    ensure_role(current_user.role, Role.admin)
     with _jobs_lock:
         items = [
             job for job in _jobs.values()
@@ -1058,7 +1051,7 @@ def list_migration_jobs(current_user: User = Depends(get_current_user)):
 
 @router.get("/status/{job_id}")
 def get_migration_status(job_id: str, current_user: User = Depends(get_current_user)):
-    ensure_role(current_user.role, Role.reseller)
+    ensure_role(current_user.role, Role.admin)
     with _jobs_lock:
         job = _jobs.get(job_id)
     if not job:

@@ -241,6 +241,12 @@ def _ftp_open(source: dict) -> ftplib.FTP:
     else:
         ftp = ftplib.FTP(timeout=TIMEOUT)  # nosec B321 - explicit user-selected plain FTP restore source
     host, port = source["host"], int(source.get("port") or DEFAULT_PORTS[source["protocol"]])
+    from app.services import net_safety
+
+    try:
+        net_safety.validate_public_host(host, port=port)
+    except ValueError as exc:
+        raise RestoreSourceError(str(exc)) from None
     try:
         ftp.connect(host, port)
     except (OSError, EOFError, ftplib.Error) as exc:

@@ -25,8 +25,11 @@ def create_phpmyadmin_token(db_user: str, db_password: str, db_name: str, server
     }, TOKEN_TTL_SECONDS)
 
 
-def create_panel_login_token(username: str) -> str:
-    return _create_token({"kind": "panel_login", "username": username}, PANEL_LOGIN_TTL_SECONDS)
+def create_panel_login_token(username: str, *, extra: Optional[dict] = None) -> str:
+    payload = {"kind": "panel_login", "username": username}
+    if extra:
+        payload.update(extra)
+    return _create_token(payload, PANEL_LOGIN_TTL_SECONDS)
 
 
 def _create_token(data: dict, ttl_seconds: int) -> str:

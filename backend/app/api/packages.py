@@ -461,15 +461,9 @@ def _validate_remote_url_candidates(raw_url: str, panel: str = "directadmin") ->
         elif panel == "plesk":
             port = 8443
 
-    try:
-        infos = socket.getaddrinfo(host, port or 443)
-        for info in infos:
-            ip_str = info[4][0]
-            ip_obj = ipaddress.ip_address(ip_str)
-            if ip_obj.is_loopback or ip_obj.is_link_local or ip_obj.is_multicast:
-                raise ValueError("Remote panel host resolves to a restricted address")
-    except socket.gaierror as exc:
-        raise ValueError(f"Cannot resolve hostname '{host}': {exc}")
+    from app.services import net_safety
+
+    net_safety.validate_public_host(host, port=port or 443)
 
     host_fmt = f"[{host}]" if ":" in host and not host.startswith("[") else host
     netloc = f"{host_fmt}:{port}" if port else host_fmt
@@ -560,6 +554,8 @@ def _http_fetch(
         if exc.code in (301, 302, 303, 307, 308):
             loc = str(exc.headers.get("Location") or "").strip()
             if loc:
+                from app.services import net_safety
+
                 full_loc = urllib.parse.urljoin(url, loc)
                 loc_parsed = urllib.parse.urlparse(full_loc)
                 loc_lower = full_loc.lower()
@@ -567,39 +563,22 @@ def _http_fetch(
                     raise RuntimeError(
                         "Authentication failed on remote panel: Invalid username, password, or Login Key."
                     )
-                # If remote panel redirected IP -> force_hostname, try keeping the direct IP connection
-                # with Host/Referer/Origin set to the redirected hostname first (bypasses Cloudflare/DNS issues),
-                # then fall back to following full_loc with Authorization preserved.
-                if (
+                # Re-validate every redirect hop against SSRF (blocks 302 -> loopback/private/metadata).
+                net_safety.validate_public_url(full_loc)
+                cross_host = bool(
                     loc_parsed.hostname
                     and parsed_u.hostname
                     and loc_parsed.hostname.lower() != parsed_u.hostname.lower()
-                    and "Host" not in req_headers
-                ):
-                    new_scheme = loc_parsed.scheme or parsed_u.scheme
-                    same_ip_url = urllib.parse.urlunparse(
-                        (new_scheme, parsed_u.netloc, parsed_u.path, parsed_u.params, parsed_u.query, "")
-                    )
-                    host_hdrs = {
-                        **headers,
-                        "Host": loc_parsed.netloc,
-                        "Referer": f"{new_scheme}://{loc_parsed.netloc}/",
-                        "Origin": f"{new_scheme}://{loc_parsed.netloc}",
-                    }
-                    try:
-                        return _http_fetch(
-                            same_ip_url,
-                            host_hdrs,
-                            data=data,
-                            verify_ssl=verify_ssl,
-                            include_origin=include_origin,
-                            _depth=_depth + 1,
-                        )
-                    except Exception:
-                        pass
+                )
+                # Strip credentials when redirecting to a different host so auth headers are never leaked.
+                next_headers = (
+                    {k: v for k, v in (headers or {}).items() if k.lower() not in {"authorization", "cookie"}}
+                    if cross_host
+                    else headers
+                )
                 return _http_fetch(
                     full_loc,
-                    headers,
+                    next_headers,
                     data=data,
                     verify_ssl=verify_ssl,
                     include_origin=include_origin,
@@ -1429,26 +1408,71 @@ def batch_import_packages(
             mysql_max_connections_per_hour=getattr(item, "mysql_max_connections_per_hour", 0),
         )
 
+        affected_users_for_cgroup: list[User] = []
+        is_reseller_caller = normalize_role(current_user.role) == Role.reseller
+        if is_reseller_caller:
+            from sqlalchemy.orm import selectinload
+
+            from app.api.users import (
+                _enforce_reseller_package_pool_bounds,
+                _enforce_reseller_quotas,
+                _enforce_reseller_resource_ceilings,
+            )
+
+            reseller_actor = (
+                db.query(User)
+                .options(selectinload(User.reseller_package), selectinload(User.package))
+                .filter(User.id == current_user.id)
+                .first()
+                or current_user
+            )
+
         if existing:
             for k, v in field_values.items():
                 setattr(existing, k, v)
+            if is_reseller_caller:
+                _enforce_reseller_package_pool_bounds(reseller_actor, existing)
+                _enforce_reseller_resource_ceilings(reseller_actor, existing)
             from app.api.users import _apply_package_limits
-            for u in db.query(User).filter(User.package_id == existing.id).all():
+            pkg_users = db.query(User).filter(User.package_id == existing.id).all()
+            for u in pkg_users:
                 _apply_package_limits(u, existing)
+            if is_reseller_caller:
+                sub_users_on_pkg = [u for u in pkg_users if u.reseller_id == reseller_actor.id]
+                if sub_users_on_pkg:
+                    probe = sub_users_on_pkg[0]
+                    _enforce_reseller_quotas(
+                        db,
+                        reseller_actor,
+                        target_website_limit=probe.website_limit,
+                        target_storage_mb=probe.storage_limit_mb,
+                        target_database_limit=existing.database_limit,
+                        is_create=False,
+                        exclude_user_id=probe.id,
+                    )
+            affected_users_for_cgroup.extend(pkg_users)
             updated_count += 1
             imported_names.append(existing.name)
         else:
             new_pkg = UserPackage(
                 name=target_name,
                 slug=item.slug,
-                owner_id=current_user.id if current_user.role == Role.reseller else None,
+                owner_id=current_user.id if is_reseller_caller else None,
                 **field_values,
             )
+            if is_reseller_caller:
+                _enforce_reseller_package_pool_bounds(reseller_actor, new_pkg)
+                _enforce_reseller_resource_ceilings(reseller_actor, new_pkg)
             db.add(new_pkg)
             created_count += 1
             imported_names.append(target_name)
 
     db.commit()
+    if updated_count > 0:
+        from app.services import resource_monitor
+        for u in db.query(User).filter(User.package_id.isnot(None)).all():
+            if u.package and u.package.name in imported_names:
+                resource_monitor.apply_user_cgroup_limits_async(u.id)
     log_action(
         db,
         current_user.id,
