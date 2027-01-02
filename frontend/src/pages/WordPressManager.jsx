@@ -47,6 +47,7 @@ import { useAppContext, WordPressIcon } from '../contexts/AppContext.jsx';
 import { PasswordField, PasswordResultBox, CopyPasswordButton } from '../components/PasswordField.jsx';
 import { PermissionsPolicyPanel } from '../components/PermissionsPolicyPanel.jsx';
 import { t } from '../i18n.js';
+import { registerTenantCacheReset } from '../utils/tenantSessionCache.js';
 import { confirmDialog } from '../components/ui/ConfirmDialog.jsx';
 import {
   DEFAULT_MAINTENANCE_MESSAGE,
@@ -65,6 +66,8 @@ export function invalidateWordPressToolkitCache(userId = null) {
     _wpToolkitSessionCache.clear();
   }
 }
+
+registerTenantCacheReset(() => invalidateWordPressToolkitCache());
 
 export function WordPressManagerPage({ request, websites = [], openWebsiteFileManager, navigateToPage }) {
   const { loading, setError, setNotice, phpVersions, loadPhpVersions, currentUser, packages } = useAppContext();

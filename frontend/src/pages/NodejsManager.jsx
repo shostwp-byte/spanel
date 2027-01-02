@@ -48,6 +48,7 @@ import {
 import { useAppContext } from '../contexts/AppContext.jsx';
 import { PasswordField, CopyPasswordButton, generateStrongPassword } from '../components/PasswordField.jsx';
 import { t } from '../i18n.js';
+import { registerTenantCacheReset } from '../utils/tenantSessionCache.js';
 import {
   MEMORY_PRESETS,
   NODE_SUPPORTED_MAJORS,
@@ -57,6 +58,7 @@ import {
 } from './managers/nodejsHelpers.jsx';
 
 let _nodejsToolkitSessionCache = {
+  userKey: '',
   loaded: false,
   instances: [],
   availableWebsites: [],
@@ -69,6 +71,7 @@ let _nodejsToolkitSessionCache = {
 
 export function clearNodejsToolkitSessionCache() {
   _nodejsToolkitSessionCache = {
+    userKey: '',
     loaded: false,
     instances: [],
     availableWebsites: [],
@@ -79,6 +82,8 @@ export function clearNodejsToolkitSessionCache() {
     curatedPackages: [],
   };
 }
+
+registerTenantCacheReset(clearNodejsToolkitSessionCache);
 
 function formatMemoryBytes(bytes) {
   const num = Number(bytes || 0);
@@ -95,6 +100,13 @@ export function NodejsManagerPage({
   navigateToPage: propNavigate,
 }) {
   const ctx = useAppContext() || {};
+  const cacheUserKey = String(ctx.currentUser?.id || ctx.currentUser?.username || '');
+  if (_nodejsToolkitSessionCache.userKey && cacheUserKey && _nodejsToolkitSessionCache.userKey !== cacheUserKey) {
+    clearNodejsToolkitSessionCache();
+  }
+  if (cacheUserKey && !_nodejsToolkitSessionCache.userKey) {
+    _nodejsToolkitSessionCache.userKey = cacheUserKey;
+  }
   const isAdmin = Boolean(ctx.actualRole === 'admin' || ctx.isAdmin);
   const request = propRequest || ctx.request;
   const websites = propWebsites || ctx.websites || [];

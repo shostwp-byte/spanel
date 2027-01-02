@@ -108,8 +108,8 @@ h1,h2,h3,h4{letter-spacing:0}
    neutral (class `secondary`) so the blue always marks the action that
    matters. */
 button,.button-link,.upload-button{height:36px;min-height:36px;padding:0 14px;font-size:13.5px;font-weight:600;border-radius:var(--radius-sm);gap:8px;transition:all 0.2s cubic-bezier(0.4, 0, 0.2, 1);cursor:pointer;border:1px solid transparent;background:var(--primary);color:var(--primary-contrast)}
-button:hover:not(:disabled),.button-link:hover:not(:disabled),.upload-button:hover:not(:disabled){transform:translateY(-1px);box-shadow:0 4px 12px var(--ring)}
-button:active:not(:disabled){transform:translateY(0);box-shadow:none}
+:where(button):hover:not(:disabled),.button-link:hover:not(:disabled),.upload-button:hover:not(:disabled){transform:translateY(-1px);box-shadow:0 4px 12px var(--ring)}
+:where(button):active:not(:disabled){transform:translateY(0);box-shadow:none}
 .mini{height:30px;min-height:30px;padding:0 10px;font-size:12.5px}
 .compact-btn{height:36px;min-height:36px}
 .secondary,.secondary-light{background:var(--surface);color:var(--text);border:1px solid var(--border)}

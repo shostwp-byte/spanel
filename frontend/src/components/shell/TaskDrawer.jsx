@@ -8,6 +8,7 @@ export function jobStatusTone(status) {
   if (status === 'failed') return 'danger';
   if (status === 'running') return 'primary';
   if (status === 'queued') return 'warning';
+  if (status === 'cancelled') return 'neutral';
   return 'neutral';
 }
 
@@ -16,6 +17,7 @@ export function jobStatusLabel(status) {
   if (status === 'failed') return t('Failed');
   if (status === 'running') return t('Running');
   if (status === 'queued') return t('Queued');
+  if (status === 'cancelled') return t('Cancelled');
   return String(status || '');
 }
 

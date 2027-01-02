@@ -150,9 +150,11 @@ export function SslPage({ request, loadCfZone, refreshAll, enableSsl, lockedDoma
             ? t('Wildcard (Cloudflare)')
             : "Let's Encrypt";
 
+    const isWorkspaceEmbedded = Boolean(lockedSite || normalizedLocked);
+
     return (
       <div className="da-domains-manager ssl-manager-page" id="ssl-manage">
-        {/* Top Bar: Breadcrumb on Left, Active Domain Context Pill on Right (matching Domains) */}
+        {!isWorkspaceEmbedded && (
         <div className="da-top-bar ssl-top-bar">
           <div className="ssl-breadcrumb">
             <button
@@ -171,9 +173,7 @@ export function SslPage({ request, loadCfZone, refreshAll, enableSsl, lockedDoma
             <span className="ssl-domain-picker-label">{t('Domain')}:</span>
             <div className="ssl-domain-pill">
               <Globe size={14} className="ssl-domain-pill-icon" />
-              {lockedSite || normalizedLocked ? (
-                <strong data-testid="ssl-locked-domain">{lockedSite?.domain || lockedDomain}</strong>
-              ) : websites.length === 0 ? (
+              {websites.length === 0 ? (
                 <span className="ssl-domain-pill-empty">{t('No domains yet.')}</span>
               ) : (
                 <select
@@ -191,10 +191,15 @@ export function SslPage({ request, loadCfZone, refreshAll, enableSsl, lockedDoma
             </div>
           </div>
         </div>
+        )}
 
         {/* Canvas Header Row: Title on Left + Primary Action Button on Right (matching Domains) */}
         <div className="da-page-header ssl-page-header">
-          <h2>{t('SSL Certificates')}</h2>
+          {isWorkspaceEmbedded ? (
+            <strong data-testid="ssl-locked-domain">{lockedSite?.domain || lockedDomain}</strong>
+          ) : (
+            <h2>{t('SSL Certificates')}</h2>
+          )}
           <div className="ssl-header-actions">
             <button
               type="button"
@@ -428,8 +433,8 @@ export function SslPage({ request, loadCfZone, refreshAll, enableSsl, lockedDoma
             )}
           </div>
 
-          {/* Flat DirectAdmin-Style Domains SSL Table (zero nested frames) */}
-          {websites.length > 0 && (
+          {/* Flat DirectAdmin-Style Domains SSL Table (hidden when locked to single domain inside SiteWorkspace) */}
+          {!isWorkspaceEmbedded && websites.length > 0 && (
             <div className="ssl-table-wrap">
               <table className="da-domains-table ssl-domains-table">
                 <thead>

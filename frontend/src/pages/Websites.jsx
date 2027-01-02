@@ -108,12 +108,6 @@ export function WebsitesPage({
   useEffect(() => { if (loadPhpVersions) loadPhpVersions({ silent: true }); }, []);
   useEffect(() => { loadWebsiteList(); }, [websiteSearch, currentUser?.id]);
   useEffect(() => {
-    if (websiteList.length === 0) {
-      const id = setInterval(() => loadWebsiteList(websiteSearch, false), 5000);
-      return () => clearInterval(id);
-    }
-  }, [websiteList, websiteSearch]);
-  useEffect(() => {
     if (logViewer) {
       const timer = setInterval(() => {
         loadWebsiteLog(logViewer.id, logViewer.kind, logViewer.lines, logViewer.domain);

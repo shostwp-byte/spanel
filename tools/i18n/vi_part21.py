@@ -198,7 +198,13 @@ PART21 = {
     "Copy Secret": "Sao chép Secret",
     "Service": "Dịch vụ",
     "Environment": "Biến môi trường",
-    # v1.6.2: Security passkey step-up prompts
+    # v1.6.2: Security passkey step-up prompts & UX audit fixes
     "Enter your current password to delete this passkey:": "Nhập mật khẩu hiện tại để xóa passkey này:",
     "Enter the 6-digit code from your authenticator:": "Nhập mã 6 chữ số từ ứng dụng xác thực:",
+    "Waiting for passkey verification...": "Đang chờ xác thực passkey...",
+    "Site Workspace": "Không gian quản trị Website",
+    "Connection URI copied.": "Đã sao chép chuỗi kết nối URI.",
+    "Socket path copied.": "Đã sao chép đường dẫn socket.",
+    "Cancelled": "Đã hủy",
+    "Managed automatically via Certbot timer": "Được gia hạn tự động qua bộ định thời Certbot",
 }

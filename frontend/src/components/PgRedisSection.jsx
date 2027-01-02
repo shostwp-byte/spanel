@@ -182,7 +182,7 @@ export function PgRedisSection({ request, setNotice, copyText, initialState = nu
             <button
               type="button"
               className="secondary-light"
-              onClick={() => copyText(lastSecret.uri, 'pg_redis_uri')}
+              onClick={() => copyText(lastSecret.uri, t('Connection URI copied.'))}
             >
               <Copy size={14} /> {t('Copy URI')}
             </button>
@@ -273,7 +273,7 @@ export function PgRedisSection({ request, setNotice, copyText, initialState = nu
                       <button
                         type="button"
                         className="mini secondary-light icon-only"
-                        onClick={() => copyText(redisSocket.socket_path, 'redis_socket_path')}
+                        onClick={() => copyText(redisSocket.socket_path, t('Socket path copied.'))}
                         title={t('Copy socket path')}
                       >
                         <Copy size={12} />

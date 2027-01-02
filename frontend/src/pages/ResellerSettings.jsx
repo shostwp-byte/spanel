@@ -239,11 +239,12 @@ export function ResellerSettingsPage({ request, API, panelSettings, setPanelSett
                         style={{
                           width: '26px',
                           height: '26px',
+                          minHeight: '26px',
                           borderRadius: '50%',
                           padding: 0,
                           background: preset.color,
-                          border: active ? '2px solid var(--text-main)' : '2px solid transparent',
-                          boxShadow: active ? '0 0 0 2px var(--surface-1)' : 'none',
+                          border: active ? '2px solid var(--text)' : '2px solid transparent',
+                          boxShadow: active ? '0 0 0 2px var(--surface)' : 'none',
                           cursor: 'pointer',
                         }}
                       />

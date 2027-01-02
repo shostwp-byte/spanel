@@ -69,7 +69,7 @@ button,.button-link,.upload-button{
   background:var(--primary);color:var(--primary-fg);border:1px solid transparent;
   font-size:13px;font-weight:700;line-height:1;box-shadow:none;
 }
-button:hover:not(:disabled),.button-link:hover,.upload-button:hover{background:var(--primary-hover);color:var(--primary-fg);box-shadow:none}
+:where(button):hover:not(:disabled),.button-link:hover,.upload-button:hover{background:var(--primary-hover);color:var(--primary-fg);box-shadow:none}
 button:disabled,.upload-button.disabled{background:var(--disabled-bg);color:var(--disabled-fg);border-color:var(--disabled-border);opacity:1;box-shadow:none}
 .danger{background:var(--danger);color:#fff}
 .danger:hover:not(:disabled){background:var(--danger-hover);color:#fff}

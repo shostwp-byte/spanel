@@ -156,7 +156,22 @@ export function ApplicationsPage({ page, request, API, setPage, isReseller, file
   }, [siteAppEdit, siteAppEditPlan]);
 
   function copyTextValue(text, msg) {
-    navigator.clipboard?.writeText(text);
+    if (navigator.clipboard?.writeText) {
+      navigator.clipboard.writeText(text).catch(() => {});
+    } else {
+      try {
+        const ta = document.createElement('textarea');
+        ta.value = String(text || '');
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand('copy');
+        document.body.removeChild(ta);
+      } catch {
+        // Ignore clipboard fallback errors
+      }
+    }
     setNotice(msg);
   }
 
