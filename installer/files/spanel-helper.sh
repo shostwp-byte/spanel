@@ -5860,7 +5860,7 @@ PY
     case "$rel_arg" in
       ""|"/"|/*|*$'\n'*|".."|"../"*|*"/.."|*"/../"*) deny "unsafe relative path: $rel_arg" ;;
     esac
-    python3 - "$HOME_ROOT" "$user" "$SPANEL_SITES_GROUP" "$root_target" "$rel_arg" "$mode_arg" "$SITE_DIR_MODE" <<'PY'
+    python3 -c '
 import grp, os, pwd, secrets, stat, sys
 
 home_root, username, groupname, root_target, rel_arg, mode_arg, dir_mode_oct = sys.argv[1:8]
@@ -5951,7 +5951,7 @@ try:
     os.replace(tmp_name, leaf, src_dir_fd=dfd, dst_dir_fd=dfd)
 finally:
     os.close(dfd)
-PY
+' "$HOME_ROOT" "$user" "$SPANEL_SITES_GROUP" "$root_target" "$rel_arg" "$mode_arg" "$SITE_DIR_MODE"
     ;;
 
   site-file-delete)
