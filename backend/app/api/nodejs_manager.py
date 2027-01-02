@@ -4346,10 +4346,12 @@ async def public_nodejs_webhook_deploy(
     site = db.query(Website).filter(Website.id == website_id).first()
     if not site:
         raise HTTPException(status_code=403, detail="Invalid or disabled webhook")
-    if not addons.is_installed("applications"):
+    if not addons.is_installed(addons.APPLICATION):
         raise HTTPException(status_code=403, detail="Application hosting addon is not installed")
     site_owner = db.query(User).filter(User.id == site.owner_id).first()
-    if site_owner is not None and not is_admin_role(getattr(site_owner, "role", None)):
+    if site_owner is None or not site_owner.is_active:
+        raise HTTPException(status_code=403, detail="Owner account is suspended")
+    if not is_admin_role(getattr(site_owner, "role", None)):
         if site_apps.app_limit_for(site_owner) == 0:
             raise HTTPException(
                 status_code=403,

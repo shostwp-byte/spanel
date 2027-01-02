@@ -85,8 +85,12 @@ async def mcp_endpoint(request: Request, db: Session = Depends(get_db)):
     if row is None:
         raise _unauthorised()
     owner = db.query(User).filter(User.id == row.user_id).first()
-    if owner is None:
+    if owner is None or not owner.is_active:
         raise _unauthorised()
+    from app.core.rate_limit import enforce_rate_limit
+    from starlette.concurrency import run_in_threadpool
+
+    enforce_rate_limit(request, "mcp_rpc", max_requests=60, window_seconds=60, key_suffix=str(owner.id))
     mcp.touch(db, row)
 
     try:
@@ -105,7 +109,7 @@ async def mcp_endpoint(request: Request, db: Session = Depends(get_db)):
         # the audit trail wants the address and client behind a change.
         request=request,
     )
-    answer = mcp.handle_payload(ctx, payload)
+    answer = await run_in_threadpool(mcp.handle_payload, ctx, payload)
     if answer is None:
         # Nothing but notifications. The specification says send no body.
         return Response(status_code=status.HTTP_202_ACCEPTED)

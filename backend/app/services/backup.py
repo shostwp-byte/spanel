@@ -8,6 +8,7 @@ from pathlib import Path
 import posixpath
 import re
 import secrets
+import shutil
 import tarfile
 import tempfile
 from typing import List, Optional
@@ -1496,11 +1497,38 @@ def restore_user_backup(
     check = verify_backup_integrity(archive, passphrase=passphrase)
     if not check["valid"]:
         raise ValueError(check["error"] or "Backup archive failed SHA-256 integrity check")
-    temp_decrypted: Optional[Path] = None
-    if is_encrypted_backup(archive):
-        temp_decrypted = archive.with_name(f".dec-{secrets.token_hex(4)}-{archive.name}")
-        archive = decrypt_backup_archive(archive, passphrase or "", output_path=temp_decrypted)
-        _write_sha256_sidecar(archive)
+    dec_tmp_dir: Optional[Path] = None
+    try:
+        if is_encrypted_backup(archive):
+            dec_tmp_dir = Path(tempfile.mkdtemp(prefix="spanel-user-dec-"))
+            os.chmod(dec_tmp_dir, 0o700)
+            temp_decrypted = dec_tmp_dir / archive.name
+            archive = decrypt_backup_archive(archive, passphrase or "", output_path=temp_decrypted)
+            _write_sha256_sidecar(archive)
+        return _restore_user_backup_inner(
+            db,
+            archive,
+            check,
+            mode=mode,
+            expected_username=expected_username,
+            require_new_user=require_new_user,
+            chain_files=chain_files,
+        )
+    finally:
+        if dec_tmp_dir is not None:
+            shutil.rmtree(dec_tmp_dir, ignore_errors=True)
+
+
+def _restore_user_backup_inner(
+    db,
+    archive: Path,
+    check: dict,
+    *,
+    mode: str,
+    expected_username: Optional[str],
+    require_new_user: bool,
+    chain_files: Optional[list[str]],
+) -> dict:
     manifest = read_backup_manifest(str(archive))
     if manifest.get("kind") not in RESTORABLE_BACKUP_KINDS:
         raise ValueError("This is not a spanel or opanel user backup")
@@ -1976,9 +2004,29 @@ def restore_backup(
     check = verify_backup_integrity(archive, passphrase=passphrase)
     if not check["valid"]:
         raise ValueError(check["error"] or "Backup archive failed SHA-256 integrity check")
-    if is_encrypted_backup(archive):
-        decrypt_backup_archive(archive, passphrase or "", replace_original=True)
+    orig_archive_dir = archive.parent
+    dec_tmp_dir: Optional[Path] = None
+    try:
+        if is_encrypted_backup(archive):
+            dec_tmp_dir = Path(tempfile.mkdtemp(prefix="spanel-site-dec-"))
+            os.chmod(dec_tmp_dir, 0o700)
+            archive = decrypt_backup_archive(
+                archive,
+                passphrase or "",
+                output_path=dec_tmp_dir / archive.name,
+                replace_original=False,
+            )
+        return _restore_website_backup_inner(website, archive, db, mode=mode, archive_dir=orig_archive_dir)
+    finally:
+        if dec_tmp_dir is not None:
+            shutil.rmtree(dec_tmp_dir, ignore_errors=True)
+
+
+def _restore_website_backup_inner(
+    website: Website, archive: Path, db, *, mode: str, archive_dir: Optional[Path] = None
+) -> str:
     destination = Path(website.root_path).resolve()
+    chain_parent = archive_dir or archive.parent
 
     site_manifest = _read_site_manifest(archive) or {}
     chain_layers: list[tuple[Path, list[str]]] = []
@@ -1989,7 +2037,7 @@ def restore_backup(
             cand = entry.get("local_name") or entry.get("remote_name")
             if not cand:
                 continue
-            cand_path = archive.parent / Path(str(cand)).name
+            cand_path = chain_parent / Path(str(cand)).name
             if not cand_path.is_file():
                 raise ValueError(f"Cannot restore incremental website backup: missing chain archive '{cand}'")
             lm = _read_site_manifest(cand_path) or {}

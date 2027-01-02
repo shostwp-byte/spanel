@@ -85,9 +85,15 @@ def get_custombuild_status(
         php_usage[ver] = php_usage.get(ver, 0) + 1
 
     try:
-        runtimes = site_apps_service.runtime_status()
+        runtimes = {
+            "node": {
+                "installed": [int(v) for v in site_apps_service.installed_node_majors() if str(v).isdigit()],
+                "supported": [18, 20, 22, 24],
+            },
+            "docker": site_apps_service.docker_status(),
+        }
     except Exception:
-        runtimes = {"node": {"installed": [], "supported": [18, 20, 22]}, "docker": {"installed": False, "version": ""}}
+        runtimes = {"node": {"installed": [], "supported": [18, 20, 22, 24]}, "docker": {"installed": False, "version": ""}}
 
     try:
         addons_state = addons_service.state(can_manage=True)
@@ -316,13 +322,13 @@ def run_custombuild_action(
 
         if action == "install_docker":
             res = site_apps_service.install_docker()
-            out = res.get("output") or "Docker runtime installed."
+            out = (res.get("output") if isinstance(res, dict) else str(res or "")) or "Docker runtime installed."
             entry = _append_log("Install Docker Engine", out, "ok")
             return {"message": "Docker runtime installed.", "log": entry}
 
         if action == "install_node":
-            res = site_apps_service.install_node(int(target))
-            out = res.get("output") or f"Node.js {target} LTS installed."
+            res = site_apps_service.install_node(str(target))
+            out = (res.get("output") if isinstance(res, dict) else str(res or "")) or f"Node.js {target} LTS installed."
             entry = _append_log(f"Install Node.js {target}", out, "ok")
             return {"message": f"Node.js {target} installed.", "log": entry}
 

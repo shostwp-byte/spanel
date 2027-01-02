@@ -1406,12 +1406,15 @@ def install_wp_instance(
     if not WP_PREFIX_RE.fullmatch(table_prefix):
         table_prefix = "wp_sp_"
 
-    # 0. Enforce owner website & database quota before installing
+    # 0. Enforce owner website, storage & database quota before installing
     from app.api.databases import enforce_user_database_limit
+    from app.services import storage_quota
 
     site_owner = db.query(User).filter(User.id == site.owner_id).first()
     if site_owner is None or not hasattr(site_owner, "role"):
         site_owner = current_user
+    if not is_admin_role(getattr(site_owner, "role", None)):
+        storage_quota.enforce_user_storage_quota(db, site_owner)
     subpath_clean_install = (payload.subpath or "").strip("/")
     if not subpath_clean_install:
         try:
@@ -3588,9 +3591,12 @@ def create_wordpress_staging(
     current_user: User = Depends(get_current_user),
 ):
     """PR-20 / R26: Clone a live WordPress site into an isolated staging subpath or subdomain."""
-    from app.services import job_queue
+    from app.services import job_queue, storage_quota
 
     site = _get_accessible_website(website_id, db, current_user)
+    staging_owner = db.query(User).filter(User.id == site.owner_id).first() or current_user
+    if not is_admin_role(getattr(staging_owner, "role", None)):
+        storage_quota.enforce_user_storage_quota(db, staging_owner)
     state = _load_toolkit_state()
     inst = state.setdefault("instances", {}).setdefault(str(site.id), {"installed": True})
 
