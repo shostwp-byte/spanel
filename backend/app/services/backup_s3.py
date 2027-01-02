@@ -128,6 +128,12 @@ def _client(target):
     endpoint = (target.endpoint or "").strip()
     if not endpoint:
         raise S3Error("This target has no endpoint")
+    from app.services import net_safety
+
+    try:
+        net_safety.validate_public_host(net_safety.extract_host_from_endpoint(endpoint))
+    except ValueError as exc:
+        raise S3Error(str(exc)) from exc
     # minio wants host[:port], never a scheme; `secure` carries http vs https.
     endpoint = re.sub(r"^https?://", "", endpoint).rstrip("/")
     if not target.bucket:

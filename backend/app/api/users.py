@@ -1,7 +1,7 @@
 import json
 from datetime import datetime
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, Form, HTTPException, Query, Request
 from sqlalchemy.orm import Session
 from sqlalchemy.orm import selectinload
 from typing import List, Optional
@@ -1179,27 +1179,50 @@ def list_audit(
 
 
 @router.post("/{user_id}/impersonate")
-def impersonate_user(user_id: int, request: Request, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
+def impersonate_user(
+    user_id: int,
+    request: Request,
+    otp: str = Form(default=""),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
     enforce_rate_limit(request, "users_impersonate", max_requests=15, window_seconds=60, key_suffix=str(current_user.id))
     ensure_role(current_user.role, Role.reseller)
     query = db.query(User).filter(User.id == user_id)
     if normalize_role(current_user.role) == Role.reseller:
         query = query.filter(User.reseller_id == current_user.id)
-    
+
     user = query.first()
     if not user:
         raise HTTPException(status_code=404, detail="User not found")
-        
+
     if user.id == current_user.id:
         raise HTTPException(status_code=400, detail="Cannot impersonate yourself")
-        
+
     if normalize_role(current_user.role) == Role.reseller and normalize_role(user.role) != Role.end_user:
         raise HTTPException(status_code=403, detail="Resellers can only impersonate end users")
-        
+
+    # SEC-P1-02: Enforce the same TOTP step-up as POST /api/auth/impersonate/{user_id}.
+    if current_user.totp_enabled:
+        from app.api.auth import _verify_totp
+
+        code = (otp or request.headers.get("X-SPanel-OTP") or "").strip()
+        if not code:
+            raise HTTPException(status_code=401, detail="Two-factor authentication code required")
+        if not _verify_totp(current_user, code):
+            raise HTTPException(status_code=401, detail="Invalid authentication code")
+
     from app.services.sso_tokens import create_panel_login_token
-    token = create_panel_login_token(user.username)
+    token = create_panel_login_token(
+        user.username,
+        extra={
+            "imp_by": current_user.id,
+            "imp_user": current_user.username,
+            "imp_tv": int(current_user.token_version or 0),
+        },
+    )
     log_action(db, current_user.id, "impersonate_user", user.username, request=request)
-    
+
     return {"login_url": f"/api/auth/sso/{token}"}
 
 @router.post("/move")

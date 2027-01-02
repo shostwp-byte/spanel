@@ -1106,9 +1106,13 @@ def _delete_existing_domain(db, domain: str) -> bool:
 
 
 def _delete_existing_user(db, username: str) -> bool:
+    from app.core.permissions import Role, normalize_role
+
     user = db.query(User).filter(User.username == username).first()
     if not user:
         return False
+    if normalize_role(user.role) in {Role.admin, Role.reseller}:
+        raise ValueError(f"Refusing to delete or overwrite privileged account '{username}'")
     _log(f"  deleting existing user before import: {username}")
     for website in db.query(Website).filter(Website.owner_id == user.id).order_by(Website.id.asc()).all():
         _delete_website_record(db, website)

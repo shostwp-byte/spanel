@@ -64,7 +64,22 @@ export function SecurityPage({ request, currentUser, setCurrentUser }) {
 
   async function removePasskey(credential) {
     if (!(await confirmDialog(`Delete passkey ${credential.name}? That device will no longer be able to sign in.`))) return;
-    await request(`/auth/passkey/credentials/${credential.id}`, { method: 'DELETE' }, t('Deleting passkey...'));
+    const currentPassword = await promptDialog({
+      message: t('Enter your current password to delete this passkey:'),
+      inputType: 'password',
+    });
+    if (!currentPassword) return;
+    const payload = { current_password: currentPassword };
+    if (currentUser?.totp_enabled) {
+      const code = await promptDialog(t('Enter the 6-digit code from your authenticator:'));
+      if (!code) return;
+      payload.code = code.trim();
+    }
+    await request(
+      `/auth/passkey/credentials/${credential.id}`,
+      { method: 'DELETE', body: JSON.stringify(payload) },
+      t('Deleting passkey...'),
+    );
     await loadPasskeyStatus();
   }
 

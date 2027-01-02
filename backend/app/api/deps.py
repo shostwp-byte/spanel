@@ -52,9 +52,9 @@ def _user_from_token(token: str, db: Session) -> tuple[User, dict]:
     if user is None:
         raise credentials_exception
     # Impersonated sessions (admin "Login as") may target suspended users.
-    # The `imp` claim is only set by the impersonate endpoint which already
-    # verified the caller is an admin, so the bypass is safe.
-    if not user.is_active and not payload.get("imp"):
+    # Require both `imp` and a verified actor (`imp_by`) so plain SSO tokens
+    # cannot bypass account suspension.
+    if not user.is_active and not (payload.get("imp") and payload.get("imp_by") is not None):
         raise credentials_exception
     if (user.token_version or 0) != token_version:
         raise credentials_exception

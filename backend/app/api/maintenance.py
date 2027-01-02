@@ -1329,14 +1329,34 @@ def create_sftp_target(
     )
 
     if payload.kind == "s3":
+        from app.services import net_safety
+
+        try:
+            net_safety.validate_public_host(net_safety.extract_host_from_endpoint(payload.endpoint or ""))
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
         try:
             backup_s3.check(target)
         except backup_s3.S3Error as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
     elif payload.kind == "gdrive" or payload.kind in backup_remote.FTP_KINDS:
+        if payload.kind in backup_remote.FTP_KINDS:
+            from app.services import net_safety
+
+            try:
+                net_safety.validate_public_host(payload.host or "", port=payload.port)
+            except ValueError as exc:
+                raise HTTPException(status_code=400, detail=str(exc)) from exc
         try:
             backup_remote.check(target)
         except backup_remote.RemoteError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+    elif payload.kind == "sftp":
+        from app.services import net_safety
+
+        try:
+            net_safety.validate_public_host(payload.host or "", port=payload.port)
+        except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     db.add(target)

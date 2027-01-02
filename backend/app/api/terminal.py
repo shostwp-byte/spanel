@@ -116,15 +116,21 @@ def _reap_pty_process(proc) -> None:
 def _origin_allowed(websocket: WebSocket) -> bool:
     origin = (websocket.headers.get("origin") or "").rstrip("/")
     if not origin:
-        return True
-    origin_host = (urlparse(origin).netloc or "").lower()
+        return False
+    parsed_origin = urlparse(origin)
+    origin_scheme = (parsed_origin.scheme or "").lower()
+    origin_host = (parsed_origin.netloc or "").lower()
+    if origin_scheme not in {"http", "https"} or not origin_host:
+        return False
     request_host = (websocket.headers.get("host") or "").lower()
-    if origin_host and request_host and origin_host == request_host:
+    req_scheme = (websocket.url.scheme or "").lower()
+    expected_scheme = "https" if req_scheme in {"wss", "https"} else "http"
+    if request_host and origin_host == request_host and origin_scheme == expected_scheme:
         return True
-    allowed = {item.rstrip("/") for item in settings.cors_origins}
+    allowed = {item.rstrip("/").lower() for item in settings.cors_origins if item}
     if settings.panel_url:
-        allowed.add(settings.panel_url.rstrip("/"))
-    return not allowed or origin in allowed
+        allowed.add(settings.panel_url.rstrip("/").lower())
+    return origin.lower() in allowed
 
 
 def _current_user_from_session_cookie(websocket: WebSocket, db: Session) -> User | None:
@@ -275,6 +281,7 @@ async def terminal_websocket(
         username = payload.get("sub")
         token_version = int(payload.get("tv", 0))
         jti = payload.get("jti")
+        token_exp = payload.get("exp")
         if not username:
             await websocket.close(code=4001, reason="Invalid token: missing username")
             return
@@ -422,18 +429,32 @@ async def terminal_websocket(
             last_recheck = loop.time()
 
             def _is_session_still_authorized() -> bool:
+                import time as _time
+
+                if token_exp is not None:
+                    try:
+                        if _time.time() >= float(token_exp):
+                            return False
+                    except (TypeError, ValueError):
+                        return False
                 db.expire_all()
                 fresh_user = db.query(User).filter(User.id == current_user.id).first()
                 revoked = bool(
                     jti and db.query(RevokedToken.id).filter(RevokedToken.jti == jti).first()
                 )
-                return not (
+                if (
                     fresh_user is None
                     or not fresh_user.is_active
                     or (fresh_user.token_version or 0) != token_version
                     or revoked
                     or not may_use_terminal(fresh_user)
-                )
+                ):
+                    return False
+                if not is_admin_role(fresh_user.role):
+                    fresh_site = db.query(Website).filter(Website.id == website_id).first()
+                    if fresh_site is None or fresh_site.owner_id != fresh_user.id:
+                        return False
+                return True
 
             while True:
                 now = loop.time()
@@ -511,9 +532,59 @@ async def terminal_websocket(
     await websocket.send_json({"type": "mode", "mode": "line"})
     await websocket.send_json({"type": "cwd", "data": cwd})
 
+    line_loop = asyncio.get_running_loop()
+    line_last_activity = line_loop.time()
+    line_last_recheck = line_loop.time()
+
+    def _is_line_session_authorized() -> bool:
+        import time as _time
+
+        if token_exp is not None:
+            try:
+                if _time.time() >= float(token_exp):
+                    return False
+            except (TypeError, ValueError):
+                return False
+        db.expire_all()
+        fresh_user = db.query(User).filter(User.id == current_user.id).first()
+        revoked = bool(jti and db.query(RevokedToken.id).filter(RevokedToken.jti == jti).first())
+        if (
+            fresh_user is None
+            or not fresh_user.is_active
+            or (fresh_user.token_version or 0) != token_version
+            or revoked
+            or not may_use_terminal(fresh_user)
+        ):
+            return False
+        if not is_admin_role(fresh_user.role):
+            fresh_site = db.query(Website).filter(Website.id == website_id).first()
+            if fresh_site is None or fresh_site.owner_id != fresh_user.id:
+                return False
+        return True
+
     try:
         while True:
-            message = await websocket.receive_text()
+            now = line_loop.time()
+            if now - line_last_activity >= PTY_IDLE_TIMEOUT_SECONDS:
+                await websocket.close(code=4008, reason="Terminal session idle timeout")
+                break
+            if now - line_last_recheck >= PTY_RECHECK_INTERVAL_SECONDS:
+                line_last_recheck = now
+                if not _is_line_session_authorized():
+                    await websocket.close(code=4001, reason="Terminal authorization revoked")
+                    break
+            wait_slice = max(
+                0.5,
+                min(
+                    PTY_RECHECK_INTERVAL_SECONDS - (now - line_last_recheck),
+                    PTY_IDLE_TIMEOUT_SECONDS - (now - line_last_activity),
+                ),
+            )
+            try:
+                message = await asyncio.wait_for(websocket.receive_text(), timeout=wait_slice)
+            except asyncio.TimeoutError:
+                continue
+            line_last_activity = line_loop.time()
 
             try:
                 msg = json.loads(message)

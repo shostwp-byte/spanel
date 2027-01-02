@@ -70,6 +70,12 @@ def ftp_source(target) -> dict:
 
 
 def _ftp(target) -> ftplib.FTP:
+    from app.services import net_safety
+
+    try:
+        net_safety.validate_public_host(target.host or "", port=target.port)
+    except ValueError as exc:
+        raise RemoteError(str(exc)) from None
     try:
         return restore_sources._ftp_open(ftp_source(target))
     except restore_sources.RestoreSourceError as exc:
