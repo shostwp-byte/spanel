@@ -750,6 +750,9 @@ class WordPressManagerOverhaulTests(unittest.TestCase):
     def test_7_fast_instance_list_cache_and_no_missing_file_subprocesses(self):
         test_fast_instance_list_cache_and_no_missing_file_subprocesses()
 
+    def test_8_optimize_db_uses_native_backend_and_filters_open_basedir_warnings(self):
+        test_optimize_db_uses_native_backend_and_filters_open_basedir_warnings()
+
 
 def test_fast_instance_list_cache_and_no_missing_file_subprocesses():
     fe_src = (REPO_ROOT / "frontend" / "src" / "pages" / "WordPressManager.jsx").read_text(encoding="utf-8")
@@ -891,114 +894,118 @@ def test_fast_instance_list_cache_and_no_missing_file_subprocesses():
             db.close()
             test_engine.dispose()
 
-    def test_optimize_db_uses_native_backend_and_filters_open_basedir_warnings(self):
-        from pathlib import Path
-        from types import SimpleNamespace
-        from fastapi import HTTPException
-        from sqlalchemy import create_engine
-        from sqlalchemy.orm import sessionmaker
-        from app.api import wordpress_manager
-        from app.core.config import settings
-        from app.core.database import Base
-        from app.models.entities import DatabaseAccount, User, Website
-        from app.services import db_backends
 
-        # 1. _require_wp_cli_ok skips noisy PHP Warning: open_basedir lines and surfaces real Error:
-        orig_dry = settings.command_dry_run
-        settings.command_dry_run = False
+def test_optimize_db_uses_native_backend_and_filters_open_basedir_warnings():
+    from pathlib import Path
+    from types import SimpleNamespace
+    from fastapi import HTTPException
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import sessionmaker
+    from app.api import wordpress_manager
+    from app.core.config import settings
+    from app.core.database import Base
+    from app.models.entities import DatabaseAccount, User, Website
+    from app.services import db_backends
+
+    # 1. _require_wp_cli_ok skips noisy PHP Warning: open_basedir lines and surfaces real Error:
+    orig_dry = settings.command_dry_run
+    settings.command_dry_run = False
+    try:
+        noisy = SimpleNamespace(
+            returncode=1,
+            stdout="",
+            stderr=(
+                "PHP Warning: is_readable(): open_basedir restriction in effect. "
+                "File(/home) is not within the allowed path(s): (/home/ftil286:/tmp)\n"
+                "Error: Failed to connect to database server.\n"
+            ),
+        )
         try:
-            noisy = SimpleNamespace(
-                returncode=1,
-                stdout="",
-                stderr=(
-                    "PHP Warning: is_readable(): open_basedir restriction in effect. "
-                    "File(/home) is not within the allowed path(s): (/home/ftil286:/tmp)\n"
-                    "Error: Failed to connect to database server.\n"
-                ),
+            wordpress_manager._require_wp_cli_ok(noisy, "Tối ưu hóa cơ sở dữ liệu WordPress")
+            raise AssertionError("expected HTTPException")
+        except HTTPException as exc:
+            assert "Error: Failed to connect to database server." in exc.detail
+            assert "open_basedir restriction" not in exc.detail
+    finally:
+        settings.command_dry_run = orig_dry
+
+    # 2. execute_wp_tool(action='optimize_db') uses native db_backends.backend_for().optimize()
+    test_engine = create_engine("sqlite:///:memory:", connect_args={"check_same_thread": False})
+    Base.metadata.create_all(bind=test_engine)
+    db = sessionmaker(bind=test_engine)()
+    try:
+        owner = User(username="ftil286", email="ftil286@example.com", hashed_password="x", role="end_user")
+        db.add(owner)
+        db.commit()
+        db.refresh(owner)
+
+        site = Website(
+            domain="ftil.example.com",
+            owner_id=owner.id,
+            root_path="/home/ftil286/ftil.example.com",
+            document_root="public_html",
+            linux_user="ftil286",
+            php_version="8.3",
+            app_type="wordpress",
+        )
+        db.add(site)
+        db.commit()
+        db.refresh(site)
+
+        db_acc = DatabaseAccount(
+            owner_id=owner.id,
+            website_id=site.id,
+            db_name="ftil286_wp",
+            db_user="ftil286_wp",
+            db_password="x",
+        )
+        db.add(db_acc)
+        db.commit()
+        db.refresh(db_acc)
+
+        optimized_dbs = []
+        wp_cli_called = []
+
+        class _FakeBackend:
+            def optimize(self, db_name, *, repair_non_innodb=False):
+                optimized_dbs.append((db_name, repair_non_innodb))
+                return {"optimized_tables": 14, "repaired_tables": 0, "db_name": db_name}
+
+        with (
+            patch.object(wordpress_manager, "_load_toolkit_state", return_value={"instances": {}}),
+            patch.object(
+                wordpress_manager,
+                "_read_wp_file_text",
+                return_value="define('DB_NAME', 'ftil286_wp');",
+            ),
+            patch.object(db_backends, "backend_for", return_value=_FakeBackend()),
+            patch.object(
+                wordpress_manager,
+                "_run_wp_cli",
+                side_effect=lambda *a, **kw: wp_cli_called.append(a),
+            ),
+        ):
+            res = wordpress_manager.execute_wp_tool(
+                site.id,
+                wordpress_manager.WpToolsActionPayload(action="optimize_db"),
+                db=db,
+                current_user=owner,
             )
-            with self.assertRaises(HTTPException) as ctx:
-                wordpress_manager._require_wp_cli_ok(noisy, "Tối ưu hóa cơ sở dữ liệu WordPress")
-            self.assertIn("Error: Failed to connect to database server.", ctx.exception.detail)
-            self.assertNotIn("open_basedir restriction", ctx.exception.detail)
-        finally:
-            settings.command_dry_run = orig_dry
+        assert optimized_dbs == [("ftil286_wp", True)]
+        assert wp_cli_called == []
+        assert "14 bảng" in res["message"]
 
-        # 2. execute_wp_tool(action='optimize_db') uses native db_backends.backend_for().optimize()
-        test_engine = create_engine("sqlite:///:memory:", connect_args={"check_same_thread": False})
-        Base.metadata.create_all(bind=test_engine)
-        db = sessionmaker(bind=test_engine)()
-        try:
-            owner = User(username="ftil286", email="ftil286@example.com", hashed_password="x", role="end_user")
-            db.add(owner)
-            db.commit()
-            db.refresh(owner)
-
-            site = Website(
-                domain="ftil.example.com",
-                owner_id=owner.id,
-                root_path="/home/ftil286/ftil.example.com",
-                document_root="public_html",
-                linux_user="ftil286",
-                php_version="8.3",
-                app_type="wordpress",
-            )
-            db.add(site)
-            db.commit()
-            db.refresh(site)
-
-            db_acc = DatabaseAccount(
-                owner_id=owner.id,
-                website_id=site.id,
-                db_name="ftil286_wp",
-                db_user="ftil286_wp",
-            )
-            db.add(db_acc)
-            db.commit()
-            db.refresh(db_acc)
-
-            optimized_dbs = []
-            wp_cli_called = []
-
-            class _FakeBackend:
-                def optimize(self, db_name):
-                    optimized_dbs.append(db_name)
-                    return {"optimized_tables": 14, "db_name": db_name}
-
-            with (
-                patch.object(wordpress_manager, "_load_toolkit_state", return_value={"instances": {}}),
-                patch.object(
-                    wordpress_manager,
-                    "_read_wp_file_text",
-                    return_value="define('DB_NAME', 'ftil286_wp');",
-                ),
-                patch.object(db_backends, "backend_for", return_value=_FakeBackend()),
-                patch.object(
-                    wordpress_manager,
-                    "_run_wp_cli",
-                    side_effect=lambda *a, **kw: wp_cli_called.append(a),
-                ),
-            ):
-                res = wordpress_manager.execute_wp_tool(
-                    site.id,
-                    wordpress_manager.WpToolsActionPayload(action="optimize_db"),
-                    db=db,
-                    current_user=owner,
-                )
-            self.assertEqual(optimized_dbs, ["ftil286_wp"])
-            self.assertEqual(wp_cli_called, [])
-            self.assertIn("14 bảng", res["message"])
-
-            # 3. Helper wp-site keeps open_basedir confinement and silences log_errors stderr spam
-            helper_text = (Path(__file__).resolve().parents[1] / "installer" / "files" / "spanel-helper.sh").read_text(
-                encoding="utf-8"
-            )
-            self.assertIn(
-                'WP_CLI_PHP_ARGS="-d pcre.jit=0 -d display_errors=0 -d log_errors=0 -d open_basedir=$wp_site_basedir"',
-                helper_text,
-            )
-        finally:
-            db.close()
-            test_engine.dispose()
+        # 3. Helper wp-site keeps open_basedir confinement and keeps log_errors=1 (P3-3)
+        helper_text = (Path(__file__).resolve().parents[1] / "installer" / "files" / "spanel-helper.sh").read_text(
+            encoding="utf-8"
+        )
+        assert (
+            'WP_CLI_PHP_ARGS="-d pcre.jit=0 -d display_errors=0 -d log_errors=1 -d open_basedir=$wp_site_basedir"'
+            in helper_text
+        )
+    finally:
+        db.close()
+        test_engine.dispose()
 
 
 if __name__ == "__main__":

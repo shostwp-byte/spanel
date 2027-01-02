@@ -686,16 +686,90 @@ def get_database_tables_breakdown(db_name: str) -> list[dict]:
     return items
 
 
-def optimize_database(db_name: str) -> dict:
-    """Run OPTIMIZE TABLE on tables in db_name to reclaim fragmented InnoDB/MyISAM space."""
+def _list_tables_for_optimize(safe_db: str, limit: int = 200) -> list[tuple[str, str]]:
+    """Query up to *limit* tables with their storage engine directly (strict check=True)."""
+    if settings.command_dry_run:
+        return []
+    sql = (
+        "SELECT TABLE_NAME, IFNULL(ENGINE, 'InnoDB') "
+        f"FROM information_schema.TABLES WHERE TABLE_SCHEMA = {_quote_sql_string(safe_db)} "
+        "AND TABLE_TYPE = 'BASE TABLE' "
+        f"ORDER BY (IFNULL(DATA_LENGTH, 0) + IFNULL(INDEX_LENGTH, 0)) DESC LIMIT {int(limit)};\n"
+    )
+    res = _run_sql(sql, check=False)
+    if res.returncode != 0:
+        err = (res.stderr or res.stdout or "Failed to list database tables").strip()
+        raise RuntimeError(err[-400:])
+    tables: list[tuple[str, str]] = []
+    for idx, line in enumerate((res.stdout or "").splitlines()):
+        parts = line.split("\t")
+        if len(parts) < 2:
+            continue
+        if idx == 0 and parts[0] == "TABLE_NAME":
+            continue
+        tname = parts[0].strip()
+        engine = (parts[1] or "InnoDB").strip()
+        if tname and IDENTIFIER_CHARS.issuperset(tname.lower()):
+            tables.append((tname, engine))
+    return tables
+
+
+def _parse_optimize_output(stdout: str, fallback_count: int) -> tuple[int, list[str]]:
+    """Inspect MariaDB OPTIMIZE TABLE tab-separated output (Table, Op, Msg_type, Msg_text)."""
+    ok_tables: set[str] = set()
+    errors: list[str] = []
+    saw_rows = False
+    for line in (stdout or "").splitlines():
+        parts = line.split("\t")
+        if len(parts) < 4:
+            continue
+        tbl, op, msg_type, msg_text = (p.strip() for p in parts[:4])
+        if tbl == "Table" and op == "Op":
+            continue
+        saw_rows = True
+        mt = msg_type.lower()
+        if mt == "error":
+            errors.append(f"{tbl}: {msg_text}")
+        elif mt == "status" and msg_text.lower() in {"ok", "table is already up to date"}:
+            ok_tables.add(tbl)
+    if not saw_rows:
+        return fallback_count, errors
+    return len(ok_tables), errors
+
+
+def optimize_database(db_name: str, *, repair_non_innodb: bool = False) -> dict:
+    """Run OPTIMIZE TABLE (and optional REPAIR TABLE for MyISAM/Aria) on up to 200 tables."""
     safe_db = _reject_reserved_database(db_name)
-    tables = get_database_tables_breakdown(safe_db)
+    if settings.command_dry_run:
+        return {"optimized_tables": 0, "repaired_tables": 0, "db_name": safe_db}
+    tables = _list_tables_for_optimize(safe_db, limit=200)
     if not tables:
-        return {"optimized_tables": 0, "db_name": safe_db}
-    stmts = [f"OPTIMIZE TABLE {_quote_identifier(safe_db)}.{_quote_identifier(t['table_name'])};" for t in tables[:200] if IDENTIFIER_CHARS.issuperset(t['table_name'].lower())]
-    if stmts:
-        _run_sql("\n".join(stmts) + "\n", check=False)
-    return {"optimized_tables": len(stmts), "db_name": safe_db}
+        return {"optimized_tables": 0, "repaired_tables": 0, "db_name": safe_db}
+
+    repaired_count = 0
+    if repair_non_innodb:
+        repair_stmts = [
+            f"REPAIR TABLE {_quote_identifier(safe_db)}.{_quote_identifier(tname)};"
+            for tname, engine in tables
+            if engine.lower() in {"myisam", "aria"}
+        ]
+        if repair_stmts:
+            rep_res = _run_sql("\n".join(repair_stmts) + "\n", check=False)
+            if rep_res.returncode != 0:
+                err = (rep_res.stderr or rep_res.stdout or "REPAIR TABLE failed").strip()
+                raise RuntimeError(err[-400:])
+            repaired_count = len(repair_stmts)
+
+    stmts = [f"OPTIMIZE TABLE {_quote_identifier(safe_db)}.{_quote_identifier(tname)};" for tname, _ in tables]
+    res = _run_sql("\n".join(stmts) + "\n", check=False)
+    if res.returncode != 0:
+        err = (res.stderr or res.stdout or "OPTIMIZE TABLE failed").strip()
+        raise RuntimeError(err[-400:])
+
+    ok_count, errors = _parse_optimize_output(res.stdout or "", fallback_count=len(stmts))
+    if errors:
+        raise RuntimeError("; ".join(errors[:5])[:400])
+    return {"optimized_tables": ok_count, "repaired_tables": repaired_count, "db_name": safe_db}
 
 
 

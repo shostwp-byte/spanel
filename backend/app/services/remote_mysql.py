@@ -561,18 +561,45 @@ class RemoteMySQLBackend:
             })
         return items
 
-    def optimize(self, db_name: str) -> dict:
+    def optimize(self, db_name: str, *, repair_non_innodb: bool = False) -> dict:
         db_name = mariadb._validate_identifier(db_name)
-        # Table names are case sensitive on a Linux server, so only the ones
-        # that are already plain identifiers are named back to it.
-        tables = [t["table_name"] for t in self.tables_breakdown(db_name)[:30]
-                  if t["table_name"] and mariadb.IDENTIFIER_CHARS.issuperset(t["table_name"])]
-        if tables:
-            with admin_cursor(self.host, read_timeout=LONG_QUERY_TIMEOUT) as cur:
-                for table in tables:
-                    cur.execute(f"OPTIMIZE TABLE {_qi(db_name)}.{_qi(table)}")
+        with admin_cursor(self.host, read_timeout=LONG_QUERY_TIMEOUT) as cur:
+            cur.execute(
+                "SELECT TABLE_NAME, IFNULL(ENGINE, 'InnoDB') FROM information_schema.TABLES "
+                "WHERE TABLE_SCHEMA = %s AND TABLE_TYPE = 'BASE TABLE' "
+                "ORDER BY (IFNULL(DATA_LENGTH, 0) + IFNULL(INDEX_LENGTH, 0)) DESC LIMIT 200",
+                (db_name,),
+            )
+            raw_rows = cur.fetchall() or []
+            tables = [
+                (str(row[0]), str((row[-1] if len(row) >= 2 else "InnoDB") or "InnoDB"))
+                for row in raw_rows
+                if row and row[0] and mariadb.IDENTIFIER_CHARS.issuperset(str(row[0]))
+            ]
+            repaired_count = 0
+            ok_count = 0
+            errors: list[str] = []
+            for table, engine in tables:
+                if repair_non_innodb and engine.lower() in {"myisam", "aria"}:
+                    cur.execute(f"REPAIR TABLE {_qi(db_name)}.{_qi(table)}")
                     cur.fetchall()
-        return {"optimized_tables": len(tables), "db_name": db_name}
+                    repaired_count += 1
+                cur.execute(f"OPTIMIZE TABLE {_qi(db_name)}.{_qi(table)}")
+                rows = cur.fetchall() or []
+                table_ok = False
+                for row in rows:
+                    if len(row) >= 4:
+                        msg_type = str(row[2] or "").strip().lower()
+                        msg_text = str(row[3] or "").strip()
+                        if msg_type == "error":
+                            errors.append(f"{table}: {msg_text}")
+                        elif msg_type == "status" and msg_text.lower() in {"ok", "table is already up to date"}:
+                            table_ok = True
+                if table_ok or not rows:
+                    ok_count += 1
+            if errors:
+                raise RemoteDatabaseError("; ".join(errors[:5])[:400])
+        return {"optimized_tables": ok_count, "repaired_tables": repaired_count, "db_name": db_name}
 
     def database_sizes(self, db_names: Iterable[str]) -> dict[str, int]:
         names = [mariadb._validate_identifier(n) for n in db_names]

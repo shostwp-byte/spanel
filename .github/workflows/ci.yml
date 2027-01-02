@@ -27,6 +27,22 @@ jobs:
           pip install -r backend/requirements.txt -r backend/requirements-dev.txt
       - name: Compile all modules
         run: python -m compileall -q backend/app
+      - name: Guard (no nested test_* functions hidden from pytest)
+        run: |
+          python - <<'PY'
+          import ast, pathlib, sys
+          nested = []
+          for p in sorted(pathlib.Path("tests").glob("test_*.py")):
+              tree = ast.parse(p.read_text(encoding="utf-8"), filename=str(p))
+              for node in ast.walk(tree):
+                  if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                      for child in node.body:
+                          if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef)) and child.name.startswith("test_"):
+                              nested.append(f"{p}:{child.lineno}:{child.name} (inside {node.name})")
+          if nested:
+              print("Nested test_* functions hidden from pytest:", nested, file=sys.stderr)
+              sys.exit(1)
+          PY
       - name: Security boundary guard (MariaDB API calls)
         run: |
           bad=$(git grep -n "mariadb\.drop_database\|create_database_credentials" -- backend/app \

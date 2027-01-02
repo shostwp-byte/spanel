@@ -91,9 +91,17 @@ class ShellRunner:
         input: Optional[str] = None,
         sensitive: bool = False,
         timeout: Optional[float] = None,
+        max_output_bytes: Optional[int] = None,
     ) -> CommandResult:
         """Run a subprocess as the current API user (non-root in production)."""
-        return self._exec(list(args), check=check, input=input, sensitive=sensitive, timeout=timeout)
+        return self._exec(
+            list(args),
+            check=check,
+            input=input,
+            sensitive=sensitive,
+            timeout=timeout,
+            max_output_bytes=max_output_bytes,
+        )
 
     def privileged(
         self,
@@ -105,6 +113,7 @@ class ShellRunner:
         sensitive: bool = False,
         fallback: Optional[List[str]] = None,
         timeout: Optional[float] = None,
+        max_output_bytes: Optional[int] = None,
     ) -> CommandResult:
         """Run a privileged operation through the spanel-helper sudo trampoline."""
         helper_args = list(helper_args or [])
@@ -129,7 +138,112 @@ class ShellRunner:
             stdin_file=stdin_file,
             sensitive=sensitive,
             timeout=timeout,
+            max_output_bytes=max_output_bytes,
         )
+
+    def _exec_bounded(
+        self,
+        argv: List[str],
+        *,
+        log_command: str,
+        check: bool,
+        input: Optional[str],
+        stdin_file,
+        sensitive: bool,
+        timeout: Optional[float],
+        max_output_bytes: int,
+    ) -> CommandResult:
+        """Stream stdout/stderr with a hard byte ceiling so a noisy command cannot OOM the panel."""
+        import threading
+
+        stdin_arg = stdin_file if stdin_file is not None else (subprocess.PIPE if input is not None else subprocess.DEVNULL)
+        proc = subprocess.Popen(argv, stdin=stdin_arg, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        if stdin_file is None and input is not None and proc.stdin is not None:
+            try:
+                proc.stdin.write(input.encode("utf-8", errors="replace"))
+            except OSError:
+                pass
+            finally:
+                try:
+                    proc.stdin.close()
+                except OSError:
+                    pass
+
+        out_chunks: list[bytes] = []
+        err_chunks: list[bytes] = []
+        state = {"total": 0, "truncated": False}
+        lock = threading.Lock()
+
+        def _reader(pipe, dest: list[bytes]) -> None:
+            if pipe is None:
+                return
+            try:
+                while True:
+                    chunk = pipe.read(16384)
+                    if not chunk:
+                        break
+                    with lock:
+                        remaining = max_output_bytes - state["total"]
+                        if remaining > 0:
+                            dest.append(chunk[:remaining])
+                            state["total"] += min(len(chunk), remaining)
+                        if len(chunk) > remaining or state["total"] >= max_output_bytes:
+                            state["truncated"] = True
+                            try:
+                                proc.kill()
+                            except OSError:
+                                pass
+                            break
+            except OSError:
+                pass
+            finally:
+                try:
+                    pipe.close()
+                except OSError:
+                    pass
+
+        t_out = threading.Thread(target=_reader, args=(proc.stdout, out_chunks), daemon=True)
+        t_err = threading.Thread(target=_reader, args=(proc.stderr, err_chunks), daemon=True)
+        t_out.start()
+        t_err.start()
+
+        timed_out = False
+        try:
+            proc.wait(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            timed_out = True
+            try:
+                proc.kill()
+            except OSError:
+                pass
+            try:
+                proc.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                pass
+        t_out.join(timeout=2)
+        t_err.join(timeout=2)
+
+        stdout = b"".join(out_chunks).decode("utf-8", errors="replace")
+        stderr = b"".join(err_chunks).decode("utf-8", errors="replace")
+        if sensitive:
+            stdout = _redact_output(stdout)
+            stderr = _redact_output(stderr)
+
+        if state["truncated"]:
+            notice = f"\n[Output truncated: exceeded {max_output_bytes // 1024} KB limit; command stopped]"
+            stderr = (stderr + notice).strip()
+            rc = 137
+        elif timed_out:
+            message = f"Command timed out after {timeout:g}s"
+            stderr = (stderr + f"\n{message}").strip()
+            rc = 124
+        else:
+            rc = int(proc.returncode or 0)
+
+        result = CommandResult(log_command, rc, stdout, stderr)
+        if check and rc != 0:
+            raise RuntimeError(f"Command failed: {log_command}\n{stderr}")
+        return result
 
     def _exec(
         self,
@@ -140,11 +254,23 @@ class ShellRunner:
         stdin_file=None,
         sensitive: bool,
         timeout: Optional[float] = None,
+        max_output_bytes: Optional[int] = None,
     ) -> CommandResult:
         quoted = " ".join(shlex.quote(arg) for arg in argv)
         log_command = "[redacted]" if sensitive else quoted
         if settings.command_dry_run:
             return CommandResult(command=log_command, returncode=0, stdout=f"DRY RUN: {log_command}", stderr="")
+        if max_output_bytes is not None and max_output_bytes > 0:
+            return self._exec_bounded(
+                argv,
+                log_command=log_command,
+                check=check,
+                input=input,
+                stdin_file=stdin_file,
+                sensitive=sensitive,
+                timeout=timeout,
+                max_output_bytes=int(max_output_bytes),
+            )
         try:
             run_kwargs = {
                 "capture_output": True,
