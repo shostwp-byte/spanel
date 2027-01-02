@@ -88,8 +88,10 @@ def test_tech_p1_02_nodejs_webhook_uses_application_slug_and_blocks_suspended_ow
         async def body(self):
             return b"{}"
 
+    from fastapi import BackgroundTasks
+
     with pytest.raises(HTTPException) as exc:
-        asyncio.run(nm_api.public_nodejs_webhook_deploy(site.id, "tok", _Req(), db=db))
+        asyncio.run(nm_api.public_nodejs_webhook_deploy(site.id, "tok", _Req(), BackgroundTasks(), db=db))
     assert seen_slugs == [addons.APPLICATION]
     assert exc.value.status_code == 403
     assert "suspended" in exc.value.detail.lower()
@@ -105,10 +107,10 @@ def test_tech_p1_03_custombuild_install_handles_str_return(monkeypatch):
     monkeypatch.setattr(cb_api.site_apps_service, "install_node", lambda major: f"Node {major} installed")
     monkeypatch.setattr(cb_api, "_append_log", lambda title, out, st: {"title": title, "output": out, "status": st})
 
-    r1 = cb_api.run_custombuild_action(cb_api.CustomBuildAction(action="install_docker"), current_user=admin)
+    r1 = cb_api.run_custombuild_action(cb_api.CustomBuildActionPayload(action="install_docker"), db=None, current_user=admin)
     assert r1["log"]["output"] == "Docker 27 installed"
 
-    r2 = cb_api.run_custombuild_action(cb_api.CustomBuildAction(action="install_node", target="22"), current_user=admin)
+    r2 = cb_api.run_custombuild_action(cb_api.CustomBuildActionPayload(action="install_node", target="22"), db=None, current_user=admin)
     assert r2["log"]["output"] == "Node 22 installed"
 
 

@@ -8,6 +8,7 @@ from pathlib import Path
 import posixpath
 import re
 import secrets
+import shutil
 import tarfile
 import tempfile
 from typing import List, Optional
