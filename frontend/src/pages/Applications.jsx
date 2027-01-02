@@ -135,11 +135,13 @@ export function ApplicationsPage({ page, request, API, setPage, isReseller, file
       setExecResult(null);
       const svcs = appServicesMap[app.id];
       const defaultService = app.kind === 'compose' ? (svcs?.[0]?.name || app.web_service || '') : app.name;
-      setExecForm(prev => ({
-        service: prev.service || defaultService,
-        command: prev.command || '',
-        stdin_rel_path: prev.stdin_rel_path || '',
-      }));
+      // R28 P3-12: Always reset exec form to this card's own service so commands
+      // from another app card are never carried over by accident.
+      setExecForm({
+        service: defaultService,
+        command: '',
+        stdin_rel_path: '',
+      });
       if (!svcs) loadAppServices(app);
     }
     if (tab === 'code') setZipFile(null);
@@ -246,9 +248,23 @@ export function ApplicationsPage({ page, request, API, setPage, isReseller, file
     }
   }
 
+  async function confirmActiveSiteBind(websiteId, appName) {
+    const site = (websites || []).find(w => Number(w.id) === Number(websiteId));
+    if (!site) return true;
+    const mode = String(site.app_type || '').toLowerCase();
+    if (mode === 'static' || mode === 'application' || !mode) return true;
+    return confirmDialog(
+      t(
+        'Domain {domain} is currently running a live {type} website. Binding it to {app} will stop serving that site and switch it to reverse proxy (you can detach later to restore {type}). Continue?',
+        { domain: site.domain, type: site.app_type, app: appName }
+      )
+    );
+  }
+
   async function bindDomainToApp(app) {
     const websiteId = Number(bindSitePick[app.id] || 0);
     if (!websiteId) return;
+    if (!(await confirmActiveSiteBind(websiteId, app.name))) return;
     setBindingAppId(app.id);
     try {
       const data = await request(
@@ -268,7 +284,7 @@ export function ApplicationsPage({ page, request, API, setPage, isReseller, file
   }
 
   async function unbindDomainFromApp(app, website) {
-    if (!(await confirmDialog(t('Detach {domain} from {app}? The website will switch back to Static mode.', { domain: website.domain, app: app.name })))) return;
+    if (!(await confirmDialog(t('Detach {domain} from {app}? The website will restore its previous mode.', { domain: website.domain, app: app.name })))) return;
     setBindingAppId(app.id);
     try {
       const data = await request(
@@ -277,7 +293,13 @@ export function ApplicationsPage({ page, request, API, setPage, isReseller, file
         t('Detaching domain...')
       );
       if (data?.unbound) {
-        setNotice(t('Detached {domain} from {app}.', { domain: data.unbound, app: app.name }));
+        setNotice(
+          t('Detached {domain} from {app} (restored mode: {mode}).', {
+            domain: data.unbound,
+            app: app.name,
+            mode: data.restored_app_type || 'static',
+          })
+        );
         await loadSiteApps();
         if (refreshAll) await refreshAll();
       }
@@ -532,6 +554,7 @@ export function ApplicationsPage({ page, request, API, setPage, isReseller, file
       if (siteAppDraft.container_port) body.container_port = Number(siteAppDraft.container_port);
     }
     if (siteAppDraft.website_id) {
+      if (!(await confirmActiveSiteBind(Number(siteAppDraft.website_id), siteAppDraft.name || 'app'))) return;
       body.website_id = Number(siteAppDraft.website_id);
     }
     const data = await request('/site-apps', { method: 'POST', body: JSON.stringify(body) }, t('Creating application...'));
@@ -703,23 +726,40 @@ export function ApplicationsPage({ page, request, API, setPage, isReseller, file
               onChange={e => setSiteAppDraft(prev => ({ ...prev, memory_limit_mb: e.target.value }))}
             />
           </label>
-          {(websites || []).length > 0 && (
-            <label>
-              <span>{t('Bind to domain (optional)')}</span>
-              <select
-                value={siteAppDraft.website_id || ''}
-                disabled={!!loading}
-                onChange={e => setSiteAppDraft(prev => ({ ...prev, website_id: e.target.value }))}
-              >
-                <option value="">{t('Do not bind yet')}</option>
-                {(websites || []).map(site => (
-                  <option key={site.id} value={String(site.id)}>
-                    {site.domain} ({site.app_type})
-                  </option>
-                ))}
-              </select>
-            </label>
-          )}
+          {(websites || []).length > 0 && (() => {
+            const readySites = (websites || []).filter(s => s.app_type === 'static' || s.app_type === 'application');
+            const activeSites = (websites || []).filter(s => s.app_type !== 'static' && s.app_type !== 'application');
+            return (
+              <label>
+                <span>{t('Bind to domain (optional)')}</span>
+                <select
+                  value={siteAppDraft.website_id || ''}
+                  disabled={!!loading}
+                  onChange={e => setSiteAppDraft(prev => ({ ...prev, website_id: e.target.value }))}
+                >
+                  <option value="">{t('Do not bind yet')}</option>
+                  {readySites.length > 0 && (
+                    <optgroup label={t('Ready to bind (static / application)')}>
+                      {readySites.map(site => (
+                        <option key={site.id} value={String(site.id)}>
+                          {site.domain} ({site.app_type})
+                        </option>
+                      ))}
+                    </optgroup>
+                  )}
+                  {activeSites.length > 0 && (
+                    <optgroup label={t('Active PHP / WordPress sites (will switch to proxy)')}>
+                      {activeSites.map(site => (
+                        <option key={site.id} value={String(site.id)}>
+                          {site.domain} ({site.app_type} — {t('active site')})
+                        </option>
+                      ))}
+                    </optgroup>
+                  )}
+                </select>
+              </label>
+            );
+          })()}
           {siteAppDraft.kind === 'node' && <>
             <label><span>{t('Start with')}</span>
               <select value={siteAppDraft.start_kind} disabled={!!loading} onChange={e => setSiteAppDraft(prev => ({ ...prev, start_kind: e.target.value }))}>

@@ -130,4 +130,24 @@ describe('Docker & Compose Applications UX', () => {
     expect(fullStack.compose_source).not.toContain('env_file:');
     expect(DOCKER_EXEC_PRESETS.some((p) => p.id === 'pg_init_sql')).toBe(true);
   });
+
+  it('separates active WordPress/PHP sites from static sites in bind selector (R28 A3)', async () => {
+    const { DockerBindDomainBar } = await import('../../components/DockerToolsPanels.jsx');
+    const html = renderToStaticMarkup(
+      <DockerBindDomainBar
+        bindableSites={[
+          { id: 1, domain: 'static.example.com', app_type: 'static' },
+          { id: 2, domain: 'shop.example.com', app_type: 'wordpress' },
+        ]}
+        selectedSiteId=""
+        onChangeSite={vi.fn()}
+        onBind={vi.fn()}
+        binding={false}
+        loading=""
+      />,
+    );
+    expect(html).toContain('Ready to bind (static / application)');
+    expect(html).toContain('Active PHP / WordPress sites (will switch to proxy)');
+    expect(html).toContain('shop.example.com (wordpress');
+  });
 });

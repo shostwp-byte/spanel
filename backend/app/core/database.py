@@ -153,6 +153,8 @@ def _ensure_resource_limit_columns() -> None:
         ],
         "websites": [
             ("permissions_policy", "TEXT NOT NULL DEFAULT ''"),
+            ("prev_app_type", "VARCHAR(32) DEFAULT NULL"),
+            ("prev_nginx_rewrite_mode", "VARCHAR(32) DEFAULT NULL"),
         ],
     }
     try:

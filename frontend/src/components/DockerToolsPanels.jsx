@@ -201,6 +201,8 @@ export function DockerServicesStrip({ servicesList }) {
 
 export function DockerBindDomainBar({ bindableSites, selectedSiteId, onChangeSite, onBind, binding, loading }) {
   if (!bindableSites || bindableSites.length === 0) return null;
+  const readySites = bindableSites.filter((s) => s.app_type === 'static' || s.app_type === 'application');
+  const activeSites = bindableSites.filter((s) => s.app_type !== 'static' && s.app_type !== 'application');
   return (
     <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '8px', marginBottom: '10px' }}>
       <select
@@ -211,11 +213,24 @@ export function DockerBindDomainBar({ bindableSites, selectedSiteId, onChangeSit
         style={{ width: 'auto', minWidth: '220px', height: '32px', minHeight: '32px' }}
       >
         <option value="">{t('Bind domain to this app...')}</option>
-        {bindableSites.map((site) => (
-          <option key={site.id} value={String(site.id)}>
-            {site.domain} ({site.app_type})
-          </option>
-        ))}
+        {readySites.length > 0 && (
+          <optgroup label={t('Ready to bind (static / application)')}>
+            {readySites.map((site) => (
+              <option key={site.id} value={String(site.id)}>
+                {site.domain} ({site.app_type})
+              </option>
+            ))}
+          </optgroup>
+        )}
+        {activeSites.length > 0 && (
+          <optgroup label={t('Active PHP / WordPress sites (will switch to proxy)')}>
+            {activeSites.map((site) => (
+              <option key={site.id} value={String(site.id)}>
+                {site.domain} ({site.app_type} — {t('active site')})
+              </option>
+            ))}
+          </optgroup>
+        )}
       </select>
       <button
         type="button"

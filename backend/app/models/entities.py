@@ -265,6 +265,10 @@ class Website(Base):
     app_id: Mapped[Optional[int]] = mapped_column(
         ForeignKey("site_apps.id", ondelete="SET NULL"), nullable=True, index=True
     )
+    # Remember the website's previous mode before binding to an application so
+    # detaching restores wordpress/php + rewrite mode instead of falling back to static.
+    prev_app_type: Mapped[Optional[str]] = mapped_column(String(32), nullable=True, default=None)
+    prev_nginx_rewrite_mode: Mapped[Optional[str]] = mapped_column(String(32), nullable=True, default=None)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
 
     owner: Mapped[User] = relationship(back_populates="websites")

@@ -207,4 +207,11 @@ PART21 = {
     "Socket path copied.": "Đã sao chép đường dẫn socket.",
     "Cancelled": "Đã hủy",
     "Managed automatically via Certbot timer": "Được gia hạn tự động qua bộ định thời Certbot",
+    # R28 A3: Safer domain bind/unbind confirmation & optgroups
+    "Ready to bind (static / application)": "Sẵn sàng gắn (static / application)",
+    "Active PHP / WordPress sites (will switch to proxy)": "Website PHP / WordPress đang chạy (sẽ chuyển sang proxy)",
+    "active site": "web đang chạy",
+    "Domain {domain} is currently running a live {type} website. Binding it to {app} will stop serving that site and switch it to reverse proxy (you can detach later to restore {type}). Continue?": "Tên miền {domain} hiện đang chạy website {type}. Gắn vào {app} sẽ tạm dừng website đó và chuyển sang reverse proxy (bạn có thể gỡ ra sau để khôi phục lại chế độ {type}). Tiếp tục?",
+    "Detach {domain} from {app}? The website will restore its previous mode.": "Gỡ {domain} khỏi {app}? Website sẽ được khôi phục về chế độ trước đó.",
+    "Detached {domain} from {app} (restored mode: {mode}).": "Đã gỡ {domain} khỏi {app} (đã khôi phục chế độ: {mode}).",
 }

@@ -1357,6 +1357,64 @@ def _rename_single_website_locked(
         raise HTTPException(status_code=400, detail=f"Cannot rename domain: {exc}{suffix}") from exc
 
 
+def switch_website_app_type(
+    db: Session,
+    website: Website,
+    next_app_type: str,
+    *,
+    next_app=None,
+    rewrite_mode: Optional[str] = None,
+) -> tuple[str, str]:
+    """Unified website app_type transition shared by PATCH /websites/{id} and SiteApp bind/unbind.
+
+    Ensures PHP-FPM runtime exists when entering wordpress/php, syncs WAF rules
+    and HTTP flood zones, updates nginx_rewrite_mode, and rewrites the Nginx
+    vhost atomically — rolling back ORM state if any step fails.
+    """
+    prev_type = website.app_type
+    prev_rewrite = website.nginx_rewrite_mode
+    prev_app_id = website.app_id
+    next_rewrite_mode = (
+        rewrite_mode
+        if rewrite_mode in {"none", "front_controller", "laravel", "custom"}
+        else (
+            "front_controller"
+            if next_app_type == "wordpress"
+            else "none"
+            if next_app_type == "static"
+            else _website_rewrite_mode(website)
+        )
+    )
+    website.app_type = next_app_type
+    website.nginx_rewrite_mode = next_rewrite_mode
+    website.app_id = next_app.id if next_app else None
+    try:
+        runtime_php_version = website.php_version if next_app_type in {"wordpress", "php"} else None
+        if website.linux_user and runtime_php_version:
+            site_users.ensure_site_runtime(
+                website.domain,
+                website.root_path,
+                website.php_version,
+                website.linux_user,
+            )
+        result = waf.sync_website_rules(website)
+        if result.returncode != 0:
+            raise RuntimeError(_command_error(result))
+        if website.http_flood_enabled:
+            _sync_http_flood_zones(db)
+        _rewrite_website_vhost(
+            website,
+            app_type=next_app_type,
+            app_port=next_app.port if next_app else None,
+        )
+    except Exception:
+        website.app_type = prev_type
+        website.nginx_rewrite_mode = prev_rewrite
+        website.app_id = prev_app_id
+        raise
+    return next_app_type, next_rewrite_mode
+
+
 @router.patch("/{website_id}", response_model=WebsiteOut)
 def update_website(
     website_id: int,
@@ -1451,36 +1509,23 @@ def update_website(
                 if next_app_type in nginx.PROXIED_APP_TYPES
                 else None
             )
-            runtime_php_version = website.php_version if next_app_type in {"wordpress", "php"} else None
-            if website.linux_user and runtime_php_version:
-                site_users.ensure_site_runtime(
-                    website.domain,
-                    website.root_path,
-                    website.php_version,
-                    website.linux_user,
-                )
-            result = waf.sync_website_rules(website)
-            if result.returncode != 0:
-                raise RuntimeError(_command_error(result))
-            if website.http_flood_enabled:
-                _sync_http_flood_zones(db)
-            next_rewrite_mode = (
+            requested_rewrite = (
                 "front_controller" if next_app_type == "wordpress"
                 else "none" if next_app_type == "static"
                 else payload.nginx_rewrite_mode or _website_rewrite_mode(website)
             )
-            _rewrite_website_vhost(
+            switch_website_app_type(
+                db,
                 website,
-                app_type=next_app_type,
-                php_version=website.php_version,
-                rewrite_mode=next_rewrite_mode,
-                app_port=next_app.port if next_app else None,
+                next_app_type,
+                next_app=next_app,
+                rewrite_mode=requested_rewrite,
             )
+            if next_app_type not in nginx.PROXIED_APP_TYPES:
+                website.prev_app_type = None
+                website.prev_nginx_rewrite_mode = None
         except (RuntimeError, ValueError, OSError) as exc:
             raise HTTPException(status_code=400, detail=f"Cannot change website mode: {exc}") from exc
-        website.app_type = next_app_type
-        website.nginx_rewrite_mode = next_rewrite_mode
-        website.app_id = next_app.id if next_app else None
     elif payload.app_id is not None and (website.app_type or "") in nginx.PROXIED_APP_TYPES:
         # Same mode, different application behind it.
         next_app = _resolve_app_for_owner(db, website.owner_id, payload.app_id, current_user)
