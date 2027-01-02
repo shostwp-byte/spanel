@@ -512,3 +512,75 @@ def test_compose_deps_subdir_validation_and_helper_verbs(monkeypatch):
     assert "MAX_COMPRESSED = 200 * 1024 * 1024" in helper_sh
     assert "MAX_UNCOMPRESSED = 1024 * 1024 * 1024" in helper_sh
     assert "MAX_FILES = 25000" in helper_sh
+
+
+def test_compose_blocks_root_user_aliases_and_forces_uid_gid_on_bind_mounts():
+    """SEC-P0-02: Compose must reject root:root/00/:0/non-numeric user specs and force uid:gid on bind mounts."""
+    from app.services import compose
+
+    for bad_user in ("root", "root:root", "root:0", "0", "00", "0:0", "00:00", ":0", "1000:0", "0:1000", "nobody"):
+        src = f"""services:
+  web:
+    image: nginxinc/nginx-unprivileged:1.27-alpine
+    user: "{bad_user}"
+    ports:
+      - "8080:8080"
+"""
+        plan = compose.analyse(src, "web", enforce_registry=True)
+        assert not plan.ok, f"Expected compose.analyse to reject user={bad_user!r}"
+
+    # Non-bind-mount service accepts positive numeric uid:gid
+    good_no_bind = """services:
+  web:
+    image: nginxinc/nginx-unprivileged:1.27-alpine
+    user: "1001:1001"
+    ports:
+      - "8080:8080"
+"""
+    plan_ok = compose.analyse(good_no_bind, "web", enforce_registry=True)
+    assert plan_ok.ok, [i.as_dict() for i in plan_ok.issues]
+    rendered_ok = compose.render(
+        plan_ok,
+        project="spanel-alice-demo",
+        published_port=21077,
+        uid=2002,
+        gid=2002,
+        memory_mb=512,
+        cpus="1",
+    )
+    assert "1001:1001" in rendered_ok
+
+    # Bind-mount service MUST ignore tenant-supplied numeric user and enforce tenant uid:gid
+    bind_with_user = """services:
+  web:
+    image: nginxinc/nginx-unprivileged:1.27-alpine
+    user: "9999:9999"
+    volumes:
+      - ./public_html:/usr/share/nginx/html:ro
+    ports:
+      - "8080:8080"
+"""
+    plan_bind = compose.analyse(bind_with_user, "web", enforce_registry=True)
+    assert plan_bind.ok, [i.as_dict() for i in plan_bind.issues]
+    rendered_bind = compose.render(
+        plan_bind,
+        project="spanel-alice-bind",
+        published_port=21078,
+        uid=2002,
+        gid=2002,
+        memory_mb=512,
+        cpus="1",
+    )
+    assert "2002:2002" in rendered_bind
+    assert "9999:9999" not in rendered_bind
+
+
+def test_helper_pr1_hardening_guards_present():
+    """Verify SEC-P0-01, SEC-P0-02, SEC-P1-01, SEC-P1-05, SEC-P2-03 defenses exist in spanel-helper.sh."""
+    helper_sh = (REPO_ROOT / "installer" / "files" / "spanel-helper.sh").read_text(encoding="utf-8")
+    assert "ensure_compose_bind_dir_safe()" in helper_sh
+    assert "verify_compose_bind_mounts()" in helper_sh
+    assert "site-app-verify-binds)" in helper_sh
+    assert "ExecStartPre=/usr/bin/env SUDO_USER=root /usr/local/sbin/spanel-helper site-app-verify-binds" in helper_sh
+    assert "archive exceeds maximum decompressed size" in helper_sh
+    assert 'run_in_tenant_home_jail "$user" "$HOME_ROOT/$user" 300' in helper_sh

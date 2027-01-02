@@ -353,12 +353,18 @@ def _parse_service(name: str, raw: Any, declared_volumes: set[str], issues: list
     user = raw.get("user")
     if user is not None:
         text = str(user).strip()
-        if text in {"root", "0", "0:0"} or text.startswith("0:"):
-            issues.append(Issue(name, "a service may not run as root"))
-        elif not re.fullmatch(r"[A-Za-z0-9_.:-]{1,64}", text):
-            issues.append(Issue(name, f"not a valid user value: {text[:30]}"))
+        # Only accept strictly positive numeric uid or uid:gid (no root aliases
+        # such as "root:root", "root:0", "00", "00:00", ":0", or "1000:0").
+        m_user = re.fullmatch(r"([0-9]{1,10})(?::([0-9]{1,10}))?", text)
+        if not m_user:
+            issues.append(Issue(name, "a service user must be a non-zero numeric uid or uid:gid"))
         else:
-            service.user = text
+            u_num = int(m_user.group(1))
+            g_num = int(m_user.group(2)) if m_user.group(2) is not None else None
+            if u_num == 0 or (g_num is not None and g_num == 0):
+                issues.append(Issue(name, "a service may not run as root"))
+            else:
+                service.user = f"{u_num}:{g_num}" if g_num is not None else str(u_num)
     return service
 
 
@@ -606,11 +612,9 @@ def render(
         if service.name == plan.web_service:
             entry["ports"] = [f"127.0.0.1:{published_port}:{service.container_port}"]
 
-        if service.user:
-            entry["user"] = service.user
-        elif service.touches_app_files:
-            # It writes into the customer's own directory, so it has to write as
-            # the customer or the files come out owned by someone else.
+        if service.touches_app_files:
+            # Services with host bind mounts MUST always run as the owning
+            # tenant's numeric uid:gid, regardless of any user: field in compose.
             entry["user"] = f"{uid}:{gid}"
             if "HOME" not in service.environment:
                 home, ephemeral = home_for(service)
@@ -628,6 +632,15 @@ def render(
                         # write 01777 for it; without one the mount lands
                         # 0755 root-owned and we are back where we started.
                     })
+        elif service.user:
+            m_u = re.fullmatch(r"([0-9]{1,10})(?::([0-9]{1,10}))?", str(service.user).strip())
+            if not m_u or int(m_u.group(1)) == 0 or (m_u.group(2) is not None and int(m_u.group(2)) == 0):
+                raise ValueError(f"Service '{service.name}' has a forbidden user specification")
+            entry["user"] = (
+                f"{int(m_u.group(1))}:{int(m_u.group(2))}"
+                if m_u.group(2) is not None
+                else str(int(m_u.group(1)))
+            )
 
         entry["cap_drop"] = ["ALL"]
         if not entry.get("user"):
