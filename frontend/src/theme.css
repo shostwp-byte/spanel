@@ -193,9 +193,12 @@
   --sp2-status-success-border:rgba(167, 243, 208, 0.75);
   --sp2-status-danger:#e11d48;
   --sp2-status-danger-bg:#fff1f2;
+  --sp2-status-danger-border:#fecdd3;
+  --sp2-status-danger-text:#9f1239;
   --sp2-status-warning-bg:#fffbeb;
   --sp2-status-warning-border:#fde68a;
   --sp2-status-warning-text:#78350f;
+  --sp2-shadow-sm:0 1px 2px rgba(15, 23, 42, 0.08);
   --sp2-shadow-card:0 1px 2px rgba(15, 23, 42, 0.04);
   --sp2-shadow-popover:0 16px 36px -8px rgba(15, 23, 42, 0.16), 0 4px 12px -4px rgba(15, 23, 42, 0.08);
   --sp2-radius-card:16px;
@@ -313,9 +316,12 @@
   --sp2-status-success-border:rgba(6, 95, 70, 0.65);
   --sp2-status-danger:#fb7185;
   --sp2-status-danger-bg:rgba(136, 19, 55, 0.45);
+  --sp2-status-danger-border:rgba(225, 29, 72, 0.55);
+  --sp2-status-danger-text:#fecdd3;
   --sp2-status-warning-bg:rgba(69, 26, 3, 0.6);
   --sp2-status-warning-border:rgba(146, 64, 14, 0.7);
   --sp2-status-warning-text:#fde68a;
+  --sp2-shadow-sm:0 1px 3px rgba(0, 0, 0, 0.45);
   --sp2-shadow-card:0 1px 2px rgba(0, 0, 0, 0.35);
   --sp2-shadow-popover:0 20px 44px -8px rgba(0, 0, 0, 0.65);
 }
@@ -423,9 +429,12 @@
     --sp2-status-success-border:rgba(6, 95, 70, 0.65);
     --sp2-status-danger:#fb7185;
     --sp2-status-danger-bg:rgba(136, 19, 55, 0.45);
+    --sp2-status-danger-border:rgba(225, 29, 72, 0.55);
+    --sp2-status-danger-text:#fecdd3;
     --sp2-status-warning-bg:rgba(69, 26, 3, 0.6);
     --sp2-status-warning-border:rgba(146, 64, 14, 0.7);
     --sp2-status-warning-text:#fde68a;
+    --sp2-shadow-sm:0 1px 3px rgba(0, 0, 0, 0.45);
     --sp2-shadow-card:0 1px 2px rgba(0, 0, 0, 0.35);
     --sp2-shadow-popover:0 20px 44px -8px rgba(0, 0, 0, 0.65);
   }

@@ -72,8 +72,9 @@ export function BruteForceMonitorPage({ request, isAdmin }) {
     setLoading(true);
     const banRes = await request('/fail2ban/ban', {
       method: 'POST',
+      silent: true,
       body: JSON.stringify({ ip: ipToBlock, jail: selectedJail || 'sshd' }),
-    }, { silent: true });
+    });
     const fwRes = await request('/firewall/block-ip', {
       method: 'POST',
       body: JSON.stringify({ ip: ipToBlock }),

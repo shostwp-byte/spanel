@@ -118,12 +118,14 @@ export function BackupsPage({ request, isAdmin, isReseller, API }) {
 
   // Poll Restore Job via /maintenance/backup-jobs/{job_id}
   useEffect(() => {
-    if (!restoreJob || ['done', 'error', 'completed', 'failed'].includes(restoreJob.status)) return undefined;
+    const TERMINAL = ['done', 'error', 'completed', 'succeeded', 'failed', 'cancelled'];
+    if (!restoreJob || TERMINAL.includes(restoreJob.status)) return undefined;
     const timer = window.setInterval(async () => {
       try {
-        const data = await request(`/maintenance/backup-jobs/${restoreJob.job_id}`);
+        const data = await request(`/maintenance/backup-jobs/${restoreJob.job_id}`, { silent: true });
+        if (!data) return;
         setRestoreJob(data);
-        if (['done', 'error', 'completed', 'failed'].includes(data.status)) {
+        if (TERMINAL.includes(data.status)) {
           loadUserBackups();
           if (loadUsers) loadUsers();
           if (refreshAll) refreshAll();

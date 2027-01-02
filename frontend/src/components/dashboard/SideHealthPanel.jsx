@@ -106,14 +106,14 @@ export function SideHealthPanel({
       name: app.name,
       meta: `${app.kind} · :${app.port}`,
       ok: true,
-      target: 'applications',
+      target: 'docker_manager',
     }));
     rows = [...siteRows, ...appRows];
     if (rows.length === 0) {
       rows = [
         { id: 'wp-ready', name: t('WordPress Manager'), meta: t('Open'), ok: true, target: 'wordpress_manager' },
         { id: 'laravel-ready', name: 'Laravel', meta: t('Open'), ok: true, target: 'laravel_manager' },
-        { id: 'node-ready', name: 'Node.js / Docker', meta: t('Open'), ok: true, target: 'applications' },
+        { id: 'node-ready', name: 'Node.js / Docker', meta: t('Open'), ok: true, target: 'docker_manager' },
       ];
     }
   }

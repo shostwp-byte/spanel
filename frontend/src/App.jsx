@@ -14,6 +14,7 @@ import './redesign-shell.css';
 // Scoped UI Primitives Kit (`.sp-ui-*` only, zero legacy overrides).
 import './ui-kit.css';
 import { formatBytes, roleLabel } from './utils/helpers.js';
+import { clearAllTenantCaches } from './utils/tenantSessionCache.js';
 import { AppContext, AppProvider, useAppContext, dnsTtlLabel } from './contexts/AppContext.jsx';
 import { WebsiteSelect } from './components/WebsiteSelect.jsx';
 import { PasswordField, PasswordResultBox, generateStrongPassword } from './components/PasswordField.jsx';
@@ -628,6 +629,7 @@ function AppContent() {
   const userMenuRef = useRef(null);
   const mainScrollRef = useRef(null);
   const syncedPrefsUserIdRef = useRef(null);
+  const prevUserIdRef = useRef(null);
   const loginPrefTouchedRef = useRef({ theme: false, lang: false });
   const {
     pinnedKeys,
@@ -978,7 +980,15 @@ function AppContent() {
 
 
 
+  function resetTenantScopedState() {
+    clearAllTenantCaches();
+    setWebsites([]);
+    setDatabases([]);
+    setSiteApps({ items: [], limit: 0, used: 0, memory_ceiling_mb: 512, port_range: [21000, 21999], nodejs_manager_enabled: false, loaded: false });
+  }
+
   function clearSession(message = 'Your session expired. Please log in again.', meta = null) {
+    clearAllTenantCaches();
     const prevUsername = currentUserRef.current?.username || username || 'admin';
     // Old localStorage token from a previous deploy: nuke it for safety.
     try { localStorage.removeItem('token'); } catch { }
@@ -1141,7 +1151,7 @@ function AppContent() {
         // whether an authenticator app is available as the way out - a passkey
         // is bound to one hostname, so there has to be one.
         setPasskeyPrompt({ options: data.passkey_options, canUseOtp: !!data.requires_2fa });
-        setNotice(t('Signed in with a passkey.'));
+        setNotice(t('Waiting for passkey verification...'));
         await usePasskey(data.passkey_options);
       } else if (res.ok && data.requires_2fa) {
         setNeedsTwoFactor(true);
@@ -1385,9 +1395,14 @@ function AppContent() {
         : pathname.endsWith('.webp') ? 'image/webp'
           : 'image/png';
 
-    const pColor = panelSettings.primary_color || '#4f46e5';
-    document.documentElement.style.setProperty('--primary', pColor);
-    document.documentElement.style.setProperty('--primary-hover', pColor);
+    const rawColor = (panelSettings.primary_color || '').trim();
+    if (rawColor && rawColor.toLowerCase() !== '#4f46e5') {
+      document.documentElement.style.setProperty('--primary', rawColor);
+      document.documentElement.style.setProperty('--primary-hover', `color-mix(in srgb, ${rawColor} 86%, #000000)`);
+    } else {
+      document.documentElement.style.removeProperty('--primary');
+      document.documentElement.style.removeProperty('--primary-hover');
+    }
     document.querySelectorAll('link[rel~="icon"]').forEach(link => link.remove());
     const link = document.createElement('link');
     link.rel = 'icon';
@@ -1452,12 +1467,20 @@ function AppContent() {
       setUsers([]);
       setPackages([]);
     }
+    if (refreshedUser?.id && prevUserIdRef.current && String(prevUserIdRef.current) !== String(refreshedUser.id)) {
+      clearAllTenantCaches();
+      setDatabases([]);
+    }
+    if (refreshedUser?.id) {
+      prevUserIdRef.current = refreshedUser.id;
+    }
   }
 
   async function exitImpersonation() {
     const targetName = currentUser?.impersonated_by || 'previous account';
     const data = await request('/auth/impersonate-exit', { method: 'POST' }, `Returning to ${targetName}...`);
     if (data?.access_token) {
+      resetTenantScopedState();
       setNotice(`Returned to ${targetName}.`);
       setViewLevel(null);
       await loadCurrentUser();
@@ -2859,11 +2882,15 @@ function AppContent() {
     ? ['dashboard', 'Dashboard', Home]
     : effectivePage === 'security'
     ? ['security', 'Account security', LockKeyhole]
+    : effectivePage === 'site_workspace'
+    ? ['site_workspace', 'Site Workspace', Globe]
     : (allNavItems.find(([key]) => key === navPage) || ['dashboard', 'Dashboard', Home]);
   const pageItem = effectivePage === 'dashboard'
     ? ['dashboard', 'Dashboard', Home]
     : effectivePage === 'security'
     ? ['security', 'Account security', LockKeyhole]
+    : effectivePage === 'site_workspace'
+    ? ['site_workspace', 'Site Workspace', Globe]
     : (allNavItems.find(([key]) => key === basePage) || activeNavItem);
 
   const [cmdPaletteOpen, setCmdPaletteOpen] = useState(false);
@@ -3901,7 +3928,7 @@ function AppContent() {
             setFileListPath('');
             openSiteWorkspace(nextDomain, nextTab);
           }}
-          onBackToDomains={() => navigateToPage('websites')}
+          onBackToDomains={() => navigateToPage(isPageAllowedForRole('websites', effectiveRole) ? 'websites' : 'users')}
           onSelectWebsiteId={handleWorkspaceSelectWebsiteId}
           canOpenWordPressManager={isPageAllowedForRole('wordpress_manager', effectiveRole)}
           websiteUrl={websiteUrl}
@@ -4219,12 +4246,16 @@ function AppContent() {
           }}
           onTogglePinned={() => {
             closeDrawer();
+            const nextPinned = !showPinnedOnly;
+            setShowPinnedOnly(nextPinned);
             if (effectivePage !== 'dashboard') {
               navigateToPage('dashboard');
             }
-            window.setTimeout(() => {
-              document.getElementById('pinned-section')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-            }, 60);
+            if (nextPinned) {
+              window.setTimeout(() => {
+                document.getElementById('pinned-section')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+              }, 60);
+            }
           }}
           onOpenMenu={openDrawer}
         />

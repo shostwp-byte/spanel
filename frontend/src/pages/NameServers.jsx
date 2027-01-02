@@ -82,32 +82,16 @@ export function NameServersPage({ request, isAdmin }) {
   return (
     <div style={{ animation: 'fade-in 0.3s ease-out' }}>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '15px', flexWrap: 'wrap', gap: '10px' }}>
-        <h2 style={{ fontSize: '24px', fontWeight: '400', color: 'var(--text)', margin: 0, display: 'flex', alignItems: 'center', gap: '8px' }}>
+        <h2 style={{ fontSize: '24px', fontWeight: '500', color: 'var(--text)', margin: 0 }}>
           {t('Name Servers')}
-          <HelpCircle size={16} color="var(--text-muted)" style={{ cursor: 'pointer' }} />
         </h2>
-        <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: '10px' }}>
-          <button className="primary" style={{ display: 'flex', alignItems: 'center', gap: '6px', background: '#0066cc', color: '#fff', border: 'none', padding: '8px 16px', borderRadius: '4px', fontSize: '13px', fontWeight: '500', cursor: 'pointer', textTransform: 'uppercase' }}>
-            <Plus size={16} /> {t('Create Name Servers')}
-          </button>
-        </div>
       </div>
 
-      <div style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: '10px', gap: '10px' }}>
-        <button style={{ display: 'flex', alignItems: 'center', gap: '8px', background: 'var(--surface)', border: '1px solid var(--border)', padding: '6px 12px', borderRadius: '4px', fontSize: '13px', color: 'var(--text)', cursor: 'pointer' }}>
-          Columns <ChevronDown size={14} />
-        </button>
-        <button disabled style={{ display: 'flex', alignItems: 'center', gap: '6px', background: '#93c5fd', color: '#fff', border: 'none', padding: '6px 16px', borderRadius: '4px', fontSize: '13px', cursor: 'not-allowed' }}>
-          {t('Delete')}
-        </button>
-      </div>
-
-      <div style={{ background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: '4px', overflow: 'hidden', marginBottom: '40px', boxShadow: '0 1px 3px rgba(0,0,0,0.02)' }}>
+      <div style={{ background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: '8px', overflow: 'hidden', marginBottom: '28px' }}>
         <div style={{ width: '100%', overflowX: 'auto' }}>
           <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left', fontSize: '13px' }}>
             <thead>
               <tr style={{ background: 'var(--surface-alt)', borderBottom: '1px solid var(--border)' }}>
-                <th style={{ padding: '12px 15px', width: '40px' }}><input type="checkbox" disabled /></th>
                 <th style={{ padding: '12px 15px', fontWeight: '600', color: 'var(--text)' }}>{t('IP')}</th>
                 <th style={{ padding: '12px 15px', fontWeight: '600', color: 'var(--text)' }}>{t('Status')}</th>
                 <th style={{ padding: '12px 15px', fontWeight: '600', color: 'var(--text)' }}>{t('User(s)')}</th>
@@ -117,15 +101,14 @@ export function NameServersPage({ request, isAdmin }) {
             <tbody>
               {ips.length > 0 ? ips.map((ipObj, idx) => (
                 <tr key={idx} style={{ borderBottom: '1px solid var(--border)' }}>
-                  <td style={{ padding: '12px 15px' }}><input type="checkbox" /></td>
                   <td style={{ padding: '12px 15px', color: 'var(--text-secondary)' }}>{ipObj.ip}</td>
                   <td style={{ padding: '12px 15px', color: 'var(--text-secondary)' }}>{ipObj.status || 'server'}</td>
                   <td style={{ padding: '12px 15px', color: 'var(--text-secondary)' }}>{ipObj.users || '-'}</td>
-                  <td style={{ padding: '12px 15px', color: 'var(--text-secondary)' }}></td>
+                  <td style={{ padding: '12px 15px', color: 'var(--text-secondary)' }}>{ipObj.ns || '-'}</td>
                 </tr>
               )) : (
                 <tr>
-                  <td colSpan="5" style={{ padding: '30px', textAlign: 'center', color: 'var(--text-muted)' }}>{t('No data available in table')}</td>
+                  <td colSpan="4" style={{ padding: '30px', textAlign: 'center', color: 'var(--text-muted)' }}>{t('No data available in table')}</td>
                 </tr>
               )}
             </tbody>
